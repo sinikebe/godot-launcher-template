@@ -7,6 +7,13 @@ extends Control
 ## Access as Unique Name -- and leaves everything else here to this script. See
 ## launcher.gd, _take_parts().
 
+## The theme type variations that style this screen's text and the default dialog's:
+## the title, the tagline, the bar's status and buttons, the version stamp, and the
+## dialog's title and body. Defined in launcher_theme.tres; see _with_look_variations().
+const LOOK_VARIATIONS: PackedStringArray = [
+	"LauncherTitle", "LauncherTagline", "LauncherStatus", "LauncherBarButton",
+	"LauncherVersion", "OverlayTitle", "OverlayBody"]
+
 var _config: LauncherConfig
 ## The launcher showing this screen, once it has connected the parts.
 var _launcher: Node = null
@@ -32,13 +39,39 @@ var _laying_out := false
 func _ready() -> void:
 	_config = BuildInfo.config
 	if _config.theme_override != null:
-		theme = _config.theme_override
+		theme = _with_look_variations(_config.theme_override, theme)
 
 	_apply_identity()
 	_apply_background()
 	_build_menu()
 	_apply_layout()
 	_apply_layout.call_deferred()
+	# Placement depends on the bar's height as well as on the screen's: a status
+	# that wraps onto a second line makes the bar taller. See _keep_above_bar().
+	resized.connect(_apply_layout)
+	_bottom_stack.resized.connect(_apply_layout)
+
+
+## [param override] with each of [constant LOOK_VARIATIONS] it does not define taken
+## from [param own], the theme this scene was saved with. A game's theme made before
+## these variations existed keeps the look it had, when the colours and sizes were
+## fixed on the nodes. One that defines a variation styles that text its own way.
+## The game's resource itself is left as it is.
+static func _with_look_variations(override: Theme, own: Theme) -> Theme:
+	if own == null:
+		return override
+	var merged: Theme = null
+	for variation in LOOK_VARIATIONS:
+		var base := String(own.get_type_variation_base(variation))
+		if variation in override.get_type_list() or base.is_empty():
+			continue
+		if merged == null:
+			merged = override.duplicate()
+		merged.set_type_variation(variation, base)
+		for data_type in Theme.DATA_TYPE_MAX:
+			for item in own.get_theme_item_list(data_type, variation):
+				merged.set_theme_item(data_type, item, variation, own.get_theme_item(data_type, item, variation))
+	return merged if merged != null else override
 
 
 ## Called by the launcher once it has connected the parts.
@@ -175,8 +208,25 @@ func _apply_layout() -> void:
 	_bottom_stack.offset_left = margin
 	_bottom_stack.offset_right = -margin
 	_bottom_stack.offset_bottom = -margin
+	_keep_above_bar(_menu_block, margin)
+	_keep_above_bar(_title_block, margin)
 
 	_laying_out = false
+
+
+## Moves [param block] up, out of the update bar's way, where its placement would
+## reach into the bar: on a small screen, or once the bar's status wraps onto a second
+## line (#126). It keeps the menu's spacing clear of the bar, and stays edge_margin
+## from the top. A block already clear of the bar does not move.
+func _keep_above_bar(block: Control, margin: float) -> void:
+	if not _bottom_stack.visible:
+		return
+	var limit := _bottom_stack.get_rect().position.y - float(_config.menu_separation)
+	var rect := block.get_rect()
+	var shift := minf(rect.end.y - limit, rect.position.y - margin)
+	if shift > 0.0:
+		block.offset_top -= shift
+		block.offset_bottom -= shift
 
 
 func _preset_for(h_align: int, v_align: int) -> Control.LayoutPreset:

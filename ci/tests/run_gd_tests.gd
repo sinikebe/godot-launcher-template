@@ -76,6 +76,7 @@ func _initialize() -> void:
 	# returned: nothing added to it before then is made ready.
 	await process_frame
 	_test_screen()
+	await _test_default_look()
 	await _test_game_screen()
 	await _test_builds_dialog()
 	# Last: it hides files from this process's res://, which nothing after it may need.
@@ -2593,6 +2594,82 @@ func _test_game_screen() -> void:
 			"ci_screen_odd.tscn", "ci_screen_scriptless.tscn", "ci_screen_node2d.tscn",
 			"ci_spare_args_screen.gd", "ci_screen_spare_args.tscn"]:
 		DirAccess.remove_absolute("user://" + file)
+
+
+## The default screen's text is styled by theme type variations, which a game's own
+## theme can define (#125), and its menu stays clear of the update bar (#126).
+func _test_default_look() -> void:
+	var config: LauncherConfig = _bi.config
+	var saved := [config.check_on_launch, config.theme_override, config.show_play, config.show_quit, config.extra_buttons]
+	config.check_on_launch = false
+	var own := load("res://addons/launcher/theme/launcher_theme.tres") as Theme
+
+	var launcher := _open_launcher()
+	var title: Label = launcher._screen.get("_title")
+	eq(title.get_theme_color("font_color"), own.get_color("font_color", "LauncherTitle"), "look: the title's colour is the theme's LauncherTitle")
+	eq(title.get_theme_font_size("font_size"), 62, "look: and so is its size")
+	eq(launcher._overlay_title.get_theme_color("font_color"), own.get_color("font_color", "OverlayTitle"), "look: the dialog's title is the theme's OverlayTitle")
+	_close_launcher(launcher)
+
+	# A game's theme made before the variations keeps the look it had.
+	var game := Theme.new()
+	game.set_color("font_color", "Label", Color.BLACK)
+	game.set_font_size("font_size", "Label", 15)
+	config.theme_override = game
+	launcher = _open_launcher()
+	title = launcher._screen.get("_title")
+	eq(title.get_theme_color("font_color"), own.get_color("font_color", "LauncherTitle"), "look: a theme without the variations keeps the title's colour")
+	eq(title.get_theme_font_size("font_size"), 62, "look: and its size")
+	eq(launcher._overlay_body.get_theme_font_size("font_size"), 17, "look: and the dialog's text size")
+	eq(launcher._update_button.get_theme_font_size("font_size"), 17, "look: and the bar's button size")
+	eq(game.get_type_list(), PackedStringArray(["Label"]), "look: the game's own theme is left as it was")
+	_close_launcher(launcher)
+
+	# One that defines a variation styles that text its own way.
+	game.set_type_variation("OverlayTitle", "Label")
+	game.set_color("font_color", "OverlayTitle", Color.DARK_BLUE)
+	launcher = _open_launcher()
+	eq(launcher._overlay_title.get_theme_color("font_color"), Color.DARK_BLUE, "look: a theme's OverlayTitle colours the dialog's title")
+	eq(launcher._overlay_title.get_theme_font_size("font_size"), 15, "look: the rest of it falling back to the theme's Label")
+	eq(launcher._screen.get("_title").get_theme_color("font_color"), own.get_color("font_color", "LauncherTitle"),
+		"look: while what it does not define keeps the launcher's")
+	_close_launcher(launcher)
+	config.theme_override = saved[1]
+
+	# The menu stays above the update bar however tall the bar grows: a small base
+	# viewport, a status that wraps (#126).
+	config.show_play = true
+	config.show_quit = true
+	config.extra_buttons = PackedStringArray()
+	launcher = _open_launcher()
+	var screen: Control = launcher._screen
+	var menu: Control = screen.get("_menu_block")
+	launcher.size = Vector2(1280, 720)
+	await process_frame
+	await process_frame
+	var centred := menu.get_rect().get_center().y
+	check(absf(centred - 360.0) < 1.0, "look: a centred menu clear of the bar stays centred")
+	launcher.size = Vector2(960, 540)
+	launcher._builds_button.show()
+	launcher._status_label.text = "Downloading… 18.4 MB of 46.1 MB. " + "A status long enough to wrap onto several lines of the bar. ".repeat(4)
+	for i in 4:
+		await process_frame
+	var bar_top: float = launcher._update_bar.get_global_rect().position.y
+	check(launcher._status_label.get_line_count() > 2, "(premise) the status wraps")
+	check(launcher._quit_button.get_global_rect().end.y <= bar_top - config.menu_separation + 0.5,
+		"look: a menu that would reach into a taller bar is moved above it")
+	check(menu.get_rect().position.y >= config.edge_margin - 0.5, "look: but never past the top margin")
+	launcher._status_label.text = "Up to date."
+	launcher.size = Vector2(1280, 720)
+	for i in 4:
+		await process_frame
+	check(absf(menu.get_rect().get_center().y - centred) < 1.0, "look: and goes back once the bar is short again")
+	_close_launcher(launcher)
+
+	config.check_on_launch = saved[0]
+	config.show_play = saved[2]
+	config.show_quit = saved[3]
+	config.extra_buttons = saved[4]
 
 
 func _test_builds_dialog() -> void:

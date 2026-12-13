@@ -40,11 +40,14 @@ theme, and does it hold when `theme_override` replaces the theme wholesale and
 it needs to move into the config or the theme, not stay hardcoded.
 
 Which makes **per-node overrides in the default screen's scenes your standing suspicion.**
-`theme_override_colors/font_color` and `theme_override_font_sizes/font_size`
-are set on nearly every label in the scene. A theme override cannot reach
-them, so a game that supplies its own theme still gets the template's greens
-on half the text. Each one is either a deliberate exception you can justify or
-a bug; treat it as a bug until you can say which.
+A `theme_override_colors/*` or `theme_override_font_sizes/*` on a node cannot be
+reached by a game's theme, so a game that supplies its own theme still gets the
+template's greens on that text. The screen's text is styled by type variations
+in `launcher_theme.tres` instead (`LauncherTitle`, `OverlayBody` and the rest,
+listed in `LOOK_VARIATIONS` in `default_screen.gd`). A `theme_override` without one
+gets the launcher's, so a game's theme keeps its look. A new per-node override
+is either a deliberate exception you can justify or a bug; treat it as a bug
+until you can say which. The dialog's veil colour is the one such exception left.
 
 ## Layout
 

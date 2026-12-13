@@ -35,8 +35,11 @@ changes:
 - **The theme** on its root is `addons/launcher/theme/launcher_theme.tres`.
   When the config sets `theme_override`, the copied script replaces it with that
   in `_ready()`. To restyle everything at once, point the root at a theme of
-  your own and leave `theme_override` empty, or take those two lines out of the
-  script.
+  your own and leave `theme_override` empty, or take those lines out of the
+  script. The launcher's text is styled by the theme's type variations,
+  `LauncherTitle`, `OverlayBody` and the rest, which the README's
+  [Look](../README.md#look) lists. Each one your theme does not define keeps the
+  launcher's look.
 
 The copied script still does what the default screen does with the config's
 Identity, Background, Layout and Buttons fields, in four functions:
