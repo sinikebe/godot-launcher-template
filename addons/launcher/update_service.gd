@@ -48,6 +48,8 @@ const SUPPORTED_SCHEMA := 1
 ## can be chosen is there with no network.
 const CATALOG_CACHE_PATH := "user://launcher_catalog.json"
 const SUPPORTED_CATALOG_SCHEMA := 1
+## The most builds a player may keep on the device (#133). BuildInfo spares no more.
+const MAX_KEPT_BUILDS := 10
 ## Platforms with no automatic binary update: no CI export, no in-place swap.
 const MANUAL_BINARY_PLATFORMS: Array[String] = ["linux", "macos"]
 
@@ -100,6 +102,9 @@ var _catalog_read := false
 var chosen_branch_gone: bool = false
 
 var _busy := false
+## The kept builds' record as last read or written (#133), or null until then. Only this
+## node writes it, so the copy in memory is the file's.
+var _kept: Variant = null
 ## While pending_kind is "chosen": {branch, build, follow, offer}, the catalog build a
 ## check found newer on the branch the running build follows (offer), or the one
 ## choose_build() is switching to.
@@ -909,14 +914,17 @@ func _read_cached_catalog() -> Variant:
 
 
 ## What switching to [param build] would fetch, read from its manifest with nothing
-## changed, for the launcher to say before the player confirms: {ok, size, app_build,
-## error}. ok when the manifest was read; size is then the content pack's for this
-## platform, 0 when unknown, and app_build the app build the build needs, which may not
-## be this one. Otherwise error says why. The switch reads the manifest again itself.
+## changed, for the launcher to say before the player confirms: {ok, refused, size,
+## on_device, app_build, error}. ok when the manifest was read; size is then the content
+## pack's for this platform, 0 when unknown, on_device whether a pack of that size is on
+## this device already (kept, #133), so the switch checks it instead of downloading, and
+## app_build the app build the build needs, which may not be this one. Otherwise error
+## says why. The switch reads the manifest again itself.
 func inspect_build(build: Dictionary) -> Dictionary:
 	var clean := _catalog_build(build, _downloads_prefix())
 	if clean.is_empty():
-		return {"ok": false, "size": 0, "app_build": 0, "error": tr("That build is not one of this game's releases.")}
+		return {"ok": false, "refused": false, "size": 0, "on_device": false, "app_build": 0,
+				"error": tr("That build is not one of this game's releases.")}
 	var response := await _request(_fresh_url(str(clean["manifest_url"])), "", false)
 	return _inspected(clean, response)
 
@@ -924,14 +932,17 @@ func inspect_build(build: Dictionary) -> Dictionary:
 func _inspected(build: Dictionary, response: Dictionary) -> Dictionary:
 	var read := _read_chosen_manifest(build, response)
 	if read.has("app_build"):
-		return {"ok": true, "refused": false, "size": 0, "app_build": int(read["app_build"]), "error": ""}
+		return {"ok": true, "refused": false, "size": 0, "on_device": false, "app_build": int(read["app_build"]),
+				"error": ""}
 	if read.has("state"):
 		# An answer the switch would refuse in the same way. A transfer that failed says
 		# nothing about the build: the switch reads it again.
 		var refused := bool(response.ok) or int(response.code) == 404
-		return {"ok": false, "refused": refused, "size": 0, "app_build": 0, "error": str(read["error"])}
+		return {"ok": false, "refused": refused, "size": 0, "on_device": false, "app_build": 0,
+				"error": str(read["error"])}
 	var size: Variant = (read["artifact"] as Dictionary).get("size")
-	return {"ok": true, "refused": false, "size": int(size) if _is_number(size) else 0,
+	var bytes := int(size) if _is_number(size) else 0
+	return {"ok": true, "refused": false, "size": bytes, "on_device": _has_pack(build, bytes),
 			"app_build": BuildInfo.binary_version, "error": ""}
 
 
@@ -1000,6 +1011,7 @@ func return_to_default() -> State:
 func _return_to_own_stream() -> State:
 	if _busy:
 		return state
+	_keep_builds_left([_launch_record, _selection_record()], "")
 	if BuildInfo.has_method("clear_selection"):
 		BuildInfo.call("clear_selection")
 	_clear_pending()
@@ -1022,8 +1034,10 @@ func _keep_running_build(branch: String, follow_latest: bool) -> bool:
 	record.erase("app_binary_version")
 	record["branch"] = branch
 	record["follow"] = "latest" if follow_latest else "pinned"
+	var undone := _selection_record()
 	if not bool(BuildInfo.call("write_selection", record)):
 		return false
+	_keep_builds_left([undone], str(record.get("tag", "")))
 	_launch_record = record
 	# What the version stamp reads, until the next launch sets them from the record.
 	if "selected_branch" in BuildInfo:
@@ -1120,11 +1134,15 @@ func _settle_choice(serial: int, generation: int, choice: Dictionary, response: 
 		"sha256": str(pending_artifact.get("sha256", "")).strip_edges().to_lower(),
 		"chosen_at": Time.get_datetime_string_from_system(true),
 	}
+	var superseded := _selection_record()
 	# Last: BuildInfo fingerprints update_state.json as it stands now, so writing anything
-	# after this could end the choice at the next launch.
+	# after this could end the choice at the next launch. The kept builds' list is not it.
 	if not bool(BuildInfo.call("write_selection", record)):
 		_clear_pending()
 		return _fail(tr("Could not record the chosen build."))
+	# What the game leaves stays on the device, within the player's limit: the build running
+	# now, and one chosen before this, whose restart has not come (#133).
+	_keep_builds_left([_launch_record, superseded], tag)
 	_choice_awaits_restart = true
 	_clear_pending()
 	return _finish(State.RESTART_REQUIRED, "")
@@ -1486,6 +1504,9 @@ func build_markers(branch: Dictionary, build: Dictionary, index: int) -> PackedS
 		marks.append(tr("after restart"))
 	if index == 0:
 		marks.append(tr("latest"))
+	# On the device already: switching to it needs no download (#133).
+	if not is_running_build(branch, build) and is_kept(build):
+		marks.append(tr("kept"))
 	return marks
 
 
@@ -1525,6 +1546,195 @@ func _clear_pending() -> void:
 	pending_artifact = {}
 	pending_version = 0
 	_pending_choice = {}
+
+
+# ---------------------------------------------------------------------------
+# Builds kept on the device (#133)
+# ---------------------------------------------------------------------------
+#
+# A build the game switches away from stays in BUILDS_DIR, so switching back to it needs
+# no download: _settle_choice() finds its pack there, checks it against the manifest, and
+# uses it. The list in BuildInfo.KEPT_BUILDS_PATH says which stay, most recently used first,
+# and a launch removes the rest. This only edits that list: a build dropped from it goes at
+# the next launch, never while this session may still run it or switch to it.
+
+## Where BuildInfo reads the kept builds from, or "" from a binary that removes every chosen
+## build but the mounted one at launch, for which keeping one would only mislead.
+func _kept_builds_path() -> String:
+	var script := BuildInfo.get_script() as Script
+	if script == null:
+		return ""
+	return str(script.get_script_constant_map().get("KEPT_BUILDS_PATH", ""))
+
+
+## Whether builds the game switches away from can stay on this device: it can choose builds,
+## and its binary spares them at launch.
+func can_keep_builds() -> bool:
+	return can_choose_builds() and not _kept_builds_path().is_empty()
+
+
+## How many builds stay on this device once the game has switched away from them: the
+## player's choice, else the game's kept_builds, else 1.
+func kept_builds_limit() -> int:
+	var limit: Variant = _kept_record().get("limit")
+	if not _is_number(limit):
+		var config := BuildInfo.config
+		limit = config.get("kept_builds") if "kept_builds" in config else 1
+	return clampi(int(limit) if _is_number(limit) else 1, 0, MAX_KEPT_BUILDS)
+
+
+## Sets how many builds stay on this device, as the player's choice over the game's. Those
+## beyond it leave the list now, and the device at the next launch.
+func set_kept_builds_limit(limit: int) -> void:
+	if _kept_builds_path().is_empty():
+		return
+	var record := _kept_record()
+	record["limit"] = clampi(limit, 0, MAX_KEPT_BUILDS)
+	_save_kept(record)
+
+
+## The builds kept on this device, most recently used first: [{dir, tag, branch,
+## binary_version, content_version, version_name, size, used_at}, ...].
+func kept_builds() -> Array:
+	return _kept_record()["builds"]
+
+
+## The space the kept builds' packs take, in bytes.
+func kept_builds_size() -> int:
+	var total := 0
+	for entry: Dictionary in kept_builds():
+		total += maxi(int(entry.get("size", 0)), 0)
+	return total
+
+
+## Whether [param build], a catalog entry, is kept on this device.
+func is_kept(build: Dictionary) -> bool:
+	var tag := str(build.get("tag", ""))
+	for entry: Dictionary in kept_builds():
+		if str(entry["tag"]) == tag:
+			return true
+	return false
+
+
+## Whether [param build]'s pack is on this device at [param size], the manifest's: kept, or
+## chosen and left this session. _settle_choice() then checks its checksum and uses it.
+func _has_pack(build: Dictionary, size: int) -> bool:
+	var dir := _builds_dir()
+	if dir.is_empty() or size <= 0:
+		return false
+	var pack := dir.path_join(str(build.get("tag", "")).sha256_text().substr(0, 16)).path_join("content.pck")
+	return FileAccess.file_exists(pack) and _file_size(pack) == size
+
+
+## The kept builds' record: {builds} and, once the player has chosen one, {limit}. Read once,
+## then kept up to date in memory. What can no longer be switched back to is dropped from the
+## file as it is read, so the next launch removes it: a build whose pack is gone, one made
+## for another app build, and those beyond a limit the game has lowered since.
+func _kept_record() -> Dictionary:
+	if _kept == null:
+		var listed := {"count": 0}
+		_kept = _read_kept_file(listed)
+		if int(listed["count"]) > mini((_kept["builds"] as Array).size(), kept_builds_limit()):
+			_save_kept(_kept)
+	return _kept
+
+
+## The record as the file holds it, those builds left out. [param listed]["count"] is set to
+## how many builds the file listed.
+func _read_kept_file(listed: Dictionary) -> Dictionary:
+	var record := {"builds": []}
+	var path := _kept_builds_path()
+	if path.is_empty() or not FileAccess.file_exists(path):
+		return record
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not parsed is Dictionary:
+		return record
+	var limit: Variant = parsed.get("limit")
+	if _is_number(limit):
+		record["limit"] = clampi(int(limit), 0, MAX_KEPT_BUILDS)
+	var builds: Variant = parsed.get("builds")
+	if not builds is Array:
+		return record
+	listed["count"] = (builds as Array).size()
+	for entry: Variant in builds:
+		if not entry is Dictionary:
+			continue
+		var dir: Variant = entry.get("dir")
+		var binary: Variant = entry.get("binary_version")
+		if dir is String and _is_build_dir_name(dir) and entry.get("tag") is String \
+				and _is_number(binary) and int(binary) == BuildInfo.binary_version \
+				and FileAccess.file_exists(_builds_dir().path_join(dir).path_join("content.pck")):
+			record["builds"].append(entry)
+	return record
+
+
+## Writes [param record], its builds cut to the limit, as the list BuildInfo spares.
+func _save_kept(record: Dictionary) -> void:
+	_kept = record
+	var limit := kept_builds_limit()
+	var builds: Array = record["builds"]
+	if builds.size() > limit:
+		record["builds"] = builds.slice(0, limit)
+	_write_json(_kept_builds_path(), record)
+
+
+## Puts [param leaving], the choice records of builds the game is switching away from, at
+## the top of the kept builds, and takes the build tagged [param staying] off them: one about
+## to run is the choice's, not kept. A record that is empty, or for that build, or not of a
+## pack the updater placed, is passed over.
+func _keep_builds_left(leaving: Array, staying: String) -> void:
+	if _kept_builds_path().is_empty():
+		return
+	var record := _kept_record()
+	var builds: Array = record["builds"]
+	var now := int(Time.get_unix_time_from_system())
+	# The last one given ends up on top: callers name the build running now first.
+	var added := 0
+	for index in range(leaving.size() - 1, -1, -1):
+		var left: Dictionary = leaving[index]
+		var tag := str(left.get("tag", ""))
+		var dir := _build_dir_of(left)
+		# A record from another app build is one no switch can go back to.
+		var binary: Variant = left.get("binary_version")
+		if tag.is_empty() or tag == staying or dir.is_empty() \
+				or not _is_number(binary) or int(binary) != BuildInfo.binary_version:
+			continue
+		builds = builds.filter(func(entry: Dictionary) -> bool: return str(entry["dir"]) != dir)
+		builds.push_front({
+			"dir": dir,
+			"tag": tag,
+			"branch": str(left.get("branch", "")),
+			"binary_version": BuildInfo.binary_version,
+			"content_version": int(left.get("content_version", 0)) if _is_number(left.get("content_version")) else 0,
+			"version_name": str(left.get("version_name", "")),
+			"size": int(left.get("size", 0)) if _is_number(left.get("size")) else 0,
+			"used_at": now,
+		})
+		added += 1
+	var kept_count := builds.size()
+	builds = builds.filter(func(entry: Dictionary) -> bool: return str(entry["tag"]) != staying)
+	if added == 0 and builds.size() == kept_count:
+		return
+	record["builds"] = builds
+	_save_kept(record)
+
+
+## The directory under BUILDS_DIR of the pack a choice record names, or "" when it names
+## none the updater placed.
+func _build_dir_of(record: Dictionary) -> String:
+	var pack := str(record.get("pack_path", ""))
+	var prefix := _builds_dir() + "/"
+	if _builds_dir().is_empty() or not pack.begins_with(prefix):
+		return ""
+	var parts := pack.trim_prefix(prefix).split("/")
+	if parts.size() != 2 or parts[1] != "content.pck" or not _is_build_dir_name(parts[0]):
+		return ""
+	return parts[0]
+
+
+## As BuildInfo names a chosen build's directory: the first 16 hex digits of its tag's SHA-256.
+static func _is_build_dir_name(name: String) -> bool:
+	return name.length() == 16 and name.lstrip("0123456789abcdef").is_empty()
 
 
 ## Where every manifest this app fetches must be: update_repo's release downloads.
@@ -1631,7 +1841,22 @@ func _matches_pending_checksum(path: String) -> bool:
 	var expected := str(pending_artifact.get("sha256", "")).strip_edges().to_lower()
 	if expected.is_empty() or not FileAccess.file_exists(path):
 		return false
+	# A pack kept on the device (#133) is checked against the manifest's size first: a
+	# cheap answer for one cut short, before reading all of it.
+	var size: Variant = pending_artifact.get("size")
+	if _is_number(size) and int(size) > 0 and _file_size(path) != int(size):
+		return false
 	return FileAccess.get_sha256(path).to_lower() == expected
+
+
+## The size of the file at [param path], or -1 when it cannot be read.
+static func _file_size(path: String) -> int:
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return -1
+	var length := file.get_length()
+	file.close()
+	return length
 
 
 ## The request _request() makes, not yet started or in the tree.

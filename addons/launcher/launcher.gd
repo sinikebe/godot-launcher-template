@@ -118,6 +118,14 @@ const OVERLAY_LIST_WIDTH := 560.0
 ## rather than on a row: where Back from that confirmation lands.
 const FOCUS_RETURN := "@return"
 
+## The Builds dialog's branch list, focused on its row for the builds kept on the device
+## (#133): where Back from that page lands.
+const FOCUS_KEPT_BUILDS := "@kept"
+
+## The limits the Builds dialog offers for the builds kept on the device (#133), besides the
+## one in force, should the game have set another.
+const KEPT_BUILDS_CHOICES: Array[int] = [0, 1, 2, 3, 5, 10]
+
 ## What [method register_translations] accepts inside a folder: gettext catalogs,
 ## and the .translation files Godot imports from a CSV.
 const CATALOG_EXTENSIONS: PackedStringArray = ["po", "mo", "translation"]
@@ -1220,6 +1228,8 @@ func _say_builds() -> void:
 			_say_branch_builds()
 		"confirm":
 			_say_confirm()
+		"kept":
+			_say_kept_builds()
 	_builds_showing = true
 	# One width for every page, so Back stays where it was from one page to the next.
 	_overlay_wanted_width = maxf(_overlay_width, OVERLAY_LIST_WIDTH)
@@ -1321,6 +1331,14 @@ func _say_branches() -> void:
 				"text": _with_marks(branch_name, marks),
 				"action": _go_builds.bind({"page": "builds", "branch": branch_name}),
 			})
+	# Offline too: the limit needs no list.
+	if UpdateService.can_keep_builds():
+		items.append({
+			"id": FOCUS_KEPT_BUILDS,
+			"text": _with_marks(tr("Kept on this device"),
+				PackedStringArray([_kept_limit_text(UpdateService.kept_builds_limit())])),
+			"action": _go_builds.bind({"page": "kept"}),
+		})
 	_show_overlay(tr("Builds"), "\n\n".join(lines), tr("Close"), Callable(self, "_hide_overlay"),
 		tr("Return to default build") if can_return else "", _say_builds)
 	if can_return:
@@ -1413,6 +1431,59 @@ func _say_branch_builds() -> void:
 	_fill_overlay_list(items, str(_builds_view.get("focus", "")))
 
 
+## How many builds the game keeps on this device once it has switched away from them, so
+## switching back needs no download (#133). A choice applies at once and stays on the page:
+## nothing goes before the next launch, so another press undoes it.
+func _say_kept_builds() -> void:
+	var limit := UpdateService.kept_builds_limit()
+	var kept := UpdateService.kept_builds()
+	var lines := PackedStringArray()
+	lines.append(tr("A build the game switches away from stays on this device, so switching back to it needs no download. Past the limit, the one used longest ago goes first."))
+	if kept.is_empty():
+		lines.append(tr("None is kept now."))
+	else:
+		lines.append(tr_n("Kept now: %d build, %s.", "Kept now: %d builds, %s.", kept.size())
+				% [kept.size(), _format_bytes(UpdateService.kept_builds_size())])
+	lines.append(tr("A lower limit frees the space at the next launch. Your saves are not touched."))
+	var choices: Array[int] = KEPT_BUILDS_CHOICES.duplicate()
+	if not choices.has(limit):
+		choices.append(limit)
+		choices.sort()
+	var items: Array = []
+	for count in choices:
+		items.append({
+			"id": "keep-%d" % count,
+			"text": _with_marks(_kept_choice_text(count),
+				PackedStringArray([tr("chosen")]) if count == limit else PackedStringArray()),
+			"disabled": count == limit,
+			"action": _choose_kept_limit.bind(count),
+		})
+	_show_overlay(tr("Kept builds"), "\n\n".join(lines), tr("Close"), Callable(self, "_hide_overlay"),
+		tr("Back"), _say_builds)
+	_overlay_secondary_action = _go_builds.bind({"page": "branches", "focus": FOCUS_KEPT_BUILDS})
+	_overlay_back = _overlay_secondary_action
+	_fill_overlay_list(items, str(_builds_view.get("focus", "keep-%d" % limit)))
+
+
+func _choose_kept_limit(count: int) -> void:
+	UpdateService.set_kept_builds_limit(count)
+	_go_builds({"page": "kept", "focus": "keep-%d" % count})
+
+
+## [param limit], the builds kept on this device, as the branch list marks its row.
+func _kept_limit_text(limit: int) -> String:
+	if limit <= 0:
+		return tr("none")
+	return tr_n("up to %d build", "up to %d builds", limit) % limit
+
+
+## A row of the kept builds' page: keeping [param count] builds.
+func _kept_choice_text(count: int) -> String:
+	if count <= 0:
+		return tr("Keep none")
+	return tr_n("Keep %d build", "Keep %d builds", count) % count
+
+
 ## What a switch, or a return to the default build, will do, before it does it.
 func _say_confirm() -> void:
 	var kind := str(_builds_view.get("kind", ""))
@@ -1478,6 +1549,8 @@ func _say_confirm() -> void:
 			primary = tr("Pin") if running else tr("Switch")
 		if running:
 			lines.append(tr("It is running already, so nothing is downloaded."))
+		elif bool(inspect.get("on_device", false)):
+			lines.append(tr("It is on this device already: it is checked, then the game restarts to run it. Should the check fail, it is downloaded again."))
 		elif inspect.is_empty():
 			lines.append(tr("Checking this build…"))
 		elif bool(inspect.get("ok", false)) and int(inspect.get("size", 0)) > 0:

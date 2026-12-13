@@ -747,7 +747,8 @@ return to a default build older than the one running says the same. Its button
 stays off for half a second once the page opens, so a double-click on a row
 cannot confirm a page nobody read. Saves are never touched. The switch downloads and verifies
 the build's content pack into
-`user://launcher_builds/<first 16 hex digits of sha256(tag)>/`, records the
+`user://launcher_builds/<first 16 hex digits of sha256(tag)>/`, unless it is
+[kept on the device](#keeping-builds-on-the-device) already, records the
 choice in `user://build_selection.json` once the pack is in place, and asks to
 restart. Choosing the build that is already running only changes whether it
 follows or is pinned.
@@ -770,6 +771,34 @@ answers whether `res://` has the file.
 A chosen build must ship the main scene and every autoload script, and its pack
 must still match the size and checksum it was downloaded with. When it cannot be
 started, the app's own build runs instead and the launcher says why, once.
+
+### Keeping builds on the device
+
+A build the game switches away from stays on the device, so switching back to
+it needs no download: the switch finds its pack, checks it against the build's
+manifest (size and SHA-256), and uses it. A pack that does not match is
+downloaded again. The dialog marks such a build *kept*, and its confirmation
+says nothing is downloaded.
+
+- **How many:** `kept_builds` in the config, 1 by default, from 0 to 10, counted
+  across all branches. Players change it in the dialog's **Kept on this device**
+  row, and their choice wins over the game's. Past the limit, the build used
+  longest ago goes first. 0 keeps none, as before launcher 2.17.0.
+- **When space is freed:** at the next launch, never while the game runs. The
+  list is `user://launcher_kept_builds.json`, most recently used first. A launch
+  removes every build directory that is neither mounted nor listed, and listed
+  ones made for another `binary_version`, which no switch can go back to: an app
+  update frees them.
+- **Never removed while in use:** the build running, and a build chosen and
+  waiting for a restart, which the next launch mounts. Saves are not kept in
+  these directories, and are never touched.
+- **Nothing else depends on it:** the branch a build follows, or whether it is
+  pinned, is the choice's, not the list's. A kept build of a branch the catalog
+  no longer lists is not offered: the dialog lists only what the catalog lists.
+- **It needs a new app build.** Removing builds at launch is the installed app's
+  job, so an app built before launcher 2.17.0 still removes every chosen build
+  but the running one, and shows no **Kept on this device** row. After syncing
+  the launcher, ship a `binary_version` bump.
 
 ### The way back
 

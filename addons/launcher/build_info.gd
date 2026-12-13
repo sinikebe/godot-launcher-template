@@ -32,6 +32,15 @@ const SELECTION_PATH := "user://build_selection.json"
 ## branch or a tag, so nothing a catalog says ever becomes part of a path. Not "builds":
 ## that is a name a game may well use for its own saves.
 const BUILDS_DIR := "user://launcher_builds"
+## The chosen builds kept on the device besides the one mounted (#133), so that switching
+## back to one needs no download. The updater writes it, most recently used first, and keeps
+## it within the player's limit; a launch reads only the directory names it lists, and
+## spares them. A binary without this constant removes every chosen build but the mounted
+## one, and the updater keeps none for it.
+const KEPT_BUILDS_PATH := "user://launcher_kept_builds.json"
+## The most kept builds a launch spares, whatever the list says: the list is the updater's,
+## which ships in content packs, and this binary cannot be fixed by one if it ever runs away.
+const MAX_KEPT_BUILDS := 10
 
 ## Version of the APK/EXE. A manifest advertising a higher one cannot be
 ## satisfied by a content pack -- it needs a new binary.
@@ -471,9 +480,9 @@ static func list_pack_files(pack_path: String) -> Variant:
 	return files
 
 
-## Removes every chosen build but the one mounted now. A launch mounts one, and a
-## download for a new choice waits in STAGING_DIR until it is verified, so nothing else
-## in BUILDS_DIR will be read again.
+## Removes every chosen build but the one mounted now and those the updater keeps
+## (#133, _kept_build_dirs()). A launch mounts one, and a download for a new choice waits in
+## STAGING_DIR until it is verified, so nothing else in BUILDS_DIR will be read again.
 ##
 ## Only directories named as the updater names them (_is_build_dir_name()), and never
 ## through a link: this runs at every launch, chosen build or not, and a game's own
@@ -488,10 +497,39 @@ func _sweep_builds_dir() -> void:
 		return
 	# selected_tag is set only once a chosen build is mounted.
 	var keep := active_pack_path.get_base_dir() if not selected_tag.is_empty() else ""
+	var kept := _kept_build_dirs()
 	for sub in dir.get_directories():
 		var path := BUILDS_DIR.path_join(sub)
-		if path != keep and _is_build_dir_name(sub) and not dir.is_link(sub):
+		if path != keep and not kept.has(sub) and _is_build_dir_name(sub) and not dir.is_link(sub):
 			_remove_build_dir(path)
+
+
+## The directory names, under BUILDS_DIR, of the builds the updater keeps (#133), as a set:
+## the first MAX_KEPT_BUILDS named as the updater names them, from {"builds": [{"dir": ...,
+## "binary_version": ...}, ...]} in KEPT_BUILDS_PATH. Only those made for this app build: a
+## pack runs on no other, so after an app update the first launch frees their space. Empty
+## when there is no such file, or it is not one.
+func _kept_build_dirs() -> Dictionary:
+	var kept := {}
+	if not FileAccess.file_exists(KEPT_BUILDS_PATH):
+		return kept
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(KEPT_BUILDS_PATH))
+	if not parsed is Dictionary:
+		return kept
+	var builds: Variant = parsed.get("builds")
+	if not builds is Array:
+		return kept
+	for entry: Variant in builds:
+		if kept.size() >= MAX_KEPT_BUILDS:
+			break
+		if not entry is Dictionary:
+			continue
+		var name: Variant = entry.get("dir")
+		var made_for: Variant = entry.get("binary_version")
+		if name is String and _is_build_dir_name(name) \
+				and (made_for is int or made_for is float) and int(made_for) == binary_version:
+			kept[name] = true
+	return kept
 
 
 ## Removes [param path]'s files, then the directory. Not recursive: the updater writes no

@@ -33,7 +33,10 @@ a freshly downloaded one must never target the same filename. A build chosen in
 the launcher (#118, #119) lives in its own `user://launcher_builds/<dir>/content.pck`,
 where `<dir>` is the first 16 hex digits of the SHA-256 of its tag: never a branch
 or tag name. The launch-time sweep removes only directories named that way, never
-through a link, and never anything nested.
+through a link, and never anything nested; it spares the mounted one and those in
+`user://launcher_kept_builds.json` made for this `binary_version`, ten at most
+(#133). Pack-side code only edits that list, and never deletes a build directory
+itself: the running pack is reopened by path for every read, and locked on Windows.
 
 **A staged pack at or below `base_content_version` is stale.** It was superseded
 by a binary update that carries its own, newer content. Mounting it rolls
