@@ -3566,6 +3566,16 @@ func _test_builds_dialog() -> void:
 	DirAccess.remove_absolute(_bi.KEPT_BUILDS_PATH)
 	_remove_tree(str(kept_pack["pack_path"]).get_base_dir())
 	_us._kept = null
+	# A build on the device already: checked, and downloaded only should the check fail.
+	var read_before: Dictionary = inspection["result"]
+	inspection["result"] = {"ok": true, "refused": false, "size": 2048, "on_device": true,
+		"app_build": _bi.binary_version, "error": ""}
+	var near: Dictionary = _us.catalog_branches[1]["builds"][0]
+	launcher._go_builds({"page": "confirm", "kind": "pin", "branch": "feature/a", "build": near, "row": str(near["tag"])})
+	check(launcher._overlay_body.text.contains("It is on this device already: it is checked, then the game restarts to run it. Should the check fail, it is downloaded again."),
+		"kept: a build on the device says so before the switch")
+	check(not launcher._overlay_body.text.contains("is downloaded and checked"), "kept: and not that it is downloaded")
+	inspection["result"] = read_before
 
 	# Nothing to list.
 	launcher._builds_fetch = {"ok": false, "cached": false, "error": "The build catalog was not found."}
