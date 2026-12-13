@@ -153,7 +153,8 @@ have genuinely different requirements.
 shows `res://launcher_screen.tscn` when the game has one (docs/SCREEN.md) and
 drives only the parts listed in `PARTS` in `launcher.gd`, found by
 `_take_parts()` with `find_children()`, because `%` does not reach into instanced
-scenes. Every part is optional. A missing one is a stand-in kept out of the tree, so
+scenes. Every part is optional. A missing one is a stand-in kept out of the tree, except `%PlayButton`,
+`%QuitButton` and `%DialogRow`, which are null and must be checked; for the rest
 nothing downstream asks whether it is there: keep new code from reading a part
 that could be a stand-in as if the player could see it (`is_visible_in_tree()`,
 not `visible`). Each problem goes through `_screen_problem()`: logged, recorded,
@@ -161,7 +162,10 @@ and worked around. A screen that cannot be used falls back to the default, and a
 `%Dialog` missing a required part gets the default dialog. A broken screen must
 never cost a player their updates. Renaming or removing a part, narrowing its
 class, or changing when a hook is called or with what moves `SCREEN_VERSION`, and
-gets an entry in docs/SCREEN.md's "What changed". Adding a part or a hook gets an
+gets an entry in docs/SCREEN.md's "What changed". So does moving or renaming
+`addons/launcher/screen/default_screen.tscn`, `default_dialog.tscn` or
+`addons/launcher/theme/launcher_theme.tres`: a copied or inherited screen
+references them by path. Adding a part or a hook gets an
 entry but does not move the version. The screen's hooks are awaited only with a
 cap (`_wait_for_screen()`), and "a dialog is open" is `_overlay_open`, not
 `_overlay.visible`: a closing animation keeps `%Dialog` on screen after the

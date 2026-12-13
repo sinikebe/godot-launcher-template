@@ -2311,6 +2311,7 @@ func _test_game_screen() -> void:
 	check(_has_problem(launcher, "%Dialog has no %DialogSecondary"), "game screen: a dialog missing a part is reported")
 	eq([launcher._overlay.scene_file_path, launcher._overlay.get_parent()], [launcher.DEFAULT_DIALOG, screen],
 		"game screen: and the launcher's own dialog shown on top of the screen instead")
+	check(not screen.get_node("Dialog").visible, "game screen: its own, left over, is hidden")
 	launcher._show_overlay("Title", "Body", "OK", Callable(launcher, "_hide_overlay"), "Later", Callable())
 	check(launcher._overlay.visible and launcher._overlay_secondary.visible, "game screen: which works")
 	launcher._hide_overlay()

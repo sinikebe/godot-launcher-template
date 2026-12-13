@@ -49,7 +49,8 @@ const DEFAULT_DIALOG := "res://addons/launcher/screen/default_dialog.tscn"
 ##
 ## Move it when a part is renamed or removed, a part's class narrows, or a hook
 ## changes what it is called with or when: a screen made for the old version can
-## then go wrong without saying so. Adding a part or a hook does not move it -- a
+## then go wrong without saying so. Moving or renaming the default screen, its dialog
+## or launcher_theme.tres moves it too: a copied screen names them by path. Adding a part or a hook does not move it -- a
 ## screen without the new part just does not show what it is for -- and
 ## docs/SCREEN.md records both kinds of change.
 const SCREEN_VERSION := 1
@@ -121,7 +122,8 @@ static var _registered_catalogs: Dictionary = {}
 var _screen_path := GAME_SCREEN
 ## The screen shown, and the parts of it the launcher drives; see _take_parts().
 ## A part the screen does not have is a stand-in, kept out of the tree, so nothing
-## here needs to ask whether it is there.
+## here needs to ask whether it is there -- except Play, Quit and the row template,
+## which are null and must be checked.
 var _screen: Control
 var _play_button: BaseButton
 var _quit_button: BaseButton
@@ -545,6 +547,9 @@ func _take_dialog() -> void:
 		for part_name in DIALOG_PARTS:
 			if _part(dialog, part_name) == null:
 				_screen_problem("%%Dialog has no %%%s inside it, so the launcher's own dialog is shown instead." % part_name)
+				# Out of sight, as the launcher would keep it between dialogs: left showing,
+				# it would sit over the screen and take every tap.
+				dialog.hide()
 				dialog = null
 				break
 	if dialog == null:

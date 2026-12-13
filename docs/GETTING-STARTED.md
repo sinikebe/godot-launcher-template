@@ -177,7 +177,7 @@ will refuse to update it in place.
 | `version.json` | Game name and version numbers |
 | `export_presets.cfg` | Android package id, icons, architectures |
 | `launcher_hooks.gd` (optional) | Your own code on the launcher's screen — [how](../README.md#your-own-code-on-the-launchers-screen) |
-| `launcher_screen.tscn` (optional) | A launcher screen of your own, to place and style anything the config cannot — [how](SCREEN.md) |
+| `launcher_screen.tscn`, `launcher_screen.gd` (optional) | A launcher screen of your own, to place and style anything the config cannot — [how](SCREEN.md) |
 | `locale/` | Your translations, `.po` per language — [how](../README.md#language) |
 | `project.godot` | Whether Back quits, and screen orientation — [Back](../README.md#back-on-android), [orientation](../README.md#screen-orientation) |
 | your own scenes | The actual game |

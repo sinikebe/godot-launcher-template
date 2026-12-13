@@ -29,9 +29,14 @@ changes:
 
 - **The dialog** is an instance of `addons/launcher/screen/default_dialog.tscn`.
   To own it too, right-click it in the scene tree and choose **Make Local**.
-- **The theme** on its root is `addons/launcher/theme/launcher_theme.tres`, with
-  `theme_override` applied over it by the script. Point it at a theme of your
-  own to restyle everything at once.
+  Change it only after that. An override made through **Editable Children**
+  names nodes inside a launcher file, and a sync that rearranges that file drops
+  it.
+- **The theme** on its root is `addons/launcher/theme/launcher_theme.tres`.
+  When the config sets `theme_override`, the copied script replaces it with that
+  in `_ready()`. To restyle everything at once, point the root at a theme of
+  your own and leave `theme_override` empty, or take those two lines out of the
+  script.
 
 The copied script reads the config's Identity, Background, Layout and Buttons
 fields, and builds Play, Quit and the extra buttons in code. To place the menu
@@ -57,13 +62,13 @@ else changes.
 | `PlayButton` | any `BaseButton` | Plays when pressed: emits `play_requested`, then fades into `play_scene` | No Play, unless your own code starts the game |
 | `QuitButton` | any `BaseButton` | Quits when pressed | No Quit. On desktop the window still closes |
 | `UpdateBar` | any `CanvasItem` | Shows or hides it with `show_update_bar`, and turns it off when updates are off | The update parts are shown whatever those settings say |
-| `StatusLabel` | `Label` | Sets the update status: "Checking for updates…", "Downloading… 3 MB of 9 MB" | No status line |
+| `StatusLabel` | `Label` | Sets the update status: "Checking for updates…", "Downloading… 3.0 MB of 9.0 MB" | No status line |
 | `UpdateButton` | `Button` | Sets its text for each state ("Check for updates", "Download update", "Restart", "Cancel"…). When pressed, it does what that text says | Players cannot start an update from the launcher. `check_on_launch` still checks, but nothing can download what it finds |
 | `NotesButton` | any `BaseButton` | Shown when there are patch notes. Opens them when pressed. Its text, if it has one, is set to "What's new" | No patch notes |
 | `BuildsButton` | any `BaseButton` | Shown when testers can choose a build. Opens the Builds dialog when pressed. Its text, if it has one, is set to "Builds" | No Builds dialog |
 | `UpdateProgress` | any `Range` | Shown while downloading. `max_value` and `value` follow the download | Only the status line shows progress |
 | `VersionLabel` | `Label` | Sets the version stamp | No version stamp |
-| `Dialog` | `Control` | Shows it when a dialog opens, and hides it when the dialog closes. Must hold the five dialog parts below | The launcher's default dialog, added on top of your screen |
+| `Dialog` | `Control` | Shows it when a dialog opens, and hides it when the dialog closes. Must hold the five parts marked **Required** below | The launcher's default dialog, added on top of your screen |
 | `DialogFrame` | `Control` | Reads its `custom_minimum_size.x` as the dialog's width. Widens it for the Builds dialog's list, up to 560 pixels where the screen has room | The dialog keeps whatever width it has |
 | `DialogTitle` | `Label` | The dialog's title | **Required** in `%Dialog` |
 | `DialogScroll` | `ScrollContainer` | Holds the text. Its height is capped so that the dialog's buttons stay on screen. Scrolled back to the top for each new dialog, and its `panel` style removed | Long text pushes the buttons off a short screen |
@@ -85,8 +90,10 @@ Some notes on these:
   everything around the scroll inside `%Dialog`, however that is arranged.
 - **The launcher's texts overwrite yours.** It fills the texts above, the
   visibility of the bar, the progress, the two buttons and the dialog's parts,
-  and nothing else. To show something different, change it in
-  `_launcher_refreshed()` below, which runs after every fill. To reword one of
+  and nothing else. To show something different on the update parts, change it
+  in `_launcher_refreshed()` below, which runs after every fill of them. The
+  dialog's parts are refilled on every page of a dialog, and
+  `_launcher_dialog_opening()` follows only the first. To reword one of
   its strings everywhere, add it to a translation catalog of yours, an English one
   included. The strings are in `addons/launcher/launcher.pot`.
 - **The launcher sizes your screen's root to fill the window**, whatever its
@@ -125,6 +132,10 @@ func _launcher_ready(launcher: Node) -> void:
     launcher.custom_button_pressed.connect(_on_custom_button)
 
 
+func _on_custom_button(label: String) -> void:
+    print("Pressed ", label)
+
+
 func _launcher_dialog_opening(_dialog: Control) -> void:
     _anim.play("dialog_in")
 
@@ -140,7 +151,8 @@ func _launcher_leaving() -> void:
 ```
 
 Other buttons on your screen are yours to connect in your own script. The
-config's `extra_buttons` are built only by the default screen. A screen of your
+config's `extra_buttons` are built only by the default screen's script, and by
+the copy of it that `ci/new_launcher_screen.sh` makes. A screen of your
 own can emit `launcher.custom_button_pressed` from its own buttons, so that code
 of yours already connected to it keeps working.
 
@@ -181,7 +193,7 @@ each problem as an error that starts `[Launcher] Screen:`, and carries on:
 |---|---|
 | `launcher_screen.tscn` cannot be loaded, its root is not a `Control`, or its root's script fails to load | Shows the default screen instead |
 | A part is not the class the table says, or its name is used twice | Does not drive it. With a name used twice, it drives none of them |
-| `%Dialog` lacks one of the five required parts | Adds its default dialog on top of your screen and uses that |
+| `%Dialog` lacks one of the five required parts | Hides your `%Dialog`, adds its default dialog on top of your screen and uses that |
 | `launcher_screen_version` is missing or another number | Shows your screen all the same |
 
 A tester who chooses a build in the Builds dialog that has no screen of its own
@@ -190,8 +202,9 @@ gets the default screen.
 ## Check it in CI
 
 `ci/check_launcher_screen.sh` opens the launcher headless and fails on each
-problem above, and on any `SCRIPT ERROR` your screen's scripts log. Without a
-screen of your own it checks the default one, and passes. Run it yourself after
+problem above, and on any `SCRIPT ERROR` logged as the launcher opens, your
+`launcher_hooks.gd`'s included. Without a screen of your own it checks the
+default one. Run it yourself after
 a launcher sync:
 
 ```bash
@@ -223,11 +236,16 @@ receives the pack sees it, whichever app build they have installed.
   `launcher_screen.tscn` an inherited scene of
   `addons/launcher/screen/default_screen.tscn` (Scene → New Inherited Scene) and
   change nothing.
+- **A copied screen names three launcher files by path**:
+  `addons/launcher/screen/default_dialog.tscn`, until you make it local;
+  `addons/launcher/theme/launcher_theme.tres`; and, for an inherited screen,
+  `default_screen.tscn`. The template moves or renames them only with a new
+  version of the screen parts, recorded below.
 
 ## What changed
 
-Each version of the launcher's screen parts, with the launcher version that
-introduced it.
+Each version of the launcher's screen parts, and each part or hook added
+within one, with the launcher version that brought it.
 
 ### Version 1 (launcher 2.14.0)
 

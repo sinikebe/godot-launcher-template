@@ -329,8 +329,9 @@ be used at all, because it fails to load, its root is not a `Control`, or its
 root's script has an error, says so. Players are shown the default screen
 instead until it is fixed.
 
-A `SCRIPT ERROR` above the red line is your screen's own script failing as the
-launcher opens it; fix it as you would any other. To reproduce on your machine:
+A `SCRIPT ERROR` above the red line is a script failing as the launcher opens:
+your screen's, or your `launcher_hooks.gd`'s, which runs first. Fix it as you
+would any other. To reproduce on your machine:
 
 ```bash
 bash ci/check_launcher_screen.sh
