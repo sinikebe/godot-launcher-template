@@ -167,6 +167,16 @@ var _screen_hooks := {}
 ## Stand-ins for the parts a screen does not have, and the row template: nodes out
 ## of the tree, freed with the launcher.
 var _detached: Array[Node] = []
+## What holds the launcher's own dialog, on a screen of the game's whose %Dialog it
+## cannot use: given the launcher's theme, which does not reach past its layer.
+var _dialog_holder: Control = null
+## The config's theme_override as the launcher opened, which it is styled from, and
+## follows as the game changes it.
+var _game_theme: Theme = null
+## True while a restyle of the launcher, or of its own dialog, waits for the end of
+## the frame. See _queue_restyle().
+var _restyle_queued := false
+var _dialog_restyle_queued := false
 ## True while a dialog is open. Not _overlay.visible: a screen's closing animation
 ## keeps %Dialog visible after the dialog has closed.
 var _overlay_open := false
@@ -180,6 +190,7 @@ var _screen_told := false
 ## Keep it the same as that field's default.
 const DEFAULT_PLAY_FADE_SECONDS := 0.3
 const LauncherVeil := preload("res://addons/launcher/launcher_veil.gd")
+const DefaultScreenScript := preload("res://addons/launcher/screen/default_screen.gd")
 
 ## The CanvasLayer Play's veil is drawn on, over everything of the launcher's and,
 ## once the scene changes, over the game's first frames.
@@ -266,7 +277,12 @@ func _ready() -> void:
 	# from the hooks or later, is in the launcher's theme, and so is a screen of the
 	# game's own that sets none. After the hooks, as a config's theme always was.
 	if _config.theme_override != null:
-		theme = _config.theme_override
+		# With the launcher's text styles kept where the game's theme has none: its
+		# own dialog, on a screen of the game's that has none, is styled from here.
+		_game_theme = _config.theme_override
+		_follow_theme_override()
+		# A copy would not see a change the game makes to its theme as the launcher shows.
+		_game_theme.changed.connect(_queue_restyle)
 
 	# The screen builds itself as it enters the tree, after the hooks. Beneath what
 	# they added -- a panel of the game's own -- which would otherwise be under it,
@@ -633,12 +649,48 @@ func _add_default_dialog() -> Control:
 	var holder := Control.new()
 	holder.set_anchors_preset(Control.PRESET_FULL_RECT)
 	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	holder.theme = theme
 	layer.add_child(holder)
+	_dialog_holder = holder
 	var dialog := (load(DEFAULT_DIALOG) as PackedScene).instantiate() as Control
-	dialog.theme = _screen.theme
 	holder.add_child(dialog)
+	_style_default_dialog()
+	# Again whenever the screen's theme changes, edited or replaced, or the launcher's,
+	# which reaches the screen: the dialog's is made from both.
+	_screen.theme_changed.connect(_queue_dialog_restyle)
 	return dialog
+
+
+## Themes the launcher's own dialog, made by _add_default_dialog(): under the
+## launcher's theme, with the screen's own, to which the dialog's text styles are
+## added where it has none. Asked first, its Label would otherwise answer for the
+## title and the text. They are the launcher's, a theme_override's included.
+func _style_default_dialog() -> void:
+	_dialog_restyle_queued = false
+	_dialog_holder.theme = theme
+	var dialog := _dialog_holder.get_child(0) as Control
+	dialog.theme = DefaultScreenScript.with_look_variations(_screen.theme, theme)
+
+
+func _follow_theme_override() -> void:
+	_restyle_queued = false
+	theme = DefaultScreenScript.with_look_variations(_game_theme)
+
+
+## Restyles the launcher once, at the end of the frame, however many changes the game
+## makes to its theme in it: each restyle may copy the whole theme. Its own dialog
+## follows, as the change reaches the screen.
+func _queue_restyle() -> void:
+	if not _restyle_queued:
+		_restyle_queued = true
+		_follow_theme_override.call_deferred()
+
+
+## The same for the launcher's own dialog. Apart from _queue_restyle(): the
+## launcher's restyle is what tells the screen, and so this, of a change.
+func _queue_dialog_restyle() -> void:
+	if not _dialog_restyle_queued:
+		_dialog_restyle_queued = true
+		_style_default_dialog.call_deferred()
 
 
 ## Takes [member _row_connections] off [param template], while it is still in the

@@ -304,8 +304,16 @@ either can go in any of nine spots.
 | `menu_h_align` / `menu_v_align` | Same, for the buttons |
 | `menu_orientation` | Vertical or Horizontal |
 | `menu_width` | Button column width (vertical only) |
-| `menu_separation` | Gap between buttons |
+| `menu_separation` | Gap between buttons, and the room the title and the menu keep from the update bar and from each other |
 | `edge_margin` | Distance from the screen edge, for everything |
+
+The title and the menu keep out of the update bar's way. One placed where it
+would reach into the bar, because the screen is small or the bar's status wraps
+onto more lines, is moved up until it clears the bar by `menu_separation`. The
+other then clears it too, where the two share any width. Neither goes closer than
+`edge_margin` to the top, so a block taller than the room above the bar still
+reaches into it. A block at least `menu_separation` clear of the bar stays where
+its alignment puts it, and nothing moves while the bar is hidden.
 
 ### Buttons
 
@@ -533,20 +541,37 @@ request `no-launcher-bump` for a change that genuinely does not warrant one.
 
 ### Look
 
-`theme_override` replaces the bundled theme wholesale. Leave it empty to keep
-the default dark-green one. One thing it cannot style is a panel around the
+`theme_override` replaces the bundled theme, except for the first seven text
+styles below where it does not define them. Leave it empty to keep the default dark-green one. One thing it cannot style is a panel around the
 update dialog's text: the dialog's own `PanelContainer` panel is its frame, so
 the text area ignores the theme's `ScrollContainer` panel.
 
-Your theme sets fonts, buttons and panels, but not the colour or size of the
-title, the tagline, the status line, the version stamp or the dialog's title
-and text, nor the font size of the update bar's buttons or the colour of
-the veil behind the dialog: the launcher's default screen sets those itself. Pick a
-background they read against, or raise `background_dim`, or make the screen
-[your own](#your-own-screen). The rows of the
-**Builds** dialog are buttons of the theme type variation `OverlayListButton`:
-to style them apart, add that type to your theme with base type `Button`, or
-its items are ignored. A theme without it styles them as its other buttons.
+The screen's text is styled through theme type variations, which your theme can
+define to restyle that text:
+
+| Variation | Base type | Styles |
+|---|---|---|
+| `LauncherTitle` | `Label` | The title |
+| `LauncherTagline` | `Label` | The tagline |
+| `LauncherStatus` | `Label` | The update bar's status line |
+| `LauncherBarButton` | `Button` | The update bar's buttons |
+| `LauncherVersion` | `Label` | The version stamp |
+| `OverlayTitle` | `Label` | A dialog's title |
+| `OverlayBody` | `Label` | A dialog's text |
+| `OverlayListButton` | `Button` | The rows of the **Builds** dialog |
+
+Add one to your theme with its base type; one without is given the base type in
+the table. A theme without one of the first seven gets the launcher's colour and
+size for that text, so a theme made before they existed looks as it did. One
+that defines a variation styles that text its own way, and what the variation
+leaves out comes from its base type in your theme. A light theme keeps the
+launcher's pale text until it says otherwise: define at least `OverlayTitle`,
+`OverlayBody` and `LauncherStatus` with a dark `font_color`. A theme without `OverlayListButton` styles the
+rows as its other buttons. Where your theme lacks a style, the launcher and its
+screen use a copy of it with theirs added, made again whenever your theme
+changes: to restyle at run time, change your own theme, not theirs. The colour of the veil behind a dialog is fixed: pick
+a background the screen's text reads against, raise `background_dim`, or make
+the screen [your own](#your-own-screen).
 In every dialog, `ui_cancel` goes back as Android's Back does. Godot binds only
 Escape to it; bind a gamepad's B as well if your game is played with one.
 

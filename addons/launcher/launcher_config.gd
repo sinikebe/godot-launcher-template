@@ -59,6 +59,8 @@ var background_stretch: int = 3
 
 @export_enum("Vertical", "Horizontal") var menu_orientation: int = 0
 
+## Gap between the menu's buttons, and the room the title and the menu keep from the
+## update bar and from each other.
 @export_range(0, 64) var menu_separation: int = 12
 
 # ---------------------------------------------------------------------------
@@ -120,7 +122,9 @@ var background_stretch: int = 3
 # ---------------------------------------------------------------------------
 @export_group("Theme")
 
-## Replaces the launcher's bundled theme wholesale. Leave empty to keep it.
+## Replaces the launcher's bundled theme, all but the text styles (LauncherTitle,
+## OverlayBody and the rest) it does not define; see the README's Look. Leave empty
+## to keep the bundled theme.
 @export var theme_override: Theme
 
 
