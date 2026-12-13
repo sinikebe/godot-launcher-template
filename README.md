@@ -587,6 +587,10 @@ Things to watch:
   (`"field" in BuildInfo.config`, `has_method()`) instead of reading it outright.
 - **Don't `await` in it.** The launcher builds its screen as soon as the
   function returns.
+- **The screen is not there yet.** Its nodes are built once the function
+  returns, so the function cannot reach them. A node it adds to the launcher is
+  shown above the screen, in the launcher's theme (`theme_override` when you set
+  one).
 - **It runs again each time your game comes back to the launcher.**
   Connections to the launcher's own signals go away with it. For an
   autoload's signal, connect a method of your hooks script, not a lambda. The
