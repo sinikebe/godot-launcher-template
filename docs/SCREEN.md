@@ -321,7 +321,8 @@ script up to date:
   function rather than copying it, so its list of styles stays current:
   `theme = preload("res://addons/launcher/screen/default_screen.gd").with_look_variations(_game_theme)`.
 
-To keep a screen with the default's layout clear of the bar as well, copy
+A whole copy of `default_screen.gd` keeps clear of the bar too. Otherwise, to
+keep a screen with the default's layout clear of the bar as well, copy
 `_keep_clear_of_bar()` and `_shift_up()`, the call to `_keep_clear_of_bar()` at
 the end of `_apply_layout()`, and the end of `_ready()` from
 `resized.connect(_apply_layout)` on. Those lines lay the screen out again as it,
