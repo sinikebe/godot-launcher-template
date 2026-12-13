@@ -2719,6 +2719,9 @@ theme = ExtResource("2")
 		[&"Button", 29], "look: a row variation without its base type is given it, and keeps its items")
 	check(not looks.with_look_variations(Theme.new()).get_type_list().has("OverlayListButton"),
 		"look: a theme without one styles the rows as its other buttons")
+	var no_styles: Theme = looks.with_look_variations(rows, null)
+	eq(no_styles.get_color("font_color", "OverlayTitle") if no_styles != null else Color.TRANSPARENT, own.get_color("font_color", "OverlayTitle"),
+		"look: with no launcher theme to take them from, a game's hooks having cleared it, the bundled one's")
 
 	# A change the game makes to its theme while the launcher shows, though both style
 	# themselves from a copy of it.

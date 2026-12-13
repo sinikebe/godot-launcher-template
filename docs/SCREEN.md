@@ -315,16 +315,18 @@ script up to date:
 - If you never changed `launcher_screen.gd`, copy
   `addons/launcher/screen/default_screen.gd` over it.
 - Otherwise, copy into it from `default_screen.gd`: the `_game_theme` and
-  `_restyle_queued` variables, the theme lines at the start of `_ready()`, and
-  `_queue_follow_game_theme()` and `_follow_game_theme()`. In
-  `_follow_game_theme()`, call the launcher's function rather than copying it,
-  so its list of styles stays current:
+  `_restyle_queued` variables, the start of `_ready()` up to its first blank
+  line in place of yours, and `_queue_follow_game_theme()` and
+  `_follow_game_theme()`. In `_follow_game_theme()`, call the launcher's
+  function rather than copying it, so its list of styles stays current:
   `theme = preload("res://addons/launcher/screen/default_screen.gd").with_look_variations(_game_theme)`.
 
 To keep a screen with the default's layout clear of the bar as well, copy
 `_keep_clear_of_bar()` and `_shift_up()`, the call to `_keep_clear_of_bar()` at
 the end of `_apply_layout()`, and the end of `_ready()` from
-`resized.connect(_apply_layout)` on.
+`resized.connect(_apply_layout)` on. Those lines lay the screen out again as it,
+the bottom stack or the bar changes: without them, the menu moves up as the
+screen starts and stays there.
 
 ### Version 1 (launcher 2.14.0)
 

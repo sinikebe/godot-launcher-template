@@ -85,6 +85,10 @@ func _ready() -> void:
 static func with_look_variations(game_theme: Theme, styles: Theme = LAUNCHER_THEME) -> Theme:
 	if game_theme == null or game_theme == LAUNCHER_THEME or game_theme == styles:
 		return game_theme
+	# The launcher's own theme is null where a game's hooks cleared it, for the
+	# project's theme to style the launcher.
+	if styles == null:
+		styles = LAUNCHER_THEME
 	var merged: Theme = null
 	var styled := styles.get_type_list()
 	for variation in LOOK_VARIATIONS + BASE_ONLY_VARIATIONS:
