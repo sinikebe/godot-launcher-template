@@ -735,9 +735,14 @@ game to it: checks still run, but only say what is newer (*Pinned to … · late
 is …*) and offer nothing. An update on its own never moves a chosen build
 backwards or sideways; only a tester's choice does.
 
-Before anything changes, the dialog says what will be downloaded and, for a
-build older than the one the app was installed with, that it may not read saves
-a newer build made. Saves are never touched. The switch downloads and verifies
+Before anything changes, the dialog reads the build's manifest and says how
+much will be downloaded. A build the manifest rules out (removed from the
+releases, no content pack for this platform, made for another app build) is not
+offered. For a build older than the one running, or than the one the app was
+installed with, it says the build may not read saves a newer build made, and a
+return to a default build older than the one running says the same. Its button
+stays off for half a second once the page opens, so a double-click on a row
+cannot confirm a page nobody read. Saves are never touched. The switch downloads and verifies
 the build's content pack into
 `user://launcher_builds/<first 16 hex digits of sha256(tag)>/`, records the
 choice in `user://build_selection.json` once the pack is in place, and asks to

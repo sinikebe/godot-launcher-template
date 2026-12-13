@@ -227,6 +227,7 @@ unique_name_in_owner = true
 layout_mode = 2
 horizontal_scroll_mode = 0
 follow_focus = true
+scroll_deadzone = 10
 vertical_scroll_mode = 5
 scroll_hint_mode = 1
 

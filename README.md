@@ -542,8 +542,11 @@ title, the tagline, the status line, the version stamp or the dialog's title
 and text, nor the font size of the update bar's buttons or the colour of
 the veil behind the dialog: the launcher's scene sets those itself. Pick a
 background they read against, or raise `background_dim`. The rows of the
-**Builds** dialog are buttons of the theme type variation `OverlayListButton`;
-a theme without it styles them as its other buttons.
+**Builds** dialog are buttons of the theme type variation `OverlayListButton`:
+to style them apart, add that type to your theme with base type `Button`, or
+its items are ignored. A theme without it styles them as its other buttons.
+In every dialog, `ui_cancel` goes back as Android's Back does. Godot binds only
+Escape to it; bind a gamepad's B as well if your game is played with one.
 
 ### Your own code on the launcher's screen
 

@@ -166,6 +166,15 @@ an older APK never installs over a newer one.
 The catalog lists a build whose release, or its content pack, is gone. Nothing
 was changed. Remove the build from the catalog, or publish its release again.
 
+### The Builds dialog says "Build not available"
+
+The dialog read the build's manifest before offering it, and the switch would
+fail: the line under the title says why. It is one of the messages in this
+section, or "No content pack published for …" (the release has no pack for
+this platform), or "The manifest is missing a checksum for this download."
+Nothing was changed. A connection problem is not this: then the dialog says
+"This build could not be checked" and still offers the switch, which tries again.
+
 ### The bar says "The build catalog was not found." or "The build catalog is malformed."
 
 The app fetched `build_catalog_url` and got a 404, or a file that is not a

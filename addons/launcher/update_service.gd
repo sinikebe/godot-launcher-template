@@ -898,11 +898,14 @@ func inspect_build(build: Dictionary) -> Dictionary:
 func _inspected(build: Dictionary, response: Dictionary) -> Dictionary:
 	var read := _read_chosen_manifest(build, response)
 	if read.has("app_build"):
-		return {"ok": true, "size": 0, "app_build": int(read["app_build"]), "error": ""}
+		return {"ok": true, "refused": false, "size": 0, "app_build": int(read["app_build"]), "error": ""}
 	if read.has("state"):
-		return {"ok": false, "size": 0, "app_build": 0, "error": str(read["error"])}
+		# An answer the switch would refuse in the same way. A transfer that failed says
+		# nothing about the build: the switch reads it again.
+		var refused := bool(response.ok) or int(response.code) == 404
+		return {"ok": false, "refused": refused, "size": 0, "app_build": 0, "error": str(read["error"])}
 	var size: Variant = (read["artifact"] as Dictionary).get("size")
-	return {"ok": true, "size": int(size) if _is_number(size) else 0,
+	return {"ok": true, "refused": false, "size": int(size) if _is_number(size) else 0,
 			"app_build": BuildInfo.binary_version, "error": ""}
 
 
@@ -912,7 +915,7 @@ func open_build_release_page(build: Dictionary) -> bool:
 	var clean := _catalog_build(build, _downloads_prefix())
 	if clean.is_empty():
 		return false
-	OS.shell_open(_release_page(str(clean["tag"])))
+	OS.shell_open(_build_release_page(clean))
 	return true
 
 
@@ -977,6 +980,11 @@ func _keep_running_build(branch: String, follow_latest: bool) -> bool:
 	if not bool(BuildInfo.call("write_selection", record)):
 		return false
 	_launch_record = record
+	# What the version stamp reads, until the next launch sets them from the record.
+	if "selected_branch" in BuildInfo:
+		BuildInfo.set("selected_branch", branch)
+	if "selection_follows_latest" in BuildInfo:
+		BuildInfo.set("selection_follows_latest", follow_latest)
 	_choice_awaits_restart = false
 	_clear_pending()
 	return true
@@ -1178,7 +1186,7 @@ func _read_chosen_manifest(build: Dictionary, response: Dictionary) -> Dictionar
 	# the app: on Android a branch's app is another app, and an older one never installs
 	# over a newer one.
 	if int(binary) != BuildInfo.binary_version:
-		return {"state": State.UNAVAILABLE, "app_build": int(binary), "release_page": _release_page(tag),
+		return {"state": State.UNAVAILABLE, "app_build": int(binary), "release_page": _build_release_page(build),
 			"error": tr("%s needs app build %d, and this is app build %d. Open its release page to get it.") % [
 				label, int(binary), BuildInfo.binary_version]}
 	var platform := BuildInfo.platform_key()
@@ -1264,6 +1272,20 @@ func is_older_than_app(build: Dictionary) -> bool:
 ## that the running build, or another newer one, made.
 func is_older_than_running(build: Dictionary) -> bool:
 	return int(build.get("content_version", 0)) < BuildInfo.content_version
+
+
+## Whether the default build, which a return goes back to, is older than the chosen build
+## running now. The default is the app's own content, or the update it has installed for
+## its own branch, whichever is newer, as BuildInfo mounts it.
+func is_default_older_than_running() -> bool:
+	if chosen_tag().is_empty() or not "base_content_version" in BuildInfo:
+		return false
+	var default := int(BuildInfo.get("base_content_version"))
+	var state: Dictionary = BuildInfo.read_state()
+	var installed: Variant = state.get("content_version")
+	if _is_number(installed) and str(state.get("branch", "")) == _release_branch():
+		default = maxi(default, int(installed))
+	return default < BuildInfo.content_version
 
 
 ## [param build] as the Builds dialog lists it: "v<name> (build <n>)  ·  <date>", with its
@@ -1419,6 +1441,18 @@ func _downloads_prefix() -> String:
 
 func _release_page(tag: String) -> String:
 	return "https://github.com/%s/releases/tag/%s" % [BuildInfo.config.update_repo, tag.uri_encode()]
+
+
+## The release page of [param build], a catalog entry: of the release its manifest_url
+## is in, which _catalog_build() checked, rather than of its tag, which it did not.
+func _build_release_page(build: Dictionary) -> String:
+	var url := str(build.get("manifest_url", ""))
+	var prefix := _downloads_prefix()
+	if url.begins_with(prefix):
+		var release: Variant = _percent_decoded(url.substr(prefix.length()).get_slice("/", 0))
+		if release is String and not (release as String).is_empty():
+			return _release_page(release)
+	return _release_page(str(build.get("tag", "")))
 
 
 ## [param url] made unique, so a CDN cannot answer with an earlier copy.

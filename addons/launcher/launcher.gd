@@ -142,6 +142,10 @@ var _focus_before_overlay: Control = null
 ## Reads a build's manifest for the Builds dialog's confirmation; UpdateService's, unless
 ## a test stands in for the network.
 var _inspector: Callable = Callable()
+## How long a confirmation's button stays off once its page opens. A page is shorter
+## than the list it came from, so the second click of a double-click on a row lands
+## where the button now is, and must not confirm a page nobody has read. Tests set 0.
+var _confirm_delay_msec := 500
 ## Why the build chosen for this launch could not be started, kept to say it again in
 ## another language.
 var _selection_error := ""
@@ -834,16 +838,37 @@ func _go_builds(view: Dictionary) -> void:
 			and str((view["build"] as Dictionary).get("tag", "")) != UpdateService.chosen_tag():
 		view["inspect"] = {}
 		_inspect_build(view)
+	if view.get("page") == "confirm" and not view.has("armed"):
+		view["armed"] = _confirm_delay_msec <= 0
+		if not view["armed"]:
+			get_tree().create_timer(_confirm_delay_msec / 1000.0).timeout.connect(_arm_confirm.bind(view))
 	_say_builds()
 
 
 func _inspect_build(view: Dictionary) -> void:
 	var result: Dictionary = await _inspector.call(view["build"])
-	# Left, closed, or opened again since.
+	view["inspect"] = result
+	var on_primary := get_viewport().gui_get_focus_owner() == _overlay_primary
+	_resay_builds(view)
+	# For another app build the button becomes Open release page: a press meant for
+	# Switch must not open a browser instead. Back says nothing new.
+	if on_primary and is_same(view, _builds_view) and _builds_showing and _overlay_secondary.visible \
+			and bool(result.get("ok", false)) and int(result.get("app_build", 0)) != BuildInfo.binary_version:
+		_overlay_secondary.grab_focus()
+
+
+## Lets [param view], a confirmation, be confirmed, once the player has had it in front
+## of them for a moment.
+func _arm_confirm(view: Dictionary) -> void:
+	view["armed"] = true
+	_resay_builds(view)
+
+
+## Says the Builds dialog's page again as for a language change, so the player keeps
+## their place: if it is still [param view], and not left, closed or opened again since.
+func _resay_builds(view: Dictionary) -> void:
 	if not is_same(view, _builds_view) or not _builds_showing:
 		return
-	view["inspect"] = result
-	# Said again as for a language change: the player keeps their place.
 	_resaying = true
 	_say_builds()
 	_resaying = false
@@ -968,7 +993,10 @@ func _say_confirm() -> void:
 		title = tr("Return to the default build?")
 		lines.append(tr("The game goes back to the builds this app updates to by itself, and takes their updates again."))
 		if not UpdateService.chosen_tag().is_empty():
-			lines.append(tr("It restarts to finish. Your saves are not touched."))
+			if UpdateService.is_default_older_than_running():
+				lines.append(tr("It restarts to finish. The default build is older than the one running now. Your saves are not touched, but it may not read saves that a newer build made."))
+			else:
+				lines.append(tr("It restarts to finish. Your saves are not touched."))
 		primary = tr("Return")
 		action = Callable(self, "_do_return")
 	else:
@@ -976,6 +1004,12 @@ func _say_confirm() -> void:
 		var build_name := UpdateService.build_name(build, _listed_branch(branch_name).get("builds", []))
 		var running := str(build.get("tag", "")) == UpdateService.chosen_tag()
 		var inspect: Dictionary = _builds_view.get("inspect", {})
+		if bool(inspect.get("refused", false)):
+			# Its manifest answered, and the switch would refuse it for the same reason.
+			_show_overlay(tr("Build not available"), str(inspect.get("error", "")),
+				tr("Back"), _go_builds.bind(back), "", _say_builds)
+			_overlay_back = _go_builds.bind(back)
+			return
 		if bool(inspect.get("ok", false)) and int(inspect.get("app_build", 0)) != BuildInfo.binary_version:
 			# Nothing to confirm: it cannot run on this app build. Its release page has it.
 			_show_overlay(tr("Another app build needed"),
@@ -990,7 +1024,7 @@ func _say_confirm() -> void:
 			lines.append(tr("The game runs %s, the latest build on %s, and each update check offers the newest one there.") % [build_name, branch_name])
 			primary = tr("Follow")
 		else:
-			title = tr("Switch to %s?") % build_name
+			title = (tr("Pin %s?") if running else tr("Switch to %s?")) % build_name
 			lines.append(tr("The game runs this build until you choose another. Update checks only say when a newer one is out."))
 			primary = tr("Pin") if running else tr("Switch")
 		if running:
@@ -1009,7 +1043,8 @@ func _say_confirm() -> void:
 			lines.append(tr("This build is older than the one this app was installed with. Your saves are not touched, but it may not read saves that a newer build made."))
 		else:
 			lines.append(tr("Your saves are not touched."))
-		if UpdateService.is_older_than_app(build):
+		# The running build has one: this is it.
+		if UpdateService.is_older_than_app(build) and not running:
 			lines.append(tr("A build older than the one this app was installed with may have no Builds button. Then the way back is the update it offers."))
 		action = _do_choose.bind(branch_name, build, kind == "follow")
 	if UpdateService.is_busy():
@@ -1017,6 +1052,10 @@ func _say_confirm() -> void:
 	_show_overlay(title, "\n\n".join(lines), primary, action, tr("Back"), _say_builds)
 	_overlay_secondary_action = _go_builds.bind(back)
 	_overlay_back = _overlay_secondary_action
+	# Not before the page has been in front of the player for a moment, nor before the
+	# build's manifest says what confirming it means.
+	_overlay_primary.disabled = not bool(_builds_view.get("armed", true)) \
+		or (_builds_view.has("inspect") and (_builds_view["inspect"] as Dictionary).is_empty())
 
 
 func _do_choose(branch: String, build: Dictionary, follow: bool) -> void:
@@ -1102,6 +1141,7 @@ func _show_overlay(title: String, body: String, primary_text: String,
 		_overlay_scroll.scroll_vertical = 0
 
 	_overlay_primary.text = primary_text
+	_overlay_primary.disabled = false
 	_overlay_action = primary_action
 	_overlay_secondary.text = secondary_text
 	_overlay_secondary.visible = not secondary_text.is_empty()
@@ -1187,6 +1227,8 @@ func _hide_overlay() -> void:
 
 
 func _on_overlay_primary() -> void:
+	if _overlay_primary.disabled:
+		return
 	var action := _overlay_action
 	_hide_overlay()
 	if action.is_valid():
@@ -1233,8 +1275,9 @@ func _fill_overlay_list(items: Array, focus := "") -> void:
 	_overlay_list.visible = not items.is_empty()
 	if items.is_empty():
 		return
-	if _kept_list_focus >= 0 and _kept_list_focus < _overlay_list.get_child_count():
-		(_overlay_list.get_child(_kept_list_focus) as Button).grab_focus()
+	if _kept_list_focus >= 0:
+		# The nearest row, should the list have lost the one that had it.
+		(_overlay_list.get_child(mini(_kept_list_focus, _overlay_list.get_child_count() - 1)) as Button).grab_focus()
 		return
 	if _resaying:
 		return
@@ -1255,7 +1298,13 @@ func _fill_overlay_list(items: Array, focus := "") -> void:
 func _reveal_list_item(button: Control) -> void:
 	# After follow_focus, which scrolls on the same focus change.
 	await get_tree().process_frame
-	if not is_instance_valid(button) or not button.has_focus():
+	# Only focus the player cannot see move. A row tapped or clicked has focus too, but
+	# hidden, and scrolling under a finger would cancel the drag it may be starting.
+	if not is_instance_valid(button) or not button.has_focus(true):
+		return
+	# The first row brings the text above it back into view.
+	if button.get_index() == 0:
+		_overlay_scroll.scroll_vertical = 0
 		return
 	var hint := _overlay_scroll.get_theme_icon("scroll_hint_vertical")
 	var pad := float(hint.get_height()) if hint != null else 0.0
@@ -1277,7 +1326,8 @@ func _go_back_in_overlay() -> void:
 		_hide_overlay()
 
 
-## Escape, or a gamepad's B, does in a dialog what Back does on Android.
+## ui_cancel (Escape, unless the game binds more to it, such as a gamepad's B) does in
+## a dialog what Back does on Android.
 func _unhandled_input(event: InputEvent) -> void:
 	if _screen_built and _overlay.is_visible_in_tree() and event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()

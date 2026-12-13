@@ -75,7 +75,7 @@ func _initialize() -> void:
 	# The launcher scene needs the tree, which root enters only once _initialize() has
 	# returned: nothing added to it before then is made ready.
 	await process_frame
-	_test_builds_dialog()
+	await _test_builds_dialog()
 	# Last: it hides files from this process's res://, which nothing after it may need.
 	_test_removal_pack()
 	_cleanup()
@@ -1506,7 +1506,9 @@ func _test_chosen_check() -> void:
 
 	# Following the branch, decided by the record, which choose_build() rewrites in place.
 	check(_us._keep_running_build("feature/a", true), "(setup) the running build now follows its branch")
-	check(_us.chosen_follows_latest() and not _bi.selection_follows_latest, "following: read from the record, not from launch")
+	check(_us.chosen_follows_latest() and _bi.selection_follows_latest, "following: the record says so, and the version stamp with it")
+	_bi.selection_follows_latest = false
+	check(_us.chosen_follows_latest(), "following: read from the record, not from launch")
 	serial = _start_check()
 	eq(_us._settle_chosen_check(serial, _ok(_catalog({"feature/a": [a_entry]}))), {}, "following: on the latest, nothing to fetch")
 	eq(_us.state, _us.State.UP_TO_DATE, "following: on the latest is up to date")
@@ -1652,7 +1654,8 @@ func _test_switching() -> void:
 	eq([record.get("tag"), record.get("branch"), record.get("follow"), record.get("pack_path")],
 		["tag-new", "feature/m", "pinned", made["pack_path"]], "switching: as itself, with no download")
 	check(not _us._choice_awaits_restart, "switching: and nothing to restart for")
-	eq([_us.chosen_branch(), _bi.selected_branch], ["feature/m", "feature/n"], "switching: its branch reads from the record")
+	eq([_us.chosen_branch(), _bi.selected_branch, _bi.selection_follows_latest], ["feature/m", "feature/m", false],
+		"switching: its branch reads from the record, and the version stamp's from BuildInfo")
 
 	# Cancel: a choice from the list is dropped; an offer goes back to being offered.
 	for from_offer: bool in [false, true]:
@@ -1846,18 +1849,31 @@ func _test_catalog_answers() -> void:
 	# What the confirmation reads from a build's manifest, with nothing changed.
 	var build: Dictionary = _us._catalog_build(_json(_cat_build("x1", 7)), DOWNLOADS)
 	var manifest := _build_manifest(7, _bi.binary_version, "ab".repeat(32))
-	eq(_us._inspected(build, _ok(manifest)), {"ok": true, "size": 10, "app_build": _bi.binary_version, "error": ""},
+	eq(_us._inspected(build, _ok(manifest)), {"ok": true, "refused": false, "size": 10, "app_build": _bi.binary_version, "error": ""},
 		"inspect: its pack's size, for this app build")
 	var other := _build_manifest(7, _bi.binary_version + 1, "ab".repeat(32))
 	_us.manual_download_needed = false
 	_us._manual_download_url = ""
-	eq(_us._inspected(build, _ok(other)), {"ok": true, "size": 0, "app_build": _bi.binary_version + 1, "error": ""},
+	eq(_us._inspected(build, _ok(other)), {"ok": true, "refused": false, "size": 0, "app_build": _bi.binary_version + 1, "error": ""},
 		"inspect: a build for another app build says which")
 	eq([_us.manual_download_needed, _us._manual_download_url], [false, ""], "inspect: and changes nothing")
-	eq(_us._inspected(build, _http_error(404)), {"ok": false, "size": 0, "app_build": 0,
-		"error": "v1.7 (build 7) has been removed from the releases."}, "inspect: a removed build")
-	eq(_us._inspected(build, _ok("{")), {"ok": false, "size": 0, "app_build": 0, "error": "The update manifest is malformed."},
-		"inspect: a manifest that cannot be read")
+	eq(_us._inspected(build, _http_error(404)), {"ok": false, "refused": true, "size": 0, "app_build": 0,
+		"error": "v1.7 (build 7) has been removed from the releases."}, "inspect: a removed build is refused")
+	eq(_us._inspected(build, _ok("{")), {"ok": false, "refused": true, "size": 0, "app_build": 0, "error": "The update manifest is malformed."},
+		"inspect: so is a manifest that cannot be read")
+	var no_pack := _build_manifest(7, _bi.binary_version, "ab".repeat(32))
+	(no_pack["artifacts"] as Dictionary)["content"] = {}
+	eq([_us._inspected(build, _ok(no_pack))["refused"], _us._inspected(build, _ok(_build_manifest(7, _bi.binary_version, "")))["refused"]],
+		[true, true], "inspect: and one with no pack for this platform, or no checksum")
+	eq(_us._inspected(build, _http_error(503)), {"ok": false, "refused": false, "size": 0, "app_build": 0,
+		"error": "The server answered with HTTP 503."}, "inspect: a transfer that failed is not")
+	# The release page is the release the manifest is in, whatever the entry's tag says.
+	var odd: Dictionary = _us._catalog_build(_json({"tag": "..", "manifest_url": DOWNLOADS + "x1/manifest.json",
+		"content_version": 7}), DOWNLOADS)
+	eq(_us._build_release_page(odd), "https://github.com/owner/game/releases/tag/x1", "inspect: a release page from the manifest's release")
+	var escaped: Dictionary = _us._catalog_build(_json(_cat_build("v1.0+5", 5)), DOWNLOADS)
+	escaped["manifest_url"] = DOWNLOADS + "v1.0%2B5/manifest.json"
+	eq(_us._build_release_page(escaped), "https://github.com/owner/game/releases/tag/v1.0%2B5", "inspect: (its tag decoded, then encoded once)")
 	# The switch itself still sends the player to that build's release page.
 	_us._settle_problem(_us._read_chosen_manifest(build, _ok(other)))
 	eq([_us.manual_download_needed, _us._manual_download_url],
@@ -1869,6 +1885,23 @@ func _test_catalog_answers() -> void:
 	_bi.content_version = 7
 	eq([_us.is_older_than_running(_cat_build("v6", 6)), _us.is_older_than_app(_cat_build("v6", 6))], [true, false],
 		"older: below the running content after an update")
+	# A return goes back to the app's own content, or to the update it installed: older
+	# than a chosen build running now, or not.
+	var saved_tag: String = _bi.selected_tag
+	var saved_state: Dictionary = _bi.read_state()
+	_bi.selected_tag = "a1"
+	_bi.clear_state()
+	check(_us.is_default_older_than_running(), "older: the default build below the chosen one running")
+	_bi.write_state({"content_version": 8, "branch": _bi.release_branch})
+	check(not _us.is_default_older_than_running(), "older: not once the app's own branch installed a newer update")
+	_bi.write_state({"content_version": 8, "branch": "elsewhere"})
+	check(_us.is_default_older_than_running(), "older: (an update for another branch does not count)")
+	_bi.clear_state()
+	_bi.selected_tag = ""
+	check(not _us.is_default_older_than_running(), "older: with nothing chosen, there is nothing to return from")
+	_bi.selected_tag = saved_tag
+	if not saved_state.is_empty():
+		_bi.write_state(saved_state)
 	eq(_us.build_name(_cat_build("v6", 6), [_cat_build("v6", 6), _cat_build("v6b", 6, "1.6")]), "v1.6 (build 6) (v6)",
 		"older: (a build's name tells twins apart by tag)")
 	eq(_us.build_name(_cat_build("v6", 6)), "v1.6 (build 6)", "older: (and is plain otherwise)")
@@ -1918,6 +1951,8 @@ func _test_builds_dialog() -> void:
 
 	var launcher: Node = (load("res://addons/launcher/launcher.tscn") as PackedScene).instantiate()
 	root.add_child(launcher)
+	# Confirmations can be confirmed at once here; the delay itself is checked below.
+	launcher._confirm_delay_msec = 0
 	check(not launcher._overlay.visible, "dialog: said once, not each time the launcher opens")
 	_bi.selection_error = ""
 	var builds_button: Button = launcher._builds_button
@@ -1986,9 +2021,68 @@ func _test_builds_dialog() -> void:
 	eq(launcher._overlay_primary.text, "Switch", "dialog: and the switch, which reads it again, is still offered")
 	launcher._go_builds({"page": "confirm", "kind": "pin", "branch": "feature/a", "build": _us.catalog_branches[1]["builds"][0], "row": "tag-a2", "inspect": {}})
 	check(launcher._overlay_body.text.contains("Checking this build…"), "dialog: while it is read")
-	inspection["result"] = {"ok": true, "size": 2048, "app_build": _bi.binary_version, "error": ""}
+	check(launcher._overlay_primary.disabled, "dialog: and it cannot be confirmed until it is")
+	var a8: Dictionary = _us.catalog_branches[1]["builds"][0]
+	inspection["result"] = {"ok": false, "refused": true, "size": 0, "app_build": 0,
+		"error": "v1.8 (build 8) has been removed from the releases."}
+	launcher._go_builds({"page": "confirm", "kind": "pin", "branch": "feature/a", "build": a8, "row": str(a8["tag"])})
+	eq([launcher._overlay_title.text, launcher._overlay_primary.text, launcher._overlay_secondary.visible, launcher._overlay_primary.disabled],
+		["Build not available", "Back", false, false], "dialog: a build its manifest rules out is not offered")
+	eq(launcher._overlay_body.text, "v1.8 (build 8) has been removed from the releases.", "dialog: and says why")
+	launcher._on_overlay_primary()
+	eq([launcher._overlay_title.text, launcher.get_viewport().gui_get_focus_owner()], ["feature/a", launcher._overlay_list.get_child(1)],
+		"dialog: its Back goes back to the build's row")
 
-	# Back goes up a page at a time, to the row it came from; Escape and B do as Back.
+	# The answer arriving later: a button that would now open a browser hands focus to Back.
+	launcher._inspector = func(_build: Dictionary) -> Dictionary:
+		await process_frame
+		return {"ok": true, "size": 0, "app_build": _bi.binary_version + 1, "error": ""}
+	launcher._go_builds({"page": "confirm", "kind": "pin", "branch": "feature/a", "build": a8, "row": str(a8["tag"])})
+	eq([launcher._overlay_body.text.contains("Checking this build…"), launcher.get_viewport().gui_get_focus_owner()],
+		[true, launcher._overlay_primary], "dialog: (while it is checked, focus is on its button)")
+	await process_frame
+	await process_frame
+	eq([launcher._overlay_title.text, launcher.get_viewport().gui_get_focus_owner()],
+		["Another app build needed", launcher._overlay_secondary], "dialog: once that button opens a browser, focus is on Back")
+	launcher._inspector = func(_build: Dictionary) -> Dictionary: return inspection["result"]
+	launcher._overlay_back.call()
+	eq(launcher._overlay_title.text, "feature/a", "dialog: (and Back goes back to the branch)")
+
+	# A double-click on a row: its second click lands where the confirmation's button is.
+	inspection["result"] = {"ok": true, "size": 2048, "app_build": _bi.binary_version, "error": ""}
+	launcher._confirm_delay_msec = 500
+	(launcher._overlay_list.get_child(1) as Button).pressed.emit()
+	var opened: Dictionary = launcher._builds_view
+	check(launcher._overlay_primary.disabled, "dialog: a confirmation cannot be confirmed the moment it opens")
+	var state_before: int = _us.state
+	launcher._on_overlay_primary()
+	eq([launcher._overlay.visible, launcher._overlay_title.text, _us.state], [true, "Switch to v1.8 (build 8)?", state_before],
+		"dialog: a press then does nothing")
+	launcher._arm_confirm(opened)
+	eq([launcher._overlay_primary.disabled, launcher.get_viewport().gui_get_focus_owner()], [false, launcher._overlay_primary],
+		"dialog: a moment later it can, with focus where it was")
+	launcher._confirm_delay_msec = 0
+
+	# The running build, pinned where it is followed.
+	var a3: Dictionary = _us.catalog_branches[1]["builds"][1]
+	launcher._go_builds({"page": "confirm", "kind": "pin", "branch": "feature/a", "build": a3, "row": str(a3["tag"])})
+	eq([launcher._overlay_title.text, launcher._overlay_primary.text], ["Pin v1.3 (build 3)?", "Pin"], "dialog: pinning the running build says so")
+	check(launcher._overlay_body.text.contains("nothing is downloaded") and not launcher._overlay_body.text.contains("Builds button"),
+		"dialog: with nothing to download, and a Builds button it plainly has")
+
+	# A row gone from the list when the page is said again: focus on the nearest one.
+	launcher._go_builds({"page": "builds", "branch": "feature/a"})
+	(launcher._overlay_list.get_child(2) as Button).grab_focus()
+	var kept_builds: Array = _us.catalog_branches[1]["builds"]
+	_us.catalog_branches[1]["builds"] = [kept_builds[0]]
+	launcher._resaying = true
+	launcher._overlay_resay.call()
+	launcher._resaying = false
+	eq(launcher.get_viewport().gui_get_focus_owner(), launcher._overlay_list.get_child(1), "dialog: a row gone leaves focus on the nearest")
+	_us.catalog_branches[1]["builds"] = kept_builds
+	(launcher._overlay_list.get_child(1) as Button).pressed.emit()
+
+	# Back goes up a page at a time, to the row it came from; ui_cancel does as Back.
 	launcher._overlay_back.call()
 	eq(launcher._overlay_title.text, "feature/a", "dialog: back from the confirmation, to the branch")
 	eq(launcher.get_viewport().gui_get_focus_owner(), launcher._overlay_list.get_child(1), "dialog: on the build it was opened from")
@@ -2032,6 +2126,14 @@ func _test_builds_dialog() -> void:
 	launcher._overlay_secondary.pressed.emit()
 	launcher._overlay_back.call()
 	eq(launcher.get_viewport().gui_get_focus_owner(), launcher._overlay_secondary, "dialog: back from returning, to its button")
+
+	# Returning to a default build older than the chosen one running.
+	var running_content: int = _bi.content_version
+	_bi.content_version = 9
+	launcher._go_builds({"page": "confirm", "kind": "return", "from": "branches"})
+	check(launcher._overlay_body.text.contains("The default build is older than the one running now."),
+		"dialog: returning to an older default build warns about saves")
+	_bi.content_version = running_content
 
 	# Returning: the restart prompt says what it is for.
 	launcher._go_builds({"page": "confirm", "kind": "return", "from": "branches"})
