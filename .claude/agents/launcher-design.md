@@ -23,9 +23,16 @@ The surface is small and worth knowing by heart:
 
 ## The constraint that shapes everything
 
-A game reskins by editing `LauncherConfig` and nothing else. So a design that
+A game reskins by editing `LauncherConfig`, or replaces the default screen with
+a scene of its own (`res://launcher_screen.tscn`, docs/SCREEN.md). The default
+screen is what every game starts from and most ship, so a design of it that
 only works with the bundled dark-green palette is broken, even if it looks
 good in the demo.
+
+What the launcher does to a screen it did not draw is yours too. That includes
+the dialog's width and text cap, focus, and what it shows and hides. It must hold on a
+game's screen laid out nothing like the default. Judge it against docs/SCREEN.md,
+which promises what a screen's author can rely on.
 
 Every judgement you make gets asked twice: does it hold with the default
 theme, and does it hold when `theme_override` replaces the theme wholesale and

@@ -33,8 +33,59 @@ signal back_requested()
 ## anything when the file exists. See _run_opening_hook().
 const HOOKS_PATH := "res://launcher_hooks.gd"
 
-## The screen the launcher shows. See _take_parts().
+## A game's own screen, shown instead of [constant DEFAULT_SCREEN] when the file
+## exists. See docs/SCREEN.md, and _load_screen().
+const GAME_SCREEN := "res://launcher_screen.tscn"
+
+## The screen shown when the game has none of its own, built from its config.
 const DEFAULT_SCREEN := "res://addons/launcher/screen/default_screen.tscn"
+
+## The dialog a screen gets when it has none of its own, or one missing a part.
+const DEFAULT_DIALOG := "res://addons/launcher/screen/default_dialog.tscn"
+
+## Which version of the screen's parts this launcher drives. A screen says which it
+## was made for in the metadata launcher_screen_version on its root, and one made for
+## another is reported (see _check_screen_version()).
+##
+## Move it when a part is renamed or removed, a part's class narrows, or a hook
+## changes what it is called with or when: a screen made for the old version can
+## then go wrong without saying so. Adding a part or a hook does not move it -- a
+## screen without the new part just does not show what it is for -- and
+## docs/SCREEN.md records both kinds of change.
+const SCREEN_VERSION := 1
+
+## Every part the launcher drives, and the class it must be.
+const PARTS := {
+	"PlayButton": "BaseButton",
+	"QuitButton": "BaseButton",
+	"UpdateBar": "CanvasItem",
+	"StatusLabel": "Label",
+	"UpdateButton": "Button",
+	"NotesButton": "BaseButton",
+	"BuildsButton": "BaseButton",
+	"UpdateProgress": "Range",
+	"VersionLabel": "Label",
+	"Dialog": "Control",
+	"DialogFrame": "Control",
+	"DialogTitle": "Label",
+	"DialogScroll": "ScrollContainer",
+	"DialogBody": "Label",
+	"DialogList": "Container",
+	"DialogPrimary": "Button",
+	"DialogSecondary": "Button",
+	"DialogRow": "Button",
+}
+
+## The parts a screen's own %Dialog needs all of. Without any one, a dialog could
+## not say what it is for or be answered, so the launcher uses DEFAULT_DIALOG.
+const DIALOG_PARTS: PackedStringArray = [
+	"DialogTitle", "DialogBody", "DialogList", "DialogPrimary", "DialogSecondary"]
+
+## Longest the launcher waits for a screen's _launcher_dialog_closing(), and for its
+## _launcher_leaving(), before carrying on: a screen whose animation never ends must
+## not keep the dialog up, or the player out of the game.
+const DIALOG_CLOSING_WAIT_MSEC := 1000
+const LEAVING_WAIT_MSEC := 2000
 
 ## Height the patch-note history is capped at before it starts scrolling.
 const HISTORY_VIEW_HEIGHT := 300.0
@@ -66,15 +117,19 @@ const CATALOG_EXTENSIONS: PackedStringArray = ["po", "mo", "translation"]
 ## time the launcher reopens would only repeat work.
 static var _registered_catalogs: Dictionary = {}
 
+## Where a game's own screen is looked for; tests point it elsewhere.
+var _screen_path := GAME_SCREEN
 ## The screen shown, and the parts of it the launcher drives; see _take_parts().
+## A part the screen does not have is a stand-in, kept out of the tree, so nothing
+## here needs to ask whether it is there.
 var _screen: Control
 var _play_button: BaseButton
 var _quit_button: BaseButton
 var _update_bar: CanvasItem
 var _status_label: Label
 var _update_button: Button
-var _notes_button: Button
-var _builds_button: Button
+var _notes_button: BaseButton
+var _builds_button: BaseButton
 var _progress: Range
 var _version_label: Label
 ## %Dialog, shown and hidden around every dialog: everything a dialog shows is
@@ -88,6 +143,21 @@ var _overlay_body: Label
 var _overlay_list: Container
 var _overlay_primary: Button
 var _overlay_secondary: Button
+## %DialogRow, the button each row of a dialog's list is made from, or null.
+var _row_template: Button = null
+## What is wrong with the screen, as logged. See _screen_problem().
+var _screen_problems := PackedStringArray()
+## Stand-ins for the parts a screen does not have, and the row template: nodes out
+## of the tree, freed with the launcher.
+var _detached: Array[Node] = []
+## True while a dialog is open. Not _overlay.visible: a screen's closing animation
+## keeps %Dialog visible after the dialog has closed.
+var _overlay_open := false
+## Numbers each opening of a dialog, so a closing animation that finishes after the
+## next one opened does not hide it.
+var _overlay_serial := 0
+## Set once the screen's _launcher_ready() has run: _launcher_refreshed() follows it.
+var _screen_told := false
 
 ## LauncherConfig.play_fade_seconds on an app build whose config predates it.
 ## Keep it the same as that field's default.
@@ -165,16 +235,17 @@ func _ready() -> void:
 	# chose -- is already in force when the screen below is built.
 	_run_opening_hook()
 
-	# Here as well as on the screen: whatever the game adds to the launcher, from the
-	# hooks or later, is styled as the screen is. After the hooks, as a config's theme
-	# always was.
+	# Here as well as on the default screen: whatever the game adds to the launcher,
+	# from the hooks or later, is in the launcher's theme, and so is a screen of the
+	# game's own that sets none. After the hooks, as a config's theme always was.
 	if _config.theme_override != null:
 		theme = _config.theme_override
 
 	# The screen builds itself as it enters the tree, after the hooks. Beneath what
 	# they added -- a panel of the game's own -- which would otherwise be under it,
 	# behind its background and out of reach of every tap.
-	_screen = (load(DEFAULT_SCREEN) as PackedScene).instantiate()
+	_screen = _load_screen()
+	_screen.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(_screen)
 	move_child(_screen, 0)
 	_take_parts()
@@ -224,6 +295,8 @@ func _ready() -> void:
 		_grab_home_focus()
 	if _screen.has_method("_launcher_ready"):
 		_screen.call("_launcher_ready", self)
+	_screen_told = true
+	_tell_screen_refreshed()
 
 	# Said once per run: a tester who chose a build must not take the default build
 	# they are looking at for the one they chose. After the menu's focus, which the
@@ -263,7 +336,7 @@ func _notification(what: int) -> void:
 			return
 		# In the tree, not just visible: a launcher kept hidden beside the game
 		# can hold a dialog the player cannot see, which must not eat their Back.
-		if _overlay.is_visible_in_tree():
+		if _overlay_open and _overlay.is_visible_in_tree():
 			_go_back_in_overlay()
 			_hold_quit_for_this_back()
 		elif get_tree().quit_on_go_back and _update_button.is_visible_in_tree() and UpdateService.is_busy():
@@ -286,11 +359,14 @@ func _notification(what: int) -> void:
 		# the tree, so nothing else would ever free it.
 		if is_instance_valid(_hooks) and not (_hooks is RefCounted) and not (_hooks is Node):
 			_hooks.free()
+		for node in _detached:
+			if is_instance_valid(node) and not node.is_inside_tree():
+				node.free()
 		return
 	if what != NOTIFICATION_TRANSLATION_CHANGED or not _screen_built:
 		return
 	_refresh_update_ui()
-	if _overlay.visible and _overlay_resay.is_valid():
+	if _overlay_open and _overlay_resay.is_valid():
 		_resaying = true
 		_overlay_resay.call()
 		_resaying = false
@@ -396,39 +472,173 @@ static func _catalog_files(paths: PackedStringArray) -> PackedStringArray:
 # The screen
 # ---------------------------------------------------------------------------
 
+## The game's own screen, [member _screen_path], when it has one; otherwise the
+## default. A game screen that cannot be used is reported, and the default shown in
+## its place: whatever is wrong with it, the players still get their updates, so the
+## next content update can put it right.
+##
+## A file rather than a config field, for the reason the hooks are: the config is
+## the installed app build's, and one built before the field would ignore it. The
+## file is read by the content pack's launcher, so a new screen reaches every player.
+func _load_screen() -> Control:
+	if ResourceLoader.exists(_screen_path) and _active_build_has(_screen_path):
+		var screen := _instantiate_screen(_screen_path)
+		if screen != null:
+			return screen
+	return (load(DEFAULT_SCREEN) as PackedScene).instantiate()
+
+
+## Whether the build running ships [param path]. A build chosen in the launcher that
+## has no screen of its own must not show the app's: BuildInfo hides that copy, but on
+## Android a path looked up directly still reaches it. By name: an older binary has no
+## such method, and nothing chosen. See _run_opening_hook().
+func _active_build_has(path: String) -> bool:
+	return not BuildInfo.has_method("active_build_has") or BuildInfo.call("active_build_has", path)
+
+
+func _instantiate_screen(path: String) -> Control:
+	var packed := load(path) as PackedScene
+	if packed == null or not packed.can_instantiate():
+		_screen_problem("%s could not be loaded; showing the default screen." % path)
+		return null
+	var node := packed.instantiate()
+	if not (node is Control):
+		_screen_problem("%s has a %s at its root, which must be a Control; showing the default screen." % [path, node.get_class()])
+		node.free()
+		return null
+	# A script that fails to parse leaves the root without one, and the screen with
+	# none of what it does: Godot loads the scene all the same.
+	var state := packed.get_state()
+	for i in state.get_node_property_count(0):
+		if state.get_node_property_name(0, i) == &"script" and node.get_script() == null:
+			_screen_problem("%s: the script on its root could not be loaded; showing the default screen." % path)
+			node.free()
+			return null
+	return node
+
+
 ## Finds the parts of the screen the launcher drives. A part is a node with the
 ## part's name marked Access as Unique Name (%), anywhere in the screen: in a scene
-## the screen instances too, as the default screen's dialog is.
+## the screen instances too, as the default screen's dialog is. Each is optional;
+## see docs/SCREEN.md.
 ##
 ## Everything else on the screen is the screen's own business.
 func _take_parts() -> void:
-	_play_button = _part("PlayButton")
-	_quit_button = _part("QuitButton")
-	_update_bar = _part("UpdateBar")
-	_status_label = _part("StatusLabel")
-	_update_button = _part("UpdateButton")
-	_notes_button = _part("NotesButton")
-	_builds_button = _part("BuildsButton")
-	_progress = _part("UpdateProgress")
-	_version_label = _part("VersionLabel")
-	_overlay = _part("Dialog")
-	_overlay_dialog = _part("DialogFrame")
-	_overlay_title = _part("DialogTitle")
-	_overlay_scroll = _part("DialogScroll")
-	_overlay_body = _part("DialogBody")
-	_overlay_list = _part("DialogList")
-	_overlay_primary = _part("DialogPrimary")
-	_overlay_secondary = _part("DialogSecondary")
+	_check_screen_version()
+	_play_button = _part(_screen, "PlayButton")
+	_quit_button = _part(_screen, "QuitButton")
+	_update_bar = _part_or_stand_in(_screen, "UpdateBar", Control)
+	_status_label = _part_or_stand_in(_screen, "StatusLabel", Label)
+	_update_button = _part_or_stand_in(_screen, "UpdateButton", Button)
+	_notes_button = _part_or_stand_in(_screen, "NotesButton", Button)
+	_builds_button = _part_or_stand_in(_screen, "BuildsButton", Button)
+	_progress = _part_or_stand_in(_screen, "UpdateProgress", ProgressBar)
+	_version_label = _part_or_stand_in(_screen, "VersionLabel", Label)
+	_take_dialog()
 
 
-## The screen's node named [param part_name] and marked Access as Unique Name, or
-## null. find_children() rather than %: a % path reaches only the unique names of
-## the scene it is asked from, not those of the scenes inside it.
-func _part(part_name: String) -> Node:
-	for node in _screen.find_children(part_name, "", true, false):
+## The dialog's parts, from the screen's own %Dialog when it has all it needs, or
+## from the launcher's default dialog added on top of the screen.
+func _take_dialog() -> void:
+	var dialog := _part(_screen, "Dialog") as Control
+	if dialog != null:
+		for part_name in DIALOG_PARTS:
+			if _part(dialog, part_name) == null:
+				_screen_problem("%%Dialog has no %%%s inside it, so the launcher's own dialog is shown instead." % part_name)
+				dialog = null
+				break
+	if dialog == null:
+		dialog = (load(DEFAULT_DIALOG) as PackedScene).instantiate()
+		_screen.add_child(dialog)
+	_overlay = dialog
+	_overlay_title = _part(dialog, "DialogTitle")
+	_overlay_body = _part(dialog, "DialogBody")
+	_overlay_list = _part(dialog, "DialogList")
+	_overlay_primary = _part(dialog, "DialogPrimary")
+	_overlay_secondary = _part(dialog, "DialogSecondary")
+	_overlay_dialog = _part_or_stand_in(dialog, "DialogFrame", Control)
+	_overlay_scroll = _part_or_stand_in(dialog, "DialogScroll", ScrollContainer)
+	# Out of the tree, so it is neither shown nor cleared away with the list's rows: in
+	# the list is where a screen's author sees it in the editor.
+	_row_template = _part(_screen, "DialogRow")
+	if _row_template != null:
+		_row_template.get_parent().remove_child(_row_template)
+		_row_template.unique_name_in_owner = false
+		_detached.append(_row_template)
+
+
+## The node in [param root] named [param part_name] and marked Access as Unique
+## Name, or null; null too, reported, when it is not the class the part must be or
+## the name is used twice. find_children() rather than %: a % path reaches only the
+## unique names of the scene it is asked from, not those of the scenes inside it.
+func _part(root: Node, part_name: String) -> Node:
+	var found: Array[Node] = []
+	for node in root.find_children(part_name, "", true, false):
 		if node.is_unique_name_in_owner():
-			return node
-	return null
+			found.append(node)
+	if found.size() > 1:
+		_screen_problem("%d nodes are called %%%s; the launcher drives none of them." % [found.size(), part_name])
+		return null
+	if found.is_empty():
+		return null
+	var wanted: String = PARTS[part_name]
+	if not found[0].is_class(wanted):
+		_screen_problem("%%%s is a %s, and must be a %s; the launcher does not drive it." % [part_name, found[0].get_class(), wanted])
+		return null
+	return found[0]
+
+
+## [method _part], or, when the screen has no such part, a node of class [param kind]
+## kept out of the tree: filled like the part, never seen.
+func _part_or_stand_in(root: Node, part_name: String, kind: Variant) -> Node:
+	var node := _part(root, part_name)
+	if node == null:
+		node = kind.new()
+		_detached.append(node)
+	return node
+
+
+## Reports a screen made for another version of its parts than this launcher drives.
+## The screen is still shown, and every part that still fits still works: the report
+## is for the game's developer, who reviews a launcher update before shipping it, and
+## for CI, which fails on it (ci/check_launcher_screen.sh).
+func _check_screen_version() -> void:
+	if not _screen.has_meta(&"launcher_screen_version"):
+		_screen_problem("%s does not say which version of the launcher's screen parts it was made for. Once it fits this launcher, set the metadata launcher_screen_version = %d on its root; see docs/SCREEN.md." % [_screen.scene_file_path, SCREEN_VERSION])
+		return
+	var made_for := int(_screen.get_meta(&"launcher_screen_version"))
+	if made_for != SCREEN_VERSION:
+		_screen_problem("%s was made for version %d of the launcher's screen parts, and this launcher drives version %d. See what changed in docs/SCREEN.md, adapt the screen, then set its launcher_screen_version to %d." % [_screen.scene_file_path, made_for, SCREEN_VERSION, SCREEN_VERSION])
+
+
+func _screen_problem(text: String) -> void:
+	_screen_problems.append(text)
+	push_error("[Launcher] Screen: " + text)
+
+
+## Calls the screen's _launcher_refreshed(), if it has one: the parts have just been
+## filled, and the screen has the last word on them.
+func _tell_screen_refreshed() -> void:
+	if _screen_told and _screen.has_method("_launcher_refreshed"):
+		_screen.call("_launcher_refreshed")
+
+
+## Runs the screen's [param method] and returns once it has finished, or after
+## [param wait_msec] at the most, in real time. A method that does not await returns
+## at once.
+func _wait_for_screen(method: String, args: Array, wait_msec: int) -> void:
+	if not _screen.has_method(method):
+		return
+	var finished := [false]
+	_run_screen_method(method, args, finished)
+	var deadline := Time.get_ticks_msec() + wait_msec
+	while not finished[0] and Time.get_ticks_msec() < deadline and is_inside_tree():
+		await get_tree().process_frame
+
+
+func _run_screen_method(method: String, args: Array, finished: Array) -> void:
+	await _screen.callv(method, args)
+	finished[0] = true
 
 
 ## Gives the keyboard's and gamepad's focus to where the screen starts: its first
@@ -476,6 +686,11 @@ func _on_play_pressed() -> void:
 			_explain_play()
 		return
 	_leaving = true
+	# The screen's own way out first -- the menu sliding away, a logo shrinking --
+	# then the fade, which covers whatever it leaves on screen.
+	await _wait_for_screen("_launcher_leaving", [], LEAVING_WAIT_MSEC)
+	if not is_inside_tree():
+		return
 	await _fade_into(_config.play_scene, _play_fade_seconds())
 
 
@@ -599,7 +814,14 @@ func _explain_install_handoff() -> void:
 		tr("OK"), Callable(self, "_hide_overlay"), "", _explain_install_handoff)
 
 
+## Fills the update bar's parts in from where the updater is, then gives the screen
+## the last word on them.
 func _refresh_update_ui() -> void:
+	_fill_update_parts()
+	_tell_screen_refreshed()
+
+
+func _fill_update_parts() -> void:
 	_status_label.text = UpdateService.status_text()
 	# Pinning or following the running build changes how it is described.
 	_version_label.text = BuildInfo.display_version()
@@ -617,12 +839,12 @@ func _refresh_update_ui() -> void:
 	# launcher owns reaches a translator through a tr() call -- which is what lets
 	# ci/make_pot.py find them all by reading the scripts alone, with no list of
 	# scene properties to keep in step.
-	_notes_button.text = tr("What's new")
+	_set_text(_notes_button, tr("What's new"))
 	# Only where the game publishes a catalog and this app build can mount what is
 	# chosen from it. Shown while busy too: switching stops a check or download first,
 	# and a button that came and went with every check would only confuse.
 	_builds_button.visible = UpdateService.can_choose_builds()
-	_builds_button.text = tr("Builds")
+	_set_text(_builds_button, tr("Builds"))
 
 	if UpdateService.is_busy():
 		# Never a disabled button with no way out: busy, it stops the check or
@@ -656,6 +878,14 @@ func _on_progress_changed(downloaded: int, total: int) -> void:
 		_progress.max_value = 1
 		_progress.value = 0
 		_status_label.text = tr("Downloading… %s") % _format_bytes(downloaded)
+	_tell_screen_refreshed()
+
+
+## Sets the text of a button part that has one: a TextureButton has none, and keeps
+## what its screen gave it.
+func _set_text(button: BaseButton, text: String) -> void:
+	if "text" in button:
+		button.set("text", text)
 
 
 ## Shows what the update actually contains before spending a download on it.
@@ -1021,7 +1251,7 @@ func _do_choose(branch: String, build: Dictionary, follow: bool) -> void:
 	# A build made for another app build cannot be switched to in the app; its release
 	# page is the way to it. Unless the player has opened something else meanwhile.
 	if UpdateService.state == UpdateService.State.UNAVAILABLE \
-			and UpdateService.manual_download_needed and not _overlay.visible:
+			and UpdateService.manual_download_needed and not _overlay_open:
 		_say_other_app_build()
 
 
@@ -1086,7 +1316,8 @@ func _show_overlay(title: String, body: String, primary_text: String,
 		primary_action: Callable, secondary_text: String, resay: Callable,
 		scroll_height: float = 0.0) -> void:
 	var focused := get_viewport().gui_get_focus_owner()
-	if not _overlay.visible:
+	var opening := not _overlay_open
+	if opening:
 		_focus_before_overlay = focused if focused != null and not _overlay.is_ancestor_of(focused) else null
 	_overlay_resay = resay
 	_overlay_title.text = title
@@ -1113,9 +1344,15 @@ func _show_overlay(title: String, body: String, primary_text: String,
 	_overlay_dialog.custom_minimum_size.x = _overlay_width
 	_overlay_text_cap = scroll_height
 	_fit_overlay()
+	_overlay_open = true
 	_overlay.show()
 	if not _resaying:
 		_overlay_primary.grab_focus()
+	if opening:
+		# Also stops a closing animation still under way from hiding this one.
+		_overlay_serial += 1
+		if _screen.has_method("_launcher_dialog_opening"):
+			_screen.call("_launcher_dialog_opening", _overlay)
 
 
 ## Caps the overlay's text at the height the screen has left once the rest of
@@ -1178,8 +1415,12 @@ func _release_quit() -> void:
 		get_tree().quit_on_go_back = true
 
 
+## Closes the dialog. Everything it held is let go of at once, and focus goes back;
+## %Dialog itself is hidden once the screen's _launcher_dialog_closing() has played,
+## if it has one. Until then it stays on screen, closed: nothing in it answers.
 func _hide_overlay() -> void:
-	_overlay.hide()
+	var was_open := _overlay_open
+	_overlay_open = false
 	_overlay_action = Callable()
 	_overlay_resay = Callable()
 	_overlay_secondary_action = Callable()
@@ -1193,10 +1434,20 @@ func _hide_overlay() -> void:
 	else:
 		_grab_home_focus()
 	_focus_before_overlay = null
+	if was_open and _screen.has_method("_launcher_dialog_closing"):
+		_hide_overlay_after_screen(_overlay_serial)
+	else:
+		_overlay.hide()
+
+
+func _hide_overlay_after_screen(serial: int) -> void:
+	await _wait_for_screen("_launcher_dialog_closing", [_overlay], DIALOG_CLOSING_WAIT_MSEC)
+	if serial == _overlay_serial and not _overlay_open and is_instance_valid(_overlay):
+		_overlay.hide()
 
 
 func _on_overlay_primary() -> void:
-	if _overlay_primary.disabled:
+	if _overlay_primary.disabled or not _overlay_open:
 		return
 	var action := _overlay_action
 	_hide_overlay()
@@ -1207,6 +1458,8 @@ func _on_overlay_primary() -> void:
 ## The secondary button closes the overlay, unless the page set something else for it.
 ## That action keeps the overlay open: it moves to another page of the same dialog.
 func _on_overlay_secondary() -> void:
+	if not _overlay_open:
+		return
 	if _overlay_secondary_action.is_valid():
 		_overlay_secondary_action.call()
 	else:
@@ -1223,15 +1476,10 @@ func _fill_overlay_list(items: Array, focus := "") -> void:
 		_overlay_list.remove_child(child)
 		child.queue_free()
 	for item: Dictionary in items:
-		var button := Button.new()
+		var button := _new_list_row()
 		button.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 		button.text = str(item["text"])
-		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		button.disabled = bool(item.get("disabled", false))
-		# Its look is the theme's: a game's own theme without the variation styles it
-		# as its other buttons.
-		button.theme_type_variation = &"OverlayListButton"
 		# A swipe that starts on a row must reach the dialog's scroll, or a touch screen could
 		# not scroll a list made of rows. Past its deadzone the scroll cancels the press.
 		button.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -1245,7 +1493,7 @@ func _fill_overlay_list(items: Array, focus := "") -> void:
 	if items.is_empty():
 		# The row that had focus is gone with the list: the dialog's button has it. Not
 		# when the dialog closes, which gives focus back to what had it before.
-		if _kept_list_focus >= 0 and _overlay.visible:
+		if _kept_list_focus >= 0 and _overlay_open:
 			_overlay_primary.grab_focus()
 		return
 	if _kept_list_focus >= 0:
@@ -1267,6 +1515,22 @@ func _fill_overlay_list(items: Array, focus := "") -> void:
 			return
 
 
+## A row for the overlay's list: a copy of the screen's %DialogRow, with its look,
+## script and the connections made to it in the editor, or a button of the theme's
+## OverlayListButton. A game's own theme without that variation styles it as its
+## other buttons.
+func _new_list_row() -> Button:
+	if _row_template != null:
+		var row := _row_template.duplicate() as Button
+		row.visible = true
+		return row
+	var button := Button.new()
+	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	button.theme_type_variation = &"OverlayListButton"
+	return button
+
+
 ## The row of the overlay's list whose id is [param id], or null.
 func _list_row(id: String) -> Button:
 	if id.is_empty():
@@ -1285,7 +1549,7 @@ func _reveal_list_item(button: Control) -> void:
 	await get_tree().process_frame
 	# Only focus the player cannot see move. A row tapped or clicked has focus too, but
 	# hidden, and scrolling under a finger would cancel the drag it may be starting.
-	if not is_instance_valid(button) or not button.has_focus(true):
+	if not is_instance_valid(button) or not button.has_focus(true) or not _overlay_scroll.is_inside_tree():
 		return
 	# The first row brings the text above it back into view.
 	if button.get_index() == 0:
@@ -1314,7 +1578,7 @@ func _go_back_in_overlay() -> void:
 ## ui_cancel (Escape, unless the game binds more to it, such as a gamepad's B) does in
 ## a dialog what Back does on Android.
 func _unhandled_input(event: InputEvent) -> void:
-	if _screen_built and _overlay.is_visible_in_tree() and event.is_action_pressed("ui_cancel"):
+	if _screen_built and _overlay_open and _overlay.is_visible_in_tree() and event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
 		_go_back_in_overlay()
 

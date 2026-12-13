@@ -177,6 +177,7 @@ will refuse to update it in place.
 | `version.json` | Game name and version numbers |
 | `export_presets.cfg` | Android package id, icons, architectures |
 | `launcher_hooks.gd` (optional) | Your own code on the launcher's screen — [how](../README.md#your-own-code-on-the-launchers-screen) |
+| `launcher_screen.tscn` (optional) | A launcher screen of your own, to place and style anything the config cannot — [how](SCREEN.md) |
 | `locale/` | Your translations, `.po` per language — [how](../README.md#language) |
 | `project.godot` | Whether Back quits, and screen orientation — [Back](../README.md#back-on-android), [orientation](../README.md#screen-orientation) |
 | your own scenes | The actual game |
@@ -188,8 +189,8 @@ will refuse to update it in place.
 
 Editing those two is the most common mistake: it works until the next sync
 quietly reverts it. Everything you legitimately need is in the config,
-`launcher_hooks.gd`, `locale/`, or the two `project.godot` settings in
-[Making it yours](../README.md#making-it-yours).
+`launcher_hooks.gd`, `launcher_screen.tscn`, `locale/`, or the two
+`project.godot` settings in [Making it yours](../README.md#making-it-yours).
 
 Each of them carries a copy of the launcher's MIT `LICENSE`, which is how the
 terms reach you at all — the sync only ever copies those two directories. Leave

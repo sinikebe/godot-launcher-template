@@ -260,7 +260,8 @@ workflow edit, so none shows up as drift on a launcher sync.
 
 ## Making it yours
 
-Most of what follows is a field on your `LauncherConfig`. The rest is code of
+Most of what follows is a field on your `LauncherConfig`. Past what those
+fields cover, the launcher's whole screen can be a scene of your own. The rest is code of
 your own, in your game's scenes or in one optional script that runs on the
 launcher's screen; your translation catalogs in `res://locale/`; two
 `project.godot` settings; and the version stamp, which the launcher fills in
@@ -541,12 +542,31 @@ Your theme sets fonts, buttons and panels, but not the colour or size of the
 title, the tagline, the status line, the version stamp or the dialog's title
 and text, nor the font size of the update bar's buttons or the colour of
 the veil behind the dialog: the launcher's default screen sets those itself. Pick a
-background they read against, or raise `background_dim`. The rows of the
+background they read against, or raise `background_dim`, or make the screen
+[your own](#your-own-screen). The rows of the
 **Builds** dialog are buttons of the theme type variation `OverlayListButton`:
 to style them apart, add that type to your theme with base type `Button`, or
 its items are ignored. A theme without it styles them as its other buttons.
 In every dialog, `ui_cancel` goes back as Android's Back does. Godot binds only
 Escape to it; bind a gamepad's B as well if your game is played with one.
+
+### Your own screen
+
+For anything the fields above cannot do, such as buttons placed by hand, your own art and
+fonts, animations, or a layout of your own, give the launcher a screen of your own:
+**`res://launcher_screen.tscn`**. When it exists, the launcher shows it instead of
+its default screen. Start from a copy of the default:
+
+```bash
+bash ci/new_launcher_screen.sh
+```
+
+Everything on that scene is yours. The launcher drives only the nodes it finds by
+name: `%PlayButton`, `%UpdateButton`, `%Dialog` and a few more, each optional. Your
+screen's script can animate a dialog in and out, or the menu away when Play is
+pressed. [docs/SCREEN.md](docs/SCREEN.md) lists every part and hook, what happens
+when one does not fit, and the CI step that checks your screen after each
+launcher sync.
 
 ### Your own code on the launcher's screen
 
@@ -616,7 +636,8 @@ Things to watch:
 
 ### What your code can use
 
-- **The launcher**, the `launcher` your hook receives: the signals
+- **The launcher**, the `launcher` your hook receives, as your own screen's
+  `_launcher_ready()` does: the signals
   `custom_button_pressed(label)`, `play_requested()` and `back_requested()`,
   and `register_translations(paths)`.
 - **`UpdateService`**, an autoload. It ships in content packs, so it is always
@@ -771,6 +792,7 @@ So hold the template to the bar you set for any dependency:
 | `docs/GETTING-STARTED.md` | **Start here.** Zero to a self-updating release |
 | `docs/TROUBLESHOOTING.md` | Symptoms, and what each one means |
 | `docs/UPDATES.md` | How updating actually works, in depth |
+| `docs/SCREEN.md` | A launcher screen of the game's own: the parts, the hooks, the CI check |
 | `version.json` | Game name, `version_name` and `binary_version` |
 | `launcher_config.tres` | The demo's config; your game's after setup |
 | `build_version.gd` | The build stamp, at the path the launcher reads it from. CI overwrites it before each export; never edit it |
@@ -799,6 +821,7 @@ its own releases, its own Android package id and its own signing key.
 |---|---|
 | [Getting started](docs/GETTING-STARTED.md) | The walkthrough, with what you should see at each step |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | "App not installed", no pull request, updates not detected… |
+| [Your own launcher screen](docs/SCREEN.md) | Every part the launcher drives, the hooks for animating it, and checking it in CI |
 | [How updates work](docs/UPDATES.md) | The two version numbers, the manifest, signing, per-platform behaviour, trying a change on a device before it ships, publishing from a private repository, running the workflows on your own machine |
 
 ## Requirements
