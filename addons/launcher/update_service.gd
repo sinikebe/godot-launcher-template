@@ -44,7 +44,7 @@ const DOWNLOAD_TIMEOUT := 1800.0
 ## check_for_updates().
 const CHECK_DEADLINE := MANIFEST_TIMEOUT + 15.0
 const SUPPORTED_SCHEMA := 1
-## The game's catalog of kept builds (#118, #119), as last fetched, so the list of what
+## The game's catalog of builds (#118, #119), as last fetched, so the list of what
 ## can be chosen is there with no network.
 const CATALOG_CACHE_PATH := "user://launcher_catalog.json"
 const SUPPORTED_CATALOG_SCHEMA := 1

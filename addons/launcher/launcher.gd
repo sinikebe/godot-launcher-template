@@ -1353,7 +1353,8 @@ func _say_branches() -> void:
 
 ## The confirmation of a return to the default branch, opened from the page [param from]:
 ## on an app whose own stream that branch is, ending the choice; on a branch build,
-## following the branch's newest build, which is read and downloaded as any is (#132).
+## following the branch's newest build, which is read, and downloaded unless kept on the
+## device, as any is (#132).
 func _return_view(from: String) -> Dictionary:
 	if UpdateService.default_is_own_stream():
 		return {"page": "confirm", "kind": "return", "from": from}

@@ -33,15 +33,15 @@ msgstr ""
 msgid "     <- installed"
 msgstr ""
 
-#: addons/launcher/launcher.gd:1969
+#: addons/launcher/launcher.gd:1970
 msgid "%.1f KB"
 msgstr ""
 
-#: addons/launcher/launcher.gd:1970
+#: addons/launcher/launcher.gd:1971
 msgid "%.1f MB"
 msgstr ""
 
-#: addons/launcher/launcher.gd:1967
+#: addons/launcher/launcher.gd:1968
 msgid "%d B"
 msgstr ""
 
@@ -52,7 +52,7 @@ msgstr ""
 msgid "%s  ·  %s"
 msgstr ""
 
-#: addons/launcher/launcher.gd:1630
+#: addons/launcher/launcher.gd:1631
 #. NOTE: more than one placeholder. To reorder them, use
 #. indexed forms (%1$s, %2$d, …). Swapping a bare %s and %d
 #. is a runtime error, not a typo.
@@ -83,11 +83,11 @@ msgstr ""
 msgid "%s is no longer in the build catalog. Return to the default build to keep getting updates."
 msgstr ""
 
-#: addons/launcher/launcher.gd:1377
+#: addons/launcher/launcher.gd:1378
 msgid "%s is not in the build catalog."
 msgstr ""
 
-#: addons/launcher/launcher.gd:1535
+#: addons/launcher/launcher.gd:1536
 #: addons/launcher/update_service.gd:1264
 #. NOTE: more than one placeholder. To reorder them, use
 #. indexed forms (%1$s, %2$d, …). Swapping a bare %s and %d
@@ -95,27 +95,27 @@ msgstr ""
 msgid "%s needs app build %d, and this is app build %d. Open its release page to get it."
 msgstr ""
 
-#: addons/launcher/launcher.gd:1630
+#: addons/launcher/launcher.gd:1631
 msgid ", "
 msgstr ""
 
-#: addons/launcher/launcher.gd:1576
+#: addons/launcher/launcher.gd:1577
 msgid "A build older than the one this app was installed with may have no Builds button. Then the way back is the update it offers."
 msgstr ""
 
-#: addons/launcher/launcher.gd:1451
+#: addons/launcher/launcher.gd:1452
 msgid "A lower limit frees the space at the next launch. Your saves are not touched."
 msgstr ""
 
-#: addons/launcher/launcher.gd:1380
+#: addons/launcher/launcher.gd:1381
 msgid "After a restart: %s."
 msgstr ""
 
-#: addons/launcher/launcher.gd:1382
+#: addons/launcher/launcher.gd:1383
 msgid "After a restart: the default build."
 msgstr ""
 
-#: addons/launcher/launcher.gd:1383
+#: addons/launcher/launcher.gd:1384
 msgid "After a restart: this app's own build."
 msgstr ""
 
@@ -123,20 +123,20 @@ msgstr ""
 msgid "Allow %s to install unknown apps, then tap Install."
 msgstr ""
 
-#: addons/launcher/launcher.gd:1534
-#: addons/launcher/launcher.gd:1601
+#: addons/launcher/launcher.gd:1535
+#: addons/launcher/launcher.gd:1602
 msgid "Another app build needed"
 msgstr ""
 
-#: addons/launcher/launcher.gd:1430
-#: addons/launcher/launcher.gd:1466
-#: addons/launcher/launcher.gd:1529
-#: addons/launcher/launcher.gd:1537
-#: addons/launcher/launcher.gd:1580
+#: addons/launcher/launcher.gd:1431
+#: addons/launcher/launcher.gd:1467
+#: addons/launcher/launcher.gd:1530
+#: addons/launcher/launcher.gd:1538
+#: addons/launcher/launcher.gd:1581
 msgid "Back"
 msgstr ""
 
-#: addons/launcher/launcher.gd:1528
+#: addons/launcher/launcher.gd:1529
 msgid "Build not available"
 msgstr ""
 
@@ -158,7 +158,7 @@ msgstr ""
 msgid "Builds"
 msgstr ""
 
-#: addons/launcher/launcher.gd:1445
+#: addons/launcher/launcher.gd:1446
 msgid "Builds the game switches away from can stay on this device, so switching back to one needs no download. Past the limit, the one used longest ago goes first."
 msgstr ""
 
@@ -174,21 +174,21 @@ msgstr ""
 msgid "Checking for updates…"
 msgstr ""
 
-#: addons/launcher/launcher.gd:1559
+#: addons/launcher/launcher.gd:1560
 msgid "Checking this build…"
 msgstr ""
 
-#: addons/launcher/launcher.gd:1607
+#: addons/launcher/launcher.gd:1608
 msgid "Chosen build not started"
 msgstr ""
 
 #: addons/launcher/launcher.gd:1223
 #: addons/launcher/launcher.gd:1344
-#: addons/launcher/launcher.gd:1429
-#: addons/launcher/launcher.gd:1465
-#: addons/launcher/launcher.gd:1603
-#: addons/launcher/launcher.gd:1644
-#: addons/launcher/launcher.gd:1646
+#: addons/launcher/launcher.gd:1430
+#: addons/launcher/launcher.gd:1466
+#: addons/launcher/launcher.gd:1604
+#: addons/launcher/launcher.gd:1645
+#: addons/launcher/launcher.gd:1647
 msgid "Close"
 msgstr ""
 
@@ -268,25 +268,25 @@ msgstr ""
 msgid "Downloading… %s of %s"
 msgstr ""
 
-#: addons/launcher/launcher.gd:1516
-#: addons/launcher/launcher.gd:1549
+#: addons/launcher/launcher.gd:1517
+#: addons/launcher/launcher.gd:1550
 msgid "Follow"
 msgstr ""
 
-#: addons/launcher/launcher.gd:1508
-#: addons/launcher/launcher.gd:1547
+#: addons/launcher/launcher.gd:1509
+#: addons/launcher/launcher.gd:1548
 msgid "Follow %s?"
 msgstr ""
 
-#: addons/launcher/launcher.gd:1406
+#: addons/launcher/launcher.gd:1407
 msgid "Follow the latest on %s"
 msgstr ""
 
-#: addons/launcher/launcher.gd:1408
+#: addons/launcher/launcher.gd:1409
 msgid "Following the latest on %s"
 msgstr ""
 
-#: addons/launcher/launcher.gd:1402
+#: addons/launcher/launcher.gd:1403
 msgid "Following the latest takes each new build as an update. Choosing a build pins the game to it."
 msgstr ""
 
@@ -302,49 +302,49 @@ msgstr ""
 msgid "Installing"
 msgstr ""
 
-#: addons/launcher/launcher.gd:1557
+#: addons/launcher/launcher.gd:1558
 msgid "It is on this device already: it is checked, then the game restarts to run it. Should the check fail, it is downloaded again."
 msgstr ""
 
-#: addons/launcher/launcher.gd:1555
+#: addons/launcher/launcher.gd:1556
 msgid "It is running already, so nothing is downloaded."
 msgstr ""
 
-#: addons/launcher/launcher.gd:1512
+#: addons/launcher/launcher.gd:1513
 msgid "It restarts to finish. The default build is older than the one running now. Your saves are not touched, but it may not read saves that a newer build made."
 msgstr ""
 
-#: addons/launcher/launcher.gd:1513
+#: addons/launcher/launcher.gd:1514
 msgid "It restarts to finish. This app's own build is older than the one running now. Your saves are not touched, but it may not read saves that a newer build made."
 msgstr ""
 
-#: addons/launcher/launcher.gd:1515
+#: addons/launcher/launcher.gd:1516
 msgid "It restarts to finish. Your saves are not touched."
 msgstr ""
 
-#: addons/launcher/launcher.gd:1565
+#: addons/launcher/launcher.gd:1566
 msgid "Its content is downloaded and checked, then the game restarts to run it."
 msgstr ""
 
-#: addons/launcher/launcher.gd:1561
+#: addons/launcher/launcher.gd:1562
 msgid "Its content, %s, is downloaded and checked, then the game restarts to run it."
 msgstr ""
 
-#: addons/launcher/launcher.gd:1488
+#: addons/launcher/launcher.gd:1489
 msgid "Keep %d build"
 msgid_plural "Keep %d builds"
 msgstr[0] ""
 msgstr[1] ""
 
-#: addons/launcher/launcher.gd:1487
+#: addons/launcher/launcher.gd:1488
 msgid "Keep none"
 msgstr ""
 
-#: addons/launcher/launcher.gd:1465
+#: addons/launcher/launcher.gd:1466
 msgid "Kept builds"
 msgstr ""
 
-#: addons/launcher/launcher.gd:1449
+#: addons/launcher/launcher.gd:1450
 #. NOTE: more than one placeholder. To reorder them, use
 #. indexed forms (%1$s, %2$d, …). Swapping a bare %s and %d
 #. is a runtime error, not a typo.
@@ -395,7 +395,7 @@ msgstr ""
 msgid "No update repository configured (set update_repo in the launcher config)."
 msgstr ""
 
-#: addons/launcher/launcher.gd:1447
+#: addons/launcher/launcher.gd:1448
 msgid "None is kept now."
 msgstr ""
 
@@ -407,23 +407,23 @@ msgstr ""
 msgid "Not wired up yet"
 msgstr ""
 
-#: addons/launcher/launcher.gd:1400
+#: addons/launcher/launcher.gd:1401
 msgid "Nothing is published here yet."
 msgstr ""
 
-#: addons/launcher/launcher.gd:1643
+#: addons/launcher/launcher.gd:1644
 msgid "Nothing recorded yet. Notes arrive with the first successful update check — tap \"Check for updates\" once you're online."
 msgstr ""
 
 #: addons/launcher/launcher.gd:1004
 #: addons/launcher/launcher.gd:1052
 #: addons/launcher/launcher.gd:1193
-#: addons/launcher/launcher.gd:1610
+#: addons/launcher/launcher.gd:1611
 msgid "OK"
 msgstr ""
 
-#: addons/launcher/launcher.gd:1537
-#: addons/launcher/launcher.gd:1602
+#: addons/launcher/launcher.gd:1538
+#: addons/launcher/launcher.gd:1603
 msgid "Open release page"
 msgstr ""
 
@@ -431,16 +431,16 @@ msgstr ""
 msgid "Open releases page"
 msgstr ""
 
-#: addons/launcher/launcher.gd:1642
-#: addons/launcher/launcher.gd:1646
+#: addons/launcher/launcher.gd:1643
+#: addons/launcher/launcher.gd:1647
 msgid "Patch notes"
 msgstr ""
 
-#: addons/launcher/launcher.gd:1553
+#: addons/launcher/launcher.gd:1554
 msgid "Pin"
 msgstr ""
 
-#: addons/launcher/launcher.gd:1551
+#: addons/launcher/launcher.gd:1552
 msgid "Pin %s?"
 msgstr ""
 
@@ -475,8 +475,8 @@ msgstr ""
 msgid "Restart to switch builds."
 msgstr ""
 
-#: addons/launcher/launcher.gd:1516
-#: addons/launcher/launcher.gd:1545
+#: addons/launcher/launcher.gd:1517
+#: addons/launcher/launcher.gd:1546
 msgid "Return"
 msgstr ""
 
@@ -484,8 +484,8 @@ msgstr ""
 msgid "Return to default build"
 msgstr ""
 
-#: addons/launcher/launcher.gd:1507
-#: addons/launcher/launcher.gd:1543
+#: addons/launcher/launcher.gd:1508
+#: addons/launcher/launcher.gd:1544
 msgid "Return to the default build?"
 msgstr ""
 
@@ -493,14 +493,14 @@ msgstr ""
 msgid "Returning to %s, the default branch, needs the list of builds."
 msgstr ""
 
-#: addons/launcher/launcher.gd:1371
+#: addons/launcher/launcher.gd:1372
 #. NOTE: more than one placeholder. To reorder them, use
 #. indexed forms (%1$s, %2$d, …). Swapping a bare %s and %d
 #. is a runtime error, not a typo.
 msgid "Running %s from %s, following its latest build."
 msgstr ""
 
-#: addons/launcher/launcher.gd:1373
+#: addons/launcher/launcher.gd:1374
 #. NOTE: more than one placeholder. To reorder them, use
 #. indexed forms (%1$s, %2$d, …). Swapping a bare %s and %d
 #. is a runtime error, not a typo.
@@ -523,11 +523,11 @@ msgstr ""
 msgid "Showing the list from the last time it loaded. It could not be refreshed: %s"
 msgstr ""
 
-#: addons/launcher/launcher.gd:1553
+#: addons/launcher/launcher.gd:1554
 msgid "Switch"
 msgstr ""
 
-#: addons/launcher/launcher.gd:1551
+#: addons/launcher/launcher.gd:1552
 msgid "Switch to %s?"
 msgstr ""
 
@@ -553,11 +553,11 @@ msgstr ""
 msgid "The build catalog was not found."
 msgstr ""
 
-#: addons/launcher/launcher.gd:1608
+#: addons/launcher/launcher.gd:1609
 msgid "The build chosen in Builds could not be started, so the app runs its own build instead."
 msgstr ""
 
-#: addons/launcher/launcher.gd:1397
+#: addons/launcher/launcher.gd:1398
 msgid "The builds this app updates to by itself."
 msgstr ""
 
@@ -577,18 +577,18 @@ msgstr ""
 msgid "The download is corrupted (checksum mismatch) and was discarded."
 msgstr ""
 
-#: addons/launcher/launcher.gd:1544
+#: addons/launcher/launcher.gd:1545
 #. NOTE: more than one placeholder. To reorder them, use
 #. indexed forms (%1$s, %2$d, …). Swapping a bare %s and %d
 #. is a runtime error, not a typo.
 msgid "The game follows %s, the default branch: it runs %s, the latest build there, and each update check offers the newest one there."
 msgstr ""
 
-#: addons/launcher/launcher.gd:1509
+#: addons/launcher/launcher.gd:1510
 msgid "The game goes back to the builds this app updates to by itself, and takes their updates again."
 msgstr ""
 
-#: addons/launcher/launcher.gd:1548
+#: addons/launcher/launcher.gd:1549
 #. NOTE: more than one placeholder. To reorder them, use
 #. indexed forms (%1$s, %2$d, …). Swapping a bare %s and %d
 #. is a runtime error, not a typo.
@@ -603,7 +603,7 @@ msgstr ""
 msgid "The game runs this app's own build again once it restarts."
 msgstr ""
 
-#: addons/launcher/launcher.gd:1552
+#: addons/launcher/launcher.gd:1553
 msgid "The game runs this build until you choose another. Update checks only say when a newer one is out."
 msgstr ""
 
@@ -628,7 +628,7 @@ msgstr ""
 msgid "The update check did not finish. Try again, and if this keeps happening, reinstall the app."
 msgstr ""
 
-#: addons/launcher/launcher.gd:1579
+#: addons/launcher/launcher.gd:1580
 msgid "The update check or download under way stops first."
 msgstr ""
 
@@ -647,7 +647,7 @@ msgstr ""
 msgid "This app cannot switch builds."
 msgstr ""
 
-#: addons/launcher/launcher.gd:1564
+#: addons/launcher/launcher.gd:1565
 msgid "This build could not be checked: %s"
 msgstr ""
 
@@ -655,11 +655,11 @@ msgstr ""
 msgid "This build follows branch \"%s\", but its launcher config cannot. Install the branch's current build."
 msgstr ""
 
-#: addons/launcher/launcher.gd:1569
+#: addons/launcher/launcher.gd:1570
 msgid "This build is older than the one running now. Your saves are not touched, but it may not read saves that a newer build made."
 msgstr ""
 
-#: addons/launcher/launcher.gd:1571
+#: addons/launcher/launcher.gd:1572
 msgid "This build is older than the one this app was installed with. Your saves are not touched, but it may not read saves that a newer build made."
 msgstr ""
 
@@ -730,12 +730,12 @@ msgstr ""
 msgid "What's new in v%s"
 msgstr ""
 
-#: addons/launcher/launcher.gd:1567
-#: addons/launcher/launcher.gd:1573
+#: addons/launcher/launcher.gd:1568
+#: addons/launcher/launcher.gd:1574
 msgid "Your saves are not touched."
 msgstr ""
 
-#: addons/launcher/launcher.gd:1410
+#: addons/launcher/launcher.gd:1411
 #: addons/launcher/update_service.gd:1508
 msgid "after restart"
 msgstr ""
@@ -745,7 +745,7 @@ msgstr ""
 msgid "build %d"
 msgstr ""
 
-#: addons/launcher/launcher.gd:1461
+#: addons/launcher/launcher.gd:1462
 msgid "current"
 msgstr ""
 
@@ -761,7 +761,7 @@ msgstr ""
 msgid "latest"
 msgstr ""
 
-#: addons/launcher/launcher.gd:1480
+#: addons/launcher/launcher.gd:1481
 msgid "none"
 msgstr ""
 
@@ -774,7 +774,7 @@ msgstr ""
 msgid "running"
 msgstr ""
 
-#: addons/launcher/launcher.gd:1481
+#: addons/launcher/launcher.gd:1482
 msgid "up to %d build"
 msgid_plural "up to %d builds"
 msgstr[0] ""

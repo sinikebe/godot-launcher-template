@@ -110,7 +110,11 @@ never in `CHANGELOG_CACHE_PATH`, which belongs to the app's own stream.
 **Nothing switches builds without saying so first.** The Builds dialog in
 `launcher.gd` only reads the updater until the player confirms a page that says
 what will happen: then `_do_choose()` calls `choose_build()`, or `_do_return()`
-calls `return_to_default()`, and nothing else in the launcher calls either. Before
+calls `return_to_default()`, and nothing else in the launcher calls either. The one
+page that writes without a confirmation is the kept builds' limit (#133):
+`_choose_kept_limit()` calls `set_kept_builds_limit()`, which switches no build,
+removes nothing before the next launch and can be undone until then, and its rows
+wait `_confirm_delay_msec` once the page opens, as a confirm button does. Before
 it promises a download, the confirm page reads the build's manifest through
 `inspect_build()` (an untracked request that changes no state); a build made for
 another app build gets a page whose only action opens its release page, and one the

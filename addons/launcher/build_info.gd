@@ -293,7 +293,7 @@ func _selection_problem(selection: Dictionary) -> String:
 	var pack_path: String = selection["pack_path"]
 	# The record is data in user://: a path anywhere but where the updater keeps chosen
 	# builds is not one this launcher wrote. Exactly there, too: the launch-time sweep removes
-	# any other directory, and the mask is written beside the pack, as mask.pck.
+	# any other directory not kept, and the mask is written beside the pack, as mask.pck.
 	var parts := pack_path.trim_prefix(BUILDS_DIR + "/").split("/")
 	if not pack_path.begins_with(BUILDS_DIR + "/") or pack_path.contains("..") or parts.size() != 2 \
 			or not _is_build_dir_name(parts[0]) or parts[1] != "content.pck":
