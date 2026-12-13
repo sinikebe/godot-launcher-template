@@ -30,8 +30,10 @@ a new title or background. Never reorder these.
 **Packs are stored per version.** `user://content/content-<n>.pck`. A pack
 mounted by this process stays locked for the life of the process on Windows, so
 a freshly downloaded one must never target the same filename. A build chosen in
-the launcher (#118, #119) lives in its own `user://builds/<dir>/`, named by the
-updater and never after a branch or tag.
+the launcher (#118, #119) lives in its own `user://launcher_builds/<dir>/content.pck`,
+where `<dir>` is the first 16 hex digits of the SHA-256 of its tag: never a branch
+or tag name. The launch-time sweep removes only directories named that way, never
+through a link, and never anything nested.
 
 **A staged pack at or below `base_content_version` is stale.** It was superseded
 by a binary update that carries its own, newer content. Mounting it rolls
@@ -42,17 +44,24 @@ another stream, because choosing it is the point.
 **A chosen build must match the binary.** `_mount_selected_build()` refuses one
 whose `binary_version` differs from the installed app's: a pack carries no project
 settings, so it would run against settings and autoloads it was not built for. It
-also refuses one outside `user://builds/`, without a tag, or without a size and
-checksum that match. An ordinary update staged after the choice ends it (the
-record holds a fingerprint of `update_state.json`). That is the way back that
-works even from a chosen build older than choosing.
+also refuses one that is not exactly where the updater puts it, without a tag, or
+without a size and checksum that match, and it type-checks the record first: in a
+debug build `int(null)` is a script error that would end the check early, as a
+pass. An ordinary update staged after the choice ends it (the record holds a
+fingerprint of `update_state.json`), and so does an app update. That is the way
+back from a chosen build older than choosing, once the app's own stream has a
+build newer than the chosen one: until then its update offer has nothing to offer.
 
-**A chosen build sees only its own files.** Godot cannot unmount the app's built-in
-content, so in an exported game `BuildInfo` mounts a pack of `PCKPacker` removal
-entries for every built-in file the chosen build lacks (#120 is the same overlay
-for ordinary updates). On Android a removed file is still reachable by path,
+**A chosen build sees only its own files, nearly.** Godot cannot unmount the app's
+built-in content, so in an exported game `BuildInfo` mounts a pack of `PCKPacker`
+removal entries for every built-in file the chosen build lacks (#120 is the same
+overlay for ordinary updates). It first refuses a chosen build that lacks the main
+scene or an autoload's script, which the mask would otherwise hide at every launch.
+Three things it cannot hide: on Android a removed file is still reachable by path,
 through the APK's raw asset, so code that probes for an optional file asks
-`BuildInfo.active_build_has()`, by name, as the hooks probe in `launcher.gd` does.
+`BuildInfo.active_build_has()`, by name, as the hooks probe in `launcher.gd` does; a
+folder whose every file was hidden is still listed, empty; and a chosen pack with
+an encrypted directory cannot be read, so it mounts without a mask, with a warning.
 
 **Nothing is installed without a checksum match.** Every download is hashed and
 compared against the manifest's `sha256`. An artifact with no checksum is

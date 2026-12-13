@@ -29,8 +29,9 @@ const STAGING_MAX_AGE_SECONDS := 86400
 ## app follows its own release stream exactly as it always has.
 const SELECTION_PATH := "user://build_selection.json"
 ## Chosen builds, one directory each. The updater names the directories, never after a
-## branch or a tag, so nothing a catalog says ever becomes part of a path.
-const BUILDS_DIR := "user://builds"
+## branch or a tag, so nothing a catalog says ever becomes part of a path. Not "builds":
+## that is a name a game may well use for its own saves.
+const BUILDS_DIR := "user://launcher_builds"
 
 ## Version of the APK/EXE. A manifest advertising a higher one cannot be
 ## satisfied by a content pack -- it needs a new binary.
@@ -199,13 +200,24 @@ func _mount_staged_content() -> void:
 func _mount_selected_build() -> bool:
 	var selection := read_selection()
 	if selection.is_empty():
+		if FileAccess.file_exists(SELECTION_PATH):
+			selection_error = "The chosen build's record could not be read."
+			push_warning("[BuildInfo] " + selection_error)
+			clear_selection()
 		return false
 
 	# The player took an ordinary update after choosing: one was staged since the choice
 	# was recorded, so the choice is over. This way back works from any chosen build, even
-	# one from before choosing existed, whose own update offer knows only the app's stream.
+	# one from before choosing existed, whose own update offer knows only the app's stream
+	# -- once that stream has a build newer than the chosen one, which is when it offers it.
 	if str(selection.get("default_state_sha256", "")) != _default_state_digest():
 		print("[BuildInfo] An update was staged after a build was chosen; following the app's own stream again.")
+		clear_selection()
+		return false
+	# So did installing a newer app build, which a choice for the old one cannot follow.
+	var chosen_binary: Variant = selection.get("binary_version")
+	if (chosen_binary is int or chosen_binary is float) and int(chosen_binary) < binary_version:
+		print("[BuildInfo] The app was updated after a build was chosen; following its own stream again.")
 		clear_selection()
 		return false
 
@@ -216,8 +228,21 @@ func _mount_selected_build() -> bool:
 		clear_selection()
 		return false
 
-	var pack_path := str(selection["pack_path"])
+	var pack_path: String = selection["pack_path"]
 	var chosen: Variant = list_pack_files(pack_path)
+	var chosen_files := {}
+	if chosen != null:
+		for file: String in chosen:
+			chosen_files[file] = true
+	# The mask below hides every built-in file the chosen build lacks, so one that lacks what
+	# the app starts from would leave it unable to open the launcher, at every launch, with the
+	# choice still recorded and nothing on screen to undo it.
+	var missing := _first_missing_start_file(chosen_files) if chosen != null and _can_hide_built_in_files() else ""
+	if not missing.is_empty():
+		selection_error = "The chosen build does not ship %s, which this app starts from." % missing
+		push_warning("[BuildInfo] " + selection_error)
+		clear_selection()
+		return false
 	# Listed before mounting, while res:// still holds only this binary's own content.
 	var built_in := _list_res_files("res://") if _can_hide_built_in_files() else PackedStringArray()
 	if not ProjectSettings.load_resource_pack(pack_path, true):
@@ -227,15 +252,14 @@ func _mount_selected_build() -> bool:
 		return false
 
 	if chosen != null:
-		for file: String in chosen:
-			_chosen_files[file] = true
+		_chosen_files = chosen_files
 		_hide_files_not_in_chosen_build(built_in, pack_path.get_base_dir().path_join("mask.pck"))
 	else:
 		push_warning("[BuildInfo] The chosen build's file table could not be read; files it does not ship stay visible.")
-	content_version = int(selection.get("content_version", base_content_version))
+	content_version = int(selection["content_version"])
 	active_pack_path = pack_path
 	selected_branch = str(selection.get("branch", ""))
-	selected_tag = str(selection.get("tag", ""))
+	selected_tag = selection["tag"]
 	selection_follows_latest = str(selection.get("follow", "")) == "latest"
 	print("[BuildInfo] Mounted chosen build %s (content v%d) from %s" % [selected_tag, content_version, pack_path])
 	return true
@@ -243,17 +267,29 @@ func _mount_selected_build() -> bool:
 
 ## Why [param selection] cannot be mounted, or "" when it can.
 func _selection_problem(selection: Dictionary) -> String:
-	var pack_path := str(selection.get("pack_path", ""))
+	# The record is JSON from user://, so a field can hold any type. int() of an array, an
+	# object or null is a script error, and in a debug build that ends this function early,
+	# returning "" -- a pass -- before the size and checksum are compared.
+	for key: String in ["pack_path", "tag", "sha256"]:
+		if not selection.get(key) is String:
+			return "The chosen build's record is not one this launcher wrote."
+	for key: String in ["binary_version", "content_version", "size"]:
+		if not (selection.get(key) is int or selection.get(key) is float):
+			return "The chosen build's record is not one this launcher wrote."
+	var pack_path: String = selection["pack_path"]
 	# The record is data in user://: a path anywhere but where the updater keeps chosen
-	# builds is not one this launcher wrote.
-	if not pack_path.begins_with(BUILDS_DIR + "/") or pack_path.contains(".."):
+	# builds is not one this launcher wrote. Exactly there, too: the launch-time sweep removes
+	# any other directory, and the mask is written beside the pack, as mask.pck.
+	var parts := pack_path.trim_prefix(BUILDS_DIR + "/").split("/")
+	if not pack_path.begins_with(BUILDS_DIR + "/") or pack_path.contains("..") or parts.size() != 2 \
+			or not _is_build_dir_name(parts[0]) or parts[1] != "content.pck":
 		return "The chosen build's record does not point into %s." % BUILDS_DIR
 	if not FileAccess.file_exists(pack_path):
 		return "The chosen build's content pack is missing."
 	# A build is its tag (#118, #119); a choice without one names no build.
-	if str(selection.get("tag", "")).is_empty():
+	if (selection["tag"] as String).is_empty():
 		return "The chosen build's record names no build."
-	var chosen_binary := int(selection.get("binary_version", -1))
+	var chosen_binary := int(selection["binary_version"])
 	if chosen_binary != binary_version:
 		return "The chosen build was made for app build %d, and this is app build %d." % [chosen_binary, binary_version]
 	var probe := FileAccess.open(pack_path, FileAccess.READ)
@@ -265,6 +301,33 @@ func _selection_problem(selection: Dictionary) -> String:
 	var expected_sha := str(selection.get("sha256", "")).strip_edges().to_lower()
 	if expected_sha.is_empty() or FileAccess.get_sha256(pack_path).to_lower() != expected_sha:
 		return "The chosen build's content pack does not match its checksum."
+	return ""
+
+
+## Whether [param name] is a directory name the updater gives a chosen build: the first 16
+## hex digits of the SHA-256 of its tag (#118, #119). Nothing else under BUILDS_DIR is the
+## launcher's, so nothing else is mounted from it or swept: a game may keep its own files there.
+static func _is_build_dir_name(name: String) -> bool:
+	return name.length() == 16 and name == name.to_lower() and name.is_valid_hex_number(false)
+
+
+## The first file in [param files] (relative to res://, as a set) that this app cannot start
+## without, or "" when it ships them all: the main scene, and every autoload's script.
+func _first_missing_start_file(files: Dictionary) -> String:
+	var needed := PackedStringArray([str(ProjectSettings.get_setting("application/run/main_scene", ""))])
+	for property: Dictionary in ProjectSettings.get_property_list():
+		var key: String = property["name"]
+		if key.begins_with("autoload/"):
+			needed.append(str(ProjectSettings.get_setting(key)).trim_prefix("*"))
+	for entry: String in needed:
+		var path := entry
+		if path.begins_with("uid://") and ResourceUID.has_id(ResourceUID.text_to_id(path)):
+			path = ResourceUID.get_id_path(ResourceUID.text_to_id(path))
+		if path.is_empty():
+			continue
+		var file := path.simplify_path().trim_prefix("res://")
+		if not (files.has(file) or files.has(file + ".remap") or files.has(file + ".import")):
+			return path
 	return ""
 
 
@@ -373,8 +436,9 @@ static func list_pack_files(pack_path: String) -> Variant:
 		return null
 	file.get_64()  # file base
 	if format >= 3:
+		# get_64() is signed here: an offset of 2^63 or more reads as negative.
 		var directory := file.get_64()
-		if directory + 4 > file.get_length():
+		if directory < 0 or directory + 4 > file.get_length():
 			return null
 		file.seek(directory)
 	else:
@@ -395,13 +459,19 @@ static func list_pack_files(pack_path: String) -> Variant:
 		file.get_buffer(16)  # md5
 		if file.get_32() & 2:  # PACK_FILE_REMOVAL: the pack hides this path, not ships it
 			continue
-		files.append(path.trim_prefix("res://"))
+		# As PackedData::add_path() files it. A path listed any other way would not match the
+		# built-in one, and the mask would hide the chosen build's own copy.
+		files.append(path.simplify_path().trim_prefix("res://"))
 	return files
 
 
 ## Removes every chosen build but the one mounted now. A launch mounts one, and a
 ## download for a new choice waits in STAGING_DIR until it is verified, so nothing else
 ## in BUILDS_DIR will be read again.
+##
+## Only directories named as the updater names them (_is_build_dir_name()), and never
+## through a link: this runs at every launch, chosen build or not, and a game's own
+## files in this directory, or a linked folder's, are not this launcher's to delete.
 func _sweep_builds_dir() -> void:
 	var dir := DirAccess.open(BUILDS_DIR)
 	if dir == null:
@@ -410,16 +480,16 @@ func _sweep_builds_dir() -> void:
 	var keep := active_pack_path.get_base_dir() if not selected_tag.is_empty() else ""
 	for sub in dir.get_directories():
 		var path := BUILDS_DIR.path_join(sub)
-		if path != keep:
-			_remove_tree(path)
+		if path != keep and _is_build_dir_name(sub) and not dir.is_link(sub):
+			_remove_build_dir(path)
 
 
-func _remove_tree(path: String) -> void:
+## Removes [param path]'s files, then the directory. Not recursive: the updater writes no
+## subdirectories, so a directory holding one is left as it is.
+func _remove_build_dir(path: String) -> void:
 	var dir := DirAccess.open(path)
 	if dir == null:
 		return
-	for sub in dir.get_directories():
-		_remove_tree(path.path_join(sub))
 	for file in dir.get_files():
 		dir.remove(file)
 	DirAccess.remove_absolute(path)
