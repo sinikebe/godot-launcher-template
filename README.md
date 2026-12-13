@@ -312,8 +312,8 @@ would reach into the bar, because the screen is small or the bar's status wraps
 onto more lines, is moved up until it clears the bar by `menu_separation`. The
 other then clears it too, where the two share any width. Neither goes closer than
 `edge_margin` to the top, so a block taller than the room above the bar still
-reaches into it. A block already clear of the bar stays where its alignment puts
-it, and nothing moves while the bar is hidden.
+reaches into it. A block at least `menu_separation` clear of the bar stays where
+its alignment puts it, and nothing moves while the bar is hidden.
 
 ### Buttons
 

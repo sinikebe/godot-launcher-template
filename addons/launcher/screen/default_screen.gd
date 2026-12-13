@@ -17,6 +17,9 @@ const LOOK_VARIATIONS: PackedStringArray = [
 const LAUNCHER_THEME := preload("res://addons/launcher/theme/launcher_theme.tres")
 
 var _config: LauncherConfig
+## The theme this screen is styled from: the config's override, else its root's own.
+## Its root has it with the launcher's text styles added, which may be a copy.
+var _game_theme: Theme
 ## The launcher showing this screen, once it has connected the parts.
 var _launcher: Node = null
 var _menu_box: BoxContainer
@@ -40,9 +43,11 @@ var _laying_out := false
 ## whatever they set up, such as a language, is in force here.
 func _ready() -> void:
 	_config = BuildInfo.config
-	if _config.theme_override != null:
-		theme = _config.theme_override
-	theme = with_look_variations(theme)
+	_game_theme = _config.theme_override if _config.theme_override != null else theme
+	_follow_game_theme()
+	if _game_theme != null:
+		# A copy would not see a change the game makes to its theme as the screen shows.
+		_game_theme.changed.connect(_follow_game_theme)
 
 	_apply_identity()
 	_apply_background()
@@ -66,8 +71,9 @@ func _ready() -> void:
 ## variation styles that text its own way, falling back to its Label or Button for
 ## what the variation leaves out. The game's resource itself is left as it is.
 ##
-## Static, and used by the launcher too: its own dialog, on a screen of the game's
-## that has none, is styled from the launcher's theme.
+## Static, and used by the launcher too: for its own theme, and for its own dialog on
+## a screen of the game's whose %Dialog it cannot use, which is styled from that
+## screen's theme first.
 static func with_look_variations(game_theme: Theme) -> Theme:
 	if game_theme == null or game_theme == LAUNCHER_THEME:
 		return game_theme
@@ -88,6 +94,10 @@ static func with_look_variations(game_theme: Theme) -> Theme:
 			for item in LAUNCHER_THEME.get_theme_item_list(data_type, variation):
 				merged.set_theme_item(data_type, item, variation, LAUNCHER_THEME.get_theme_item(data_type, item, variation))
 	return merged if merged != null else game_theme
+
+
+func _follow_game_theme() -> void:
+	theme = with_look_variations(_game_theme)
 
 
 ## Called by the launcher once it has connected the parts.

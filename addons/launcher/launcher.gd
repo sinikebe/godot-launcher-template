@@ -167,6 +167,9 @@ var _screen_hooks := {}
 ## Stand-ins for the parts a screen does not have, and the row template: nodes out
 ## of the tree, freed with the launcher.
 var _detached: Array[Node] = []
+## What holds the launcher's own dialog, on a screen of the game's whose %Dialog it
+## cannot use: given the launcher's theme, which does not reach past its layer.
+var _dialog_holder: Control = null
 ## True while a dialog is open. Not _overlay.visible: a screen's closing animation
 ## keeps %Dialog visible after the dialog has closed.
 var _overlay_open := false
@@ -269,7 +272,9 @@ func _ready() -> void:
 	if _config.theme_override != null:
 		# With the launcher's text styles kept where the game's theme has none: its
 		# own dialog, on a screen of the game's that has none, is styled from here.
-		theme = DefaultScreenScript.with_look_variations(_config.theme_override)
+		_follow_theme_override()
+		# A copy would not see a change the game makes to its theme as the launcher shows.
+		_config.theme_override.changed.connect(_follow_theme_override)
 
 	# The screen builds itself as it enters the tree, after the hooks. Beneath what
 	# they added -- a panel of the game's own -- which would otherwise be under it,
@@ -638,10 +643,19 @@ func _add_default_dialog() -> Control:
 	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	holder.theme = theme
 	layer.add_child(holder)
+	_dialog_holder = holder
 	var dialog := (load(DEFAULT_DIALOG) as PackedScene).instantiate() as Control
-	dialog.theme = _screen.theme
+	# With the dialog's text styles where the screen's theme has none: asked first, its
+	# Label would otherwise answer for the title and the text.
+	dialog.theme = DefaultScreenScript.with_look_variations(_screen.theme)
 	holder.add_child(dialog)
 	return dialog
+
+
+func _follow_theme_override() -> void:
+	theme = DefaultScreenScript.with_look_variations(_config.theme_override)
+	if _dialog_holder != null:
+		_dialog_holder.theme = theme
 
 
 ## Takes [member _row_connections] off [param template], while it is still in the

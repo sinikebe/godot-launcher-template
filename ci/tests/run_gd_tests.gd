@@ -2682,7 +2682,34 @@ theme = ExtResource("2")
 		[own.get_font_size("font_size", "OverlayTitle"), own.get_color("font_color", "OverlayTitle")],
 		"look: the launcher's own dialog on a game's screen keeps its look under an override")
 	_close_launcher(launcher)
+	# And under a theme on the screen's root that sets Label but not the dialog's styles,
+	# which it is asked before the launcher's.
+	config.theme_override = null
+	_write("user://ci_look_screen.tscn", "[gd_scene load_steps=2 format=3]\n[sub_resource type=\"Theme\" id=\"1\"]\nLabel/colors/font_color = Color(0, 0, 0, 1)\n[node name=\"Screen\" type=\"Control\"]\ntheme = SubResource(\"1\")\nmetadata/launcher_screen_version = 1\n")
+	launcher = _open_screen("user://ci_look_screen.tscn")
+	eq([launcher._overlay_title.get_theme_color("font_color"), launcher._overlay_body.get_theme_color("font_color")],
+		[own.get_color("font_color", "OverlayTitle"), own.get_color("font_color", "OverlayBody")],
+		"look: and on a game's screen whose root has a theme without them")
+	eq(launcher._screen.theme.get_color("font_color", "Label"), Color.BLACK, "look: the screen's own theme left as it was")
+	_close_launcher(launcher)
 	DirAccess.remove_absolute("user://ci_look_screen.tscn")
+
+	# A change the game makes to its theme while the launcher shows, though both style
+	# themselves from a copy of it.
+	var live := Theme.new()
+	live.set_color("font_color", "Button", Color.RED)
+	config.theme_override = live
+	launcher = _open_launcher()
+	var added := Button.new()
+	launcher.add_child(added)
+	check(launcher.theme != live and launcher._screen.theme != live, "(premise) both styled from a copy")
+	live.set_color("font_color", "Button", Color.GREEN)
+	await process_frame
+	eq([launcher._quit_button.get_theme_color("font_color"), added.get_theme_color("font_color")], [Color.GREEN, Color.GREEN],
+		"look: a change the game makes to its theme reaches the screen, and what it added to the launcher")
+	_close_launcher(launcher)
+	live.set_color("font_color", "Button", Color.BLUE)
+	check(live.changed.get_connections().is_empty(), "look: and the theme is let go of with the launcher")
 	config.theme_override = saved[1]
 
 	# The menu stays above the update bar however tall the bar grows: a small base
