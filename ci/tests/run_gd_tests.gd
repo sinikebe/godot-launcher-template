@@ -2094,6 +2094,20 @@ func _launcher_leaving(_why: String) -> void:
 	pass
 """
 
+# Hooks that take more than the launcher passes, as default or variadic arguments,
+# which it can call all the same.
+const SPARE_ARGS_SCREEN_SCRIPT := """extends Control
+var calls := []
+func _launcher_ready(...args: Array) -> void:
+	calls.append("ready with %d" % args.size())
+func _launcher_refreshed(_extra := 0) -> void:
+	calls.append("refreshed")
+func _launcher_dialog_opening(_dialog: Control, _extra := 1) -> void:
+	calls.append("opening")
+func _launcher_dialog_closing(_dialog: Control, ..._rest: Array) -> void:
+	calls.append("closing")
+"""
+
 const ROW_SCRIPT := """extends Button
 func made_from_template() -> bool:
 	return true
@@ -2172,10 +2186,14 @@ unique_name_in_owner = true
 
 # What can go wrong: no version, a part of the wrong class, a part named twice, and a
 # dialog without its secondary button. Its root is a container, which would lay out
-# whatever were added to it.
-const BAD_SCREEN := """[gd_scene load_steps=2 format=3]
+# whatever were added to it, and has a theme of its own, which sets one size for
+# every button's text.
+const BAD_SCREEN := """[gd_scene load_steps=3 format=3]
 [ext_resource type="PackedScene" path="user://ci_other_menu.tscn" id="1"]
+[sub_resource type="Theme" id="2"]
+Button/font_sizes/font_size = 30
 [node name="Screen" type="VBoxContainer"]
+theme = SubResource("2")
 [node name="Menu" parent="." instance=ExtResource("1")]
 [node name="StatusLabel" type="Button" parent="."]
 unique_name_in_owner = true
@@ -2224,6 +2242,13 @@ unique_name_in_owner = true
 unique_name_in_owner = true
 [node name="PlayButton" type="Button" parent="."]
 unique_name_in_owner = true
+"""
+
+const SPARE_ARGS_SCREEN := """[gd_scene load_steps=2 format=3]
+[ext_resource type="Script" path="user://ci_spare_args_screen.gd" id="1"]
+[node name="Screen" type="Control"]
+script = ExtResource("1")
+metadata/launcher_screen_version = VERSION
 """
 
 const NODE2D_SCREEN := """[gd_scene format=3]
@@ -2276,6 +2301,7 @@ func _test_game_screen() -> void:
 	var version: int = load("res://addons/launcher/launcher.gd").SCREEN_VERSION
 	_write("user://ci_screen.gd", SCREEN_SCRIPT)
 	_write("user://ci_odd_screen.gd", ODD_SCREEN_SCRIPT)
+	_write("user://ci_spare_args_screen.gd", SPARE_ARGS_SCREEN_SCRIPT)
 	_write("user://ci_row.gd", ROW_SCRIPT)
 	_write("user://ci_menu.tscn", MENU_SCENE)
 	_write("user://ci_other_menu.tscn", OTHER_MENU_SCENE)
@@ -2287,11 +2313,25 @@ func _test_game_screen() -> void:
 	_write("user://ci_screen_odd.tscn", ODD_SCREEN.replace("VERSION", str(version)))
 	_write("user://ci_screen_scriptless.tscn", SCRIPTLESS_SCREEN)
 	_write("user://ci_screen_node2d.tscn", NODE2D_SCREEN)
+	_write("user://ci_screen_spare_args.tscn", SPARE_ARGS_SCREEN.replace("VERSION", str(version)))
 
 	# No file: the default screen.
 	var launcher := _open_screen("user://ci_no_such_screen.tscn")
 	eq(launcher._screen.scene_file_path, launcher.DEFAULT_SCREEN, "game screen: none, so the default")
 	eq(launcher._screen_problems, PackedStringArray(), "game screen: and nothing to report")
+	# A window narrower than the dialog, as a game's own window settings can make it.
+	var wide: float = launcher._overlay_width
+	launcher.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	launcher.size = Vector2(360, 640)
+	launcher._show_overlay("Title", "Body", "OK", Callable(launcher, "_hide_overlay"), "Later", Callable())
+	await process_frame
+	var frame: Rect2 = launcher._overlay_dialog.get_global_rect()
+	check(launcher.get_global_rect().grow(0.5 - launcher.OVERLAY_MARGIN).encloses(frame),
+		"dialog: no wider than a narrow window, less its margins (%s in %s)" % [frame, launcher.get_global_rect()])
+	launcher.size = Vector2(1280, 720)
+	await process_frame
+	eq(launcher._overlay_dialog.size.x, wide, "dialog: and as wide as it was made once the window has the room")
+	launcher._hide_overlay()
 	_close_launcher(launcher)
 
 	launcher = _open_screen("user://ci_screen_full.tscn")
@@ -2342,6 +2382,15 @@ func _test_game_screen() -> void:
 	launcher.play_requested.connect(count_play)
 	launcher._play_button.pressed.emit()
 	eq(played[0], 0, "game screen: a part pressed while a dialog is open does nothing")
+	var builds_serial: int = launcher._builds_serial
+	var update_state: int = _us.state
+	# Update would ask to restart.
+	_us.state = _us.State.RESTART_REQUIRED
+	for part: BaseButton in [launcher._notes_button, launcher._builds_button, launcher._update_button]:
+		part.pressed.emit()
+	_us.state = update_state
+	check(launcher._overlay_title.text == "Again" and launcher._builds_serial == builds_serial,
+		"game screen: nor Notes, Builds or Update, which would each open a dialog over it")
 	launcher._hide_overlay()
 	check(screen.calls.has("closing") and not launcher._overlay_open and launcher._overlay.visible,
 		"game screen: a closing dialog stays up while its animation plays")
@@ -2408,6 +2457,9 @@ func _test_game_screen() -> void:
 		and veil.color.a == 0.0, "game screen: while it leaves, a clear veil takes the mouse and the keyboard")
 	launcher._notes_button.pressed.emit()
 	check(not launcher._overlay_open, "game screen: and a part pressed meanwhile, as by its shortcut, does nothing")
+	launcher._prompt_restart()
+	check(not launcher._overlay_open and launcher.get_viewport().gui_get_focus_owner() == veil,
+		"game screen: nor does a dialog open, as a download finishing would, to take the focus from the veil")
 	check(await _wait_until(func() -> bool: return not launcher._leaving, 3000), "(premise) the scene change failed, leaving the launcher usable")
 	var leaving: int = screen.calls.find("leaving")
 	check(leaving >= 0 and screen.calls.find("left") > leaving, "game screen: Play waits for _launcher_leaving()")
@@ -2433,7 +2485,7 @@ func _test_game_screen() -> void:
 	check(_has_problem(launcher, "2 nodes are called %UpdateButton"), "game screen: a part named twice is reported")
 	check(not launcher._update_button.is_inside_tree(), "game screen: and neither is driven")
 	check(_has_problem(launcher, "%Dialog has no %DialogSecondary"), "game screen: a dialog missing a part is reported")
-	var layer: Node = launcher._overlay.get_parent()
+	var layer: Node = launcher._overlay.get_parent().get_parent()
 	check(launcher._overlay.scene_file_path == launcher.DEFAULT_DIALOG and layer is CanvasLayer
 		and layer.get_parent() == launcher and layer.layer == launcher.DIALOG_LAYER,
 		"game screen: and the launcher's own dialog shown on a layer above the screen instead")
@@ -2446,11 +2498,29 @@ func _test_game_screen() -> void:
 	eq(launcher._overlay_primary.get_theme_stylebox("normal"),
 		(load("res://addons/launcher/theme/launcher_theme.tres") as Theme).get_stylebox("normal", "Button"),
 		"game screen: in the launcher's theme")
+	launcher._fill_overlay_list([{"id": "a", "text": "A"}])
+	eq([launcher._overlay_primary.get_theme_font_size("font_size"),
+		launcher._overlay_list.get_child(0).get_theme_font_size("font_size")], [30, 30],
+		"game screen: under the screen's own, asked first, as it would be inside the screen")
 	launcher.hide()
 	check(not launcher._overlay.is_visible_in_tree(), "game screen: and hidden with the launcher")
 	launcher.show()
 	launcher._hide_overlay()
 	_close_launcher(launcher)
+
+	# A launcher kept hidden from the start, beside the game.
+	var hidden_parent := Control.new()
+	hidden_parent.hide()
+	root.add_child(hidden_parent)
+	launcher = (load("res://addons/launcher/launcher.tscn") as PackedScene).instantiate()
+	launcher._screen_path = "user://ci_screen_bad.tscn"
+	hidden_parent.add_child(launcher)
+	launcher._show_overlay("Title", "Body", "OK", Callable(launcher, "_hide_overlay"), "", Callable())
+	check(not launcher._overlay.is_visible_in_tree(), "game screen: the launcher's own dialog is hidden with a launcher that starts hidden")
+	hidden_parent.show()
+	check(launcher._overlay.is_visible_in_tree(), "game screen: and shown with it")
+	launcher._hide_overlay()
+	hidden_parent.free()
 
 	launcher = _open_screen("user://ci_screen_two_dialogs.tscn")
 	screen = launcher._screen
@@ -2476,6 +2546,16 @@ func _test_game_screen() -> void:
 		and not launcher._screen_has("_launcher_dialog_closing"), "game screen: and not called, which would only log an error")
 	_close_launcher(launcher)
 
+	launcher = _open_screen("user://ci_screen_spare_args.tscn")
+	screen = launcher._screen
+	launcher._show_overlay("Title", "Body", "OK", Callable(launcher, "_hide_overlay"), "", Callable())
+	launcher._hide_overlay()
+	check(not _has_problem(launcher, "on the screen does not take"), "game screen: hooks with default or variadic arguments are not reported")
+	eq(screen.calls.filter(func(entry: String) -> bool: return entry != "refreshed"), ["ready with 1", "opening", "closing"],
+		"game screen: and are called, with what the launcher passes")
+	check(screen.calls.has("refreshed"), "game screen: each of them")
+	_close_launcher(launcher)
+
 	for path: String in ["user://ci_screen_scriptless.tscn", "user://ci_screen_node2d.tscn"]:
 		launcher = _open_screen(path)
 		eq(launcher._screen.scene_file_path, launcher.DEFAULT_SCREEN, "game screen: %s cannot be used, so the default" % path.get_file())
@@ -2496,7 +2576,8 @@ func _test_game_screen() -> void:
 	quit_on_go_back = saved[3]
 	for file in ["ci_screen.gd", "ci_odd_screen.gd", "ci_row.gd", "ci_menu.tscn", "ci_other_menu.tscn", "ci_panel.tscn",
 			"ci_screen_full.tscn", "ci_screen_old.tscn", "ci_screen_bad.tscn", "ci_screen_two_dialogs.tscn",
-			"ci_screen_odd.tscn", "ci_screen_scriptless.tscn", "ci_screen_node2d.tscn"]:
+			"ci_screen_odd.tscn", "ci_screen_scriptless.tscn", "ci_screen_node2d.tscn",
+			"ci_spare_args_screen.gd", "ci_screen_spare_args.tscn"]:
 		DirAccess.remove_absolute("user://" + file)
 
 

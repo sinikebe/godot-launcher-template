@@ -36,6 +36,10 @@ func _run() -> void:
 		return
 	# No update check: this judges the screen, not the network.
 	build_info.config.check_on_launch = false
+	# In the window the game opens in. A headless run's is 64×64, which would judge the
+	# screen at a size no player sees it.
+	root.size = _window_size()
+	await process_frame
 	var launcher: Node = (load("res://addons/launcher/launcher.tscn") as PackedScene).instantiate()
 	root.add_child(launcher)
 	for i in FRAMES:
@@ -71,7 +75,7 @@ func _run() -> void:
 	if (launcher.get("_overlay") as CanvasItem).visible:
 		problems.append("%Dialog was still showing after its closing animation.")
 
-	print("Launcher screen: %s" % screen.scene_file_path)
+	print("Launcher screen: %s, in a %d×%d window" % [screen.scene_file_path, root.size.x, root.size.y])
 	for problem in problems:
 		print("FAIL  " + problem)
 	if problems.is_empty():
@@ -79,8 +83,25 @@ func _run() -> void:
 	quit(1 if not problems.is_empty() else 0)
 
 
-## The files [param path] needs that are not there, and those its scenes need, each
+## The size of the window the project opens in on a desktop: its window size
+## override, where it sets one, else its viewport's.
+func _window_size() -> Vector2i:
+	var size := Vector2i(
+		int(ProjectSettings.get_setting("display/window/size/viewport_width")),
+		int(ProjectSettings.get_setting("display/window/size/viewport_height")))
+	var override := Vector2i(
+		int(ProjectSettings.get_setting("display/window/size/window_width_override", 0)),
+		int(ProjectSettings.get_setting("display/window/size/window_height_override", 0)))
+	if override.x > 0:
+		size.x = override.x
+	if override.y > 0:
+		size.y = override.y
+	return size
+
+
+## The files [param path] needs that are not there, and those they need in turn, each
 ## once: Godot loads a scene without them, logging an error that is no SCRIPT ERROR.
+## A theme missing its font is lost whole.
 func _missing_files(path: String, seen := {}) -> PackedStringArray:
 	var missing := PackedStringArray()
 	for dependency in ResourceLoader.get_dependencies(path):
@@ -98,6 +119,6 @@ func _missing_files(path: String, seen := {}) -> PackedStringArray:
 		seen[file] = true
 		if not ResourceLoader.exists(file):
 			missing.append("%s needs %s, which is not there." % [path, file])
-		elif file.get_extension() in ["tscn", "scn"]:
+		else:
 			missing.append_array(_missing_files(file, seen))
 	return missing

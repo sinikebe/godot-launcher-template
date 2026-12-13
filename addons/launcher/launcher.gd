@@ -224,6 +224,9 @@ var _builds_serial := 0
 var _builds_showing := false
 ## The dialog's width from the scene, which the Builds dialog widens.
 var _overlay_width := 0.0
+## The width the dialog showing asks for: [member _overlay_width], or the Builds
+## dialog's. _fit_overlay() gives it no more than the window has room for.
+var _overlay_wanted_width := 0.0
 ## What had focus when the overlay opened, to have it back when it closes.
 var _focus_before_overlay: Control = null
 ## Reads a build's manifest for the Builds dialog's confirmation; UpdateService's, unless
@@ -277,6 +280,7 @@ func _ready() -> void:
 	_overlay.hide()
 	_progress.hide()
 	_overlay_width = _overlay_dialog.custom_minimum_size.x
+	_overlay_wanted_width = _overlay_width
 	_inspector = UpdateService.inspect_build
 	_version_label.text = BuildInfo.display_version()
 
@@ -613,19 +617,24 @@ func _take_dialog() -> void:
 func _add_default_dialog() -> Control:
 	var layer := CanvasLayer.new()
 	layer.layer = DIALOG_LAYER
-	add_child(layer)
 	# Hidden with the launcher, as it would be inside it: a CanvasLayer is drawn
-	# whatever the visibility of the node it is under.
+	# whatever the visibility of the node it is under. Set now as well as on each
+	# change, for a launcher that comes into the tree hidden.
+	layer.visible = is_visible_in_tree()
+	add_child(layer)
 	visibility_changed.connect(func() -> void: layer.visible = is_visible_in_tree())
+	# No theme reaches past a CanvasLayer, so the dialog is given the two it would have
+	# had inside the screen, asked in the same order: the screen's own, then the
+	# launcher's. Merged into one theme, an item the launcher's sets for a type would
+	# win over one the screen's sets for all of them, such as its default font size.
+	var holder := Control.new()
+	holder.set_anchors_preset(Control.PRESET_FULL_RECT)
+	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	holder.theme = theme
+	layer.add_child(holder)
 	var dialog := (load(DEFAULT_DIALOG) as PackedScene).instantiate() as Control
-	# No theme reaches past a CanvasLayer, so the dialog is given the one it would
-	# have had inside the screen: the screen's own over the launcher's.
-	var look := Theme.new()
-	for source: Theme in [theme, _screen.theme]:
-		if source != null:
-			look.merge_with(source)
-	dialog.theme = look
-	layer.add_child(dialog)
+	dialog.theme = _screen.theme
+	holder.add_child(dialog)
 	return dialog
 
 
@@ -764,8 +773,9 @@ func _tell_screen_refreshed() -> void:
 ## Runs the screen's [param method] and returns once it has finished, or after
 ## [param wait_msec] at the most, in real time. A method that does not await returns
 ## at once.
-## [param then], if given, is called the moment the method returns, in the same frame,
-## and not at all if it is cut short.
+## [param then], if given, is called the moment the method returns, in the same frame.
+## That is so even after the wait has given up on it: a [param then] that must not
+## run late checks for itself, as _hide_closed_overlay() does.
 func _wait_for_screen(method: String, args: Array, wait_msec: int, then := Callable()) -> void:
 	if not _screen_has(method):
 		return
@@ -1152,8 +1162,8 @@ func _say_builds() -> void:
 			_say_confirm()
 	_builds_showing = true
 	# One width for every page, so Back stays where it was from one page to the next.
-	_overlay_dialog.custom_minimum_size.x = maxf(_overlay_width,
-		minf(OVERLAY_LIST_WIDTH, size.x - 2.0 * OVERLAY_MARGIN))
+	_overlay_wanted_width = maxf(_overlay_width, OVERLAY_LIST_WIDTH)
+	_fit_overlay()
 
 
 ## Moves the Builds dialog to [param view]. A confirmation of a switch starts reading
@@ -1477,9 +1487,15 @@ func _show_history() -> void:
 ## The text is capped at the height the screen leaves for it, and at
 ## [param scroll_height] too when that is above 0 -- the long history uses it to
 ## stay compact. Text under its cap is shown whole; text over it scrolls.
+##
+## Nothing opens once Play is on its way into the game, such as a download that
+## finishes meanwhile asking to restart: it would take the keyboard's focus from
+## the veil, for Enter to press its button.
 func _show_overlay(title: String, body: String, primary_text: String,
 		primary_action: Callable, secondary_text: String, resay: Callable,
 		scroll_height: float = 0.0) -> void:
+	if _leaving:
+		return
 	var focused := get_viewport().gui_get_focus_owner()
 	var opening := not _overlay_open
 	if opening:
@@ -1506,7 +1522,7 @@ func _show_overlay(title: String, body: String, primary_text: String,
 		_kept_list_focus = focused.get_index()
 		_kept_list_focus_id = str(focused.get_meta(&"overlay_item", ""))
 	_fill_overlay_list([])
-	_overlay_dialog.custom_minimum_size.x = _overlay_width
+	_overlay_wanted_width = _overlay_width
 	_overlay_text_cap = scroll_height
 	_fit_overlay()
 	_overlay_open = true
@@ -1541,6 +1557,11 @@ func _show_overlay(title: String, body: String, primary_text: String,
 ## Runs again whenever the screen changes size: a desktop window resized, or a
 ## phone turning in a game that allows both orientations.
 func _fit_overlay() -> void:
+	# No wider than the window, less OVERLAY_MARGIN either side, which a game's own
+	# window settings may make narrower than the dialog: first, as the text's height
+	# depends on its width.
+	_overlay_dialog.custom_minimum_size.x = minf(_overlay_wanted_width,
+		maxf(size.x - 2.0 * OVERLAY_MARGIN, 0.0))
 	var text_height := _overlay_scroll.get_combined_minimum_size().y
 	var rest_of_dialog := 0.0
 	var outer := _overlay_scroll.get_parent()

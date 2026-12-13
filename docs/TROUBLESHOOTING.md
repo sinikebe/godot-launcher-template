@@ -326,7 +326,8 @@ its `launcher_screen_version` to the new number. A part of the wrong class, a
 name used twice, a `%Dialog` missing a part, or a hook declared with the wrong
 arguments is named in its line; the [parts table](SCREEN.md#parts) says what
 each must be. So is a file the screen needs that is not there, and a dialog
-whose text or buttons would be out of sight. A screen that could not be used
+whose text or buttons would be out of sight in the window your project opens
+in. A screen that could not be used
 at all, because it fails to load, its root is not a `Control`, or its root's
 script has an error, says so. Players are shown the default screen instead
 until it is fixed.
