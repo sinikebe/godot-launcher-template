@@ -170,8 +170,11 @@ was changed. Remove the build from the catalog, or publish its release again.
 
 The dialog read the build's manifest before offering it, and the switch would
 fail: the line under the title says why. It is one of the messages in this
-section, or "No content pack published for …" (the release has no pack for
-this platform), or "The manifest is missing a checksum for this download."
+section, or one of these: "No content pack published for …" (the release has
+no pack for this platform), "The manifest is missing a checksum for this
+download.", "The update manifest is malformed.", or "This build is too old to
+understand the update feed." (its manifest is a newer schema than this launcher
+reads).
 Nothing was changed. A connection problem is not this: then the dialog says
 "This build could not be checked" and still offers the switch, which tries again.
 

@@ -1892,8 +1892,13 @@ func _test_catalog_answers() -> void:
 	_bi.selected_tag = "a1"
 	_bi.clear_state()
 	check(_us.is_default_older_than_running(), "older: the default build below the chosen one running")
-	_bi.write_state({"content_version": 8, "branch": _bi.release_branch})
+	var installed_pack := "user://ci_installed_update.pck"
+	FileAccess.open(installed_pack, FileAccess.WRITE).store_string("pack")
+	_bi.write_state({"content_version": 8, "branch": _bi.release_branch, "pack_path": installed_pack})
 	check(not _us.is_default_older_than_running(), "older: not once the app's own branch installed a newer update")
+	_bi.write_state({"content_version": 8, "branch": _bi.release_branch, "pack_path": "user://ci_no_such_pack.pck"})
+	check(_us.is_default_older_than_running(), "older: (an update whose pack is gone does not count)")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(installed_pack))
 	_bi.write_state({"content_version": 8, "branch": "elsewhere"})
 	check(_us.is_default_older_than_running(), "older: (an update for another branch does not count)")
 	_bi.clear_state()
@@ -2044,9 +2049,34 @@ func _test_builds_dialog() -> void:
 	await process_frame
 	eq([launcher._overlay_title.text, launcher.get_viewport().gui_get_focus_owner()],
 		["Another app build needed", launcher._overlay_secondary], "dialog: once that button opens a browser, focus is on Back")
-	launcher._inspector = func(_build: Dictionary) -> Dictionary: return inspection["result"]
 	launcher._overlay_back.call()
 	eq(launcher._overlay_title.text, "feature/a", "dialog: (and Back goes back to the branch)")
+
+	# That page is a new page: its button waits too, on a delay of its own.
+	launcher._confirm_delay_msec = 500
+	launcher._go_builds({"page": "confirm", "kind": "pin", "branch": "feature/a", "build": a8, "row": str(a8["tag"])})
+	var first_token: int = launcher._builds_view["arm_token"]
+	await process_frame
+	await process_frame
+	var other_page: Dictionary = launcher._builds_view
+	eq([launcher._overlay_title.text, launcher._overlay_primary.disabled], ["Another app build needed", true],
+		"dialog: the release page's button is off for a moment too")
+	launcher._arm_confirm(other_page, first_token)
+	check(launcher._overlay_primary.disabled, "dialog: (the Switch page's own timer does not end that moment)")
+	launcher._arm_confirm(other_page, int(other_page["arm_token"]))
+	check(not launcher._overlay_primary.disabled, "dialog: its own does")
+	launcher._confirm_delay_msec = 0
+
+	# An answer for a launcher gone from the screen is kept, and not said.
+	launcher._go_builds({"page": "confirm", "kind": "pin", "branch": "feature/a", "build": a8, "row": str(a8["tag"])})
+	var away: Dictionary = launcher._builds_view
+	root.remove_child(launcher)
+	await process_frame
+	await process_frame
+	root.add_child(launcher)
+	check(not (away["inspect"] as Dictionary).is_empty(), "dialog: an answer that came while the launcher was away is kept")
+	launcher._inspector = func(_build: Dictionary) -> Dictionary: return inspection["result"]
+	launcher._go_builds({"page": "builds", "branch": "feature/a", "focus": str(a8["tag"])})
 
 	# A double-click on a row: its second click lands where the confirmation's button is.
 	inspection["result"] = {"ok": true, "size": 2048, "app_build": _bi.binary_version, "error": ""}
@@ -2058,7 +2088,7 @@ func _test_builds_dialog() -> void:
 	launcher._on_overlay_primary()
 	eq([launcher._overlay.visible, launcher._overlay_title.text, _us.state], [true, "Switch to v1.8 (build 8)?", state_before],
 		"dialog: a press then does nothing")
-	launcher._arm_confirm(opened)
+	launcher._arm_confirm(opened, int(opened["arm_token"]))
 	eq([launcher._overlay_primary.disabled, launcher.get_viewport().gui_get_focus_owner()], [false, launcher._overlay_primary],
 		"dialog: a moment later it can, with focus where it was")
 	launcher._confirm_delay_msec = 0
@@ -2069,6 +2099,27 @@ func _test_builds_dialog() -> void:
 	eq([launcher._overlay_title.text, launcher._overlay_primary.text], ["Pin v1.3 (build 3)?", "Pin"], "dialog: pinning the running build says so")
 	check(launcher._overlay_body.text.contains("nothing is downloaded") and not launcher._overlay_body.text.contains("Builds button"),
 		"dialog: with nothing to download, and a Builds button it plainly has")
+	check(not launcher._overlay_body.text.contains("older than"), "dialog: nor saves it may not read: it runs already")
+
+	# The version stamp follows a pin or follow of the running build.
+	var follows: bool = _bi.selection_follows_latest
+	_bi.selection_follows_latest = not follows
+	launcher._refresh_update_ui()
+	eq(launcher._version_label.text, _bi.display_version(), "dialog: the version stamp says what runs now")
+	_bi.selection_follows_latest = follows
+	launcher._refresh_update_ui()
+
+	# A row before the focused one gone when the page is said again: focus stays on its row.
+	launcher._go_builds({"page": "builds", "branch": "feature/a"})
+	(launcher._overlay_list.get_child(2) as Button).grab_focus()
+	var all_builds: Array = _us.catalog_branches[1]["builds"]
+	_us.catalog_branches[1]["builds"] = [all_builds[1]]
+	launcher._resaying = true
+	launcher._overlay_resay.call()
+	launcher._resaying = false
+	eq((launcher.get_viewport().gui_get_focus_owner() as Button).text.begins_with("v1.3 (build 3)"), true,
+		"dialog: a row gone before it leaves focus on the same row")
+	_us.catalog_branches[1]["builds"] = all_builds
 
 	# A row gone from the list when the page is said again: focus on the nearest one.
 	launcher._go_builds({"page": "builds", "branch": "feature/a"})

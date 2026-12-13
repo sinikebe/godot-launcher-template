@@ -1283,7 +1283,9 @@ func is_default_older_than_running() -> bool:
 	var default := int(BuildInfo.get("base_content_version"))
 	var state: Dictionary = BuildInfo.read_state()
 	var installed: Variant = state.get("content_version")
-	if _is_number(installed) and str(state.get("branch", "")) == _release_branch():
+	# As BuildInfo would mount it: for this branch, and with its pack there.
+	if _is_number(installed) and str(state.get("branch", "")) == _release_branch() \
+			and FileAccess.file_exists(str(state.get("pack_path", ""))):
 		default = maxi(default, int(installed))
 	return default < BuildInfo.content_version
 

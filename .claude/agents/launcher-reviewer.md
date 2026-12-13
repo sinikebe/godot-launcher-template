@@ -114,7 +114,9 @@ another app build gets a page whose only action opens its release page, and one 
 manifest otherwise rules out a page with only Back, never a choose button. The
 confirm button stays disabled until the manifest has answered and the page has been
 up for `_confirm_delay_msec`, since the second click of a double-click on a row
-lands where that button is; `_on_overlay_primary()` ignores a disabled button. The
+lands where that button is; `_on_overlay_primary()` ignores a disabled button. When
+the answer turns the page into the release-page one, that page waits its own delay
+(`_delay_confirm()`, with a token so the first timer cannot end it). The
 page warns when the build is older than the running one (saves it may not read) or
 older than `base_content_version` (no Builds button), and a return when the default
 build is older than the running one. Its state

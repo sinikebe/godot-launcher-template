@@ -150,8 +150,9 @@ var _confirm_delay_msec := 500
 ## another language.
 var _selection_error := ""
 ## The place in the overlay's list that had focus before the same page was said again
-## in another language, or -1.
+## in another language, or -1, and that row's id.
 var _kept_list_focus := -1
+var _kept_list_focus_id := ""
 ## The game's hooks object, held for as long as the launcher is up so that
 ## signals it connected to its own methods keep working.
 var _hooks: Object = null
@@ -671,6 +672,8 @@ func _explain_install_handoff() -> void:
 
 func _refresh_update_ui() -> void:
 	_status_label.text = UpdateService.status_text()
+	# Pinning or following the running build changes how it is described.
+	_version_label.text = BuildInfo.display_version()
 
 	_progress.visible = UpdateService.state == UpdateService.State.DOWNLOADING
 
@@ -839,35 +842,56 @@ func _go_builds(view: Dictionary) -> void:
 		view["inspect"] = {}
 		_inspect_build(view)
 	if view.get("page") == "confirm" and not view.has("armed"):
-		view["armed"] = _confirm_delay_msec <= 0
-		if not view["armed"]:
-			get_tree().create_timer(_confirm_delay_msec / 1000.0).timeout.connect(_arm_confirm.bind(view))
+		_delay_confirm(view)
 	_say_builds()
 
 
 func _inspect_build(view: Dictionary) -> void:
 	var result: Dictionary = await _inspector.call(view["build"])
 	view["inspect"] = result
+	if not _still_showing(view):
+		return
+	# For another app build the button becomes Open release page: a new page, which waits
+	# its moment as a new page does, and a press meant for Switch must not open a browser
+	# instead. Back says nothing new.
+	var other_app := bool(result.get("ok", false)) and int(result.get("app_build", 0)) != BuildInfo.binary_version
 	var on_primary := get_viewport().gui_get_focus_owner() == _overlay_primary
+	if other_app:
+		_delay_confirm(view)
 	_resay_builds(view)
-	# For another app build the button becomes Open release page: a press meant for
-	# Switch must not open a browser instead. Back says nothing new.
-	if on_primary and is_same(view, _builds_view) and _builds_showing and _overlay_secondary.visible \
-			and bool(result.get("ok", false)) and int(result.get("app_build", 0)) != BuildInfo.binary_version:
+	if other_app and on_primary and _overlay_secondary.visible:
 		_overlay_secondary.grab_focus()
 
 
-## Lets [param view], a confirmation, be confirmed, once the player has had it in front
-## of them for a moment.
-func _arm_confirm(view: Dictionary) -> void:
+## Keeps [param view], a confirmation, from being confirmed until it has been in front of
+## the player for a moment. Real time: a game's time scale does not stretch it.
+func _delay_confirm(view: Dictionary) -> void:
+	view["armed"] = _confirm_delay_msec <= 0
+	# A timer for an earlier delay of the same page must not end this one.
+	view["arm_token"] = int(view.get("arm_token", 0)) + 1
+	if not view["armed"]:
+		get_tree().create_timer(_confirm_delay_msec / 1000.0, true, false, true).timeout.connect(
+			_arm_confirm.bind(view, int(view["arm_token"])))
+
+
+## Lets [param view] be confirmed, if [param token] is still its latest delay.
+func _arm_confirm(view: Dictionary, token: int) -> void:
+	if int(view.get("arm_token", 0)) != token:
+		return
 	view["armed"] = true
 	_resay_builds(view)
 
 
+## Whether the Builds dialog still shows [param view]: not left, closed or opened again
+## since, nor the launcher gone from the screen.
+func _still_showing(view: Dictionary) -> bool:
+	return is_same(view, _builds_view) and _builds_showing and is_inside_tree()
+
+
 ## Says the Builds dialog's page again as for a language change, so the player keeps
-## their place: if it is still [param view], and not left, closed or opened again since.
+## their place, if it still shows [param view].
 func _resay_builds(view: Dictionary) -> void:
-	if not is_same(view, _builds_view) or not _builds_showing:
+	if not _still_showing(view):
 		return
 	_resaying = true
 	_say_builds()
@@ -1018,6 +1042,7 @@ func _say_confirm() -> void:
 				tr("Open release page"), UpdateService.open_build_release_page.bind(build), tr("Back"), _say_builds)
 			_overlay_secondary_action = _go_builds.bind(back)
 			_overlay_back = _overlay_secondary_action
+			_overlay_primary.disabled = not bool(_builds_view.get("armed", true))
 			return
 		if kind == "follow":
 			title = tr("Follow %s?") % branch_name
@@ -1037,7 +1062,9 @@ func _say_confirm() -> void:
 			if not bool(inspect.get("ok", false)):
 				lines.append(tr("This build could not be checked: %s") % str(inspect.get("error", "")))
 			lines.append(tr("Its content is downloaded and checked, then the game restarts to run it."))
-		if UpdateService.is_older_than_running(build):
+		if running:
+			lines.append(tr("Your saves are not touched."))
+		elif UpdateService.is_older_than_running(build):
 			lines.append(tr("This build is older than the one running now. Your saves are not touched, but it may not read saves that a newer build made."))
 		elif UpdateService.is_older_than_app(build):
 			lines.append(tr("This build is older than the one this app was installed with. Your saves are not touched, but it may not read saves that a newer build made."))
@@ -1149,8 +1176,10 @@ func _show_overlay(title: String, body: String, primary_text: String,
 	_overlay_back = Callable()
 	_builds_showing = false
 	_kept_list_focus = -1
+	_kept_list_focus_id = ""
 	if _resaying and focused != null and focused.get_parent() == _overlay_list:
 		_kept_list_focus = focused.get_index()
+		_kept_list_focus_id = str(focused.get_meta(&"overlay_item", ""))
 	_fill_overlay_list([])
 	_overlay_dialog.custom_minimum_size.x = _overlay_width
 	_overlay_text_cap = scroll_height
@@ -1274,22 +1303,38 @@ func _fill_overlay_list(items: Array, focus := "") -> void:
 		_overlay_list.add_child(button)
 	_overlay_list.visible = not items.is_empty()
 	if items.is_empty():
+		# The row that had focus is gone with the list: the dialog's button has it. Not
+		# when the dialog closes, which gives focus back to what had it before.
+		if _kept_list_focus >= 0 and _overlay.visible:
+			_overlay_primary.grab_focus()
 		return
 	if _kept_list_focus >= 0:
-		# The nearest row, should the list have lost the one that had it.
-		(_overlay_list.get_child(mini(_kept_list_focus, _overlay_list.get_child_count() - 1)) as Button).grab_focus()
+		# The same row, or the nearest one should the list have lost it.
+		var row := _list_row(_kept_list_focus_id)
+		if row == null:
+			row = _overlay_list.get_child(mini(_kept_list_focus, _overlay_list.get_child_count() - 1))
+		row.grab_focus()
 		return
 	if _resaying:
 		return
-	if not focus.is_empty():
-		for button: Button in _overlay_list.get_children():
-			if str(button.get_meta(&"overlay_item")) == focus:
-				button.grab_focus()
-				return
+	var wanted := _list_row(focus)
+	if wanted != null:
+		wanted.grab_focus()
+		return
 	for button: Button in _overlay_list.get_children():
 		if not button.disabled:
 			button.grab_focus()
 			return
+
+
+## The row of the overlay's list whose id is [param id], or null.
+func _list_row(id: String) -> Button:
+	if id.is_empty():
+		return null
+	for button: Button in _overlay_list.get_children():
+		if str(button.get_meta(&"overlay_item")) == id:
+			return button
+	return null
 
 
 ## Scrolls [param button], a row of the overlay's list that has just taken focus, clear of
