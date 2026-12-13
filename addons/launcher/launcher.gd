@@ -218,8 +218,10 @@ func _ready() -> void:
 	_refresh_update_ui()
 	_screen_built = true
 
-	# Before the screen's own _launcher_ready(), which may move it.
-	_grab_home_focus()
+	# Before the screen's own _launcher_ready(), which may move it. Not when the game's
+	# hooks have given focus to something of their own: a menu they built, say.
+	if get_viewport().gui_get_focus_owner() == null:
+		_grab_home_focus()
 	if _screen.has_method("_launcher_ready"):
 		_screen.call("_launcher_ready", self)
 

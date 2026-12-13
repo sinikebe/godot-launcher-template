@@ -2024,6 +2024,14 @@ func _test_screen() -> void:
 	check(launcher._play_button == null and launcher._quit_button == null, "screen: no Play or Quit when the config hides them")
 	eq(launcher.get_viewport().gui_get_focus_owner(), launcher._update_button, "screen: with no menu, focus starts on the update bar")
 	_close_launcher(launcher)
+	# A button of the game's own that its hooks gave focus to keeps it.
+	launcher = (load("res://addons/launcher/launcher.tscn") as PackedScene).instantiate()
+	var game_button := Button.new()
+	game_button.ready.connect(game_button.grab_focus)
+	launcher.add_child(game_button)
+	root.add_child(launcher)
+	eq(launcher.get_viewport().gui_get_focus_owner(), game_button, "screen: focus stays where the game's hooks put it")
+	_close_launcher(launcher)
 	# The bar's first button in the scene's order that is showing: What's new, once there are notes.
 	_us.manifest = {"changelog": [_entry(3, ["real"])]}
 	launcher = _open_launcher()
