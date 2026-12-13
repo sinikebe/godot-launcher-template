@@ -83,7 +83,9 @@ a chosen build's check and of a switch: `_settle_chosen_check()`,
 timer armed at the start, `CHECK_DEADLINE`, fails a check left on `CHECKING`
 (#24); it leaves any other state alone. Keep the deadline longer than
 `MANIFEST_TIMEOUT`, and keep its handler to this script's own state: it is what
-still runs when the check's own code is broken.
+still runs when the check's own code is broken. A check that makes a second
+request in sequence (a chosen build's: the catalog, then a manifest) re-arms it
+first, so each request gets the whole deadline.
 
 **The catalog only lists builds (#118, #119).** It is data on some branch of the
 game's repository, so it is never trusted for where to fetch from: a build whose

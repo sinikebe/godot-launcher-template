@@ -239,11 +239,18 @@ func _own_catalog_branch() -> String:
 
 
 ## Whether this app can offer a choice of builds: the game publishes a catalog, the
-## updater is on, and the installed binary can mount a chosen build (one built
-## before #118 cannot, and has nothing to read its record).
+## updater is on and configured as check_for_updates() requires, and the installed
+## binary can mount a chosen build (one built before #118 cannot, and has nothing to
+## read its record).
 func can_choose_builds() -> bool:
-	return not _catalog_url().is_empty() and not BuildInfo.config.update_repo.is_empty() \
-			and BuildInfo.has_method("write_selection") and not _builds_dir().is_empty()
+	var config := BuildInfo.config
+	if _catalog_url().is_empty() or config.update_repo.is_empty() \
+			or not BuildInfo.has_method("write_selection") or _builds_dir().is_empty():
+		return false
+	# What a check refuses before it starts, a choice refuses too: a config that cannot
+	# update, and one still pointing at the launcher template's own releases.
+	var source := _launcher_source()
+	return _config_error(_release_branch()).is_empty() and (source.is_empty() or config.update_repo != source)
 
 
 ## The tag of the chosen build running now, or "" when the app runs its own stream.
@@ -358,6 +365,8 @@ func check_for_updates() -> State:
 		if newer.is_empty():
 			return state
 		var build: Dictionary = newer["build"]
+		# A second request: give it its own deadline, as the first had.
+		_check_deadline = _arm_check_deadline(serial)
 		var manifest_response := await _request(_fresh_url(str(build["manifest_url"])), "")
 		return _settle_chosen_offer(serial, newer, manifest_response)
 
@@ -727,12 +736,13 @@ static func _catalog_build(entry: Variant, prefix: String) -> Dictionary:
 		# Decoded too, since the server decodes it: %2e%2e is "..", and %2F a separator. The
 		# pipeline writes tags escaped (a + as %2B), so escapes as such are fine.
 		var decoded: Variant = _percent_decoded(part)
-		if decoded == null or part.contains("?") or part.contains("#"):
+		if decoded == null or part.contains("?") or part.contains("#") or _has_control_or_space(part):
 			return {}
 		var segment: String = decoded
-		# A % left after decoding could decode again on the way.
+		# A % left after decoding could decode again on the way. A line break would be sent
+		# as it is, into the request line.
 		if segment.is_empty() or segment in [".", ".."] or segment.contains("/") or segment.contains("\\") \
-				or segment.contains("%"):
+				or segment.contains("%") or _has_control_or_space(segment):
 			return {}
 	var name: Variant = entry.get("version_name", "")
 	var released: Variant = entry.get("released_at", "")
@@ -762,6 +772,16 @@ static func _percent_decoded(text: String) -> Variant:
 		bytes.append(hex.hex_to_int())
 		i += 3
 	return bytes.get_string_from_utf8()
+
+
+## Whether [param text] holds a space, a control character or DEL. HTTPRequest sends a URL's
+## path as it is given, so none of them can be in one.
+static func _has_control_or_space(text: String) -> bool:
+	for i in text.length():
+		var code := text.unicode_at(i)
+		if code <= 0x20 or code == 0x7f:
+			return true
+	return false
 
 
 static func _is_number(value: Variant) -> bool:
@@ -933,7 +953,7 @@ func _settle_choice(serial: int, generation: int, choice: Dictionary, response: 
 
 	# Named for the tag, never by it: a branch or tag name is never part of a path. Never
 	# the running build's directory either, whose pack is locked on Windows: choosing
-	# that build again is _continue_running_build().
+	# that build again is _keep_running_build().
 	var tag := str(build["tag"])
 	var dir := _builds_dir().path_join(tag.sha256_text().substr(0, 16))
 	DirAccess.make_dir_recursive_absolute(dir)
@@ -941,7 +961,8 @@ func _settle_choice(serial: int, generation: int, choice: Dictionary, response: 
 	var pack := dir.path_join("content.pck")
 	# Chosen, left and chosen again in one session: the verified pack is still there.
 	if not _matches_pending_checksum(pack):
-		var download_state := await _download_verified(str(pending_artifact.get("url", "")), pack)
+		var download_state := await _download_verified(str(pending_artifact.get("url", "")), pack,
+				tr("%s has been removed from the releases.") % _describe_build(build, tag))
 		if generation != _generation:
 			return state
 		if download_state != State.VERIFYING:
@@ -1170,11 +1191,13 @@ func _write_json(path: String, data: Variant) -> bool:
 ## caller whose download was cancelled finds _generation changed, and must then
 ## leave the state alone.
 ##
+## [param missing], when given, is what a 404 says instead of the bare status.
+##
 ## The bytes arrive in a staging file named for this attempt (_part_path()), and
 ## only verified bytes reach dest. A transfer whose end was already on its way
 ## when cancel() stopped it removes its own file, which must never be the one a
 ## newer attempt is filling.
-func _download_verified(url: String, dest: String) -> State:
+func _download_verified(url: String, dest: String, missing := "") -> State:
 	if url.is_empty():
 		return _fail(tr("The manifest entry has no download URL."))
 
@@ -1191,7 +1214,7 @@ func _download_verified(url: String, dest: String) -> State:
 		return state
 	if not response.ok:
 		DirAccess.remove_absolute(part)
-		return _fail(response.error)
+		return _fail(missing if response.code == 404 and not missing.is_empty() else str(response.error))
 
 	_set_state(State.VERIFYING)
 	if generation != _generation:
@@ -1431,6 +1454,11 @@ func _set_state(next: State) -> void:
 ## get_tree(), which is null until this node is inside the tree: arming the
 ## deadline must not be what fails.
 func _arm_check_deadline(serial: int) -> SceneTreeTimer:
+	# One deadline at a time. A check that makes a second request re-arms it, and the
+	# first timer must not end that request early: each gets the whole deadline.
+	if _check_deadline != null:
+		for connection: Dictionary in _check_deadline.timeout.get_connections():
+			_check_deadline.timeout.disconnect(connection["callable"])
 	var tree := Engine.get_main_loop() as SceneTree
 	if tree == null:
 		return null

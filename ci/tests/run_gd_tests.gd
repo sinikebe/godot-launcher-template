@@ -814,6 +814,16 @@ func _test_check_deadline() -> void:
 	eq(_us.state, _us.State.UNAVAILABLE, "a check with no update_repo ends at once")
 	_us._finish(_us.State.IDLE, "")
 
+	# A check that makes a second request re-arms its deadline, so the first cannot end the
+	# second request early (a chosen build's check fetches a catalog, then a manifest).
+	var first: SceneTreeTimer = _us._arm_check_deadline(serial)
+	_us._check_deadline = first
+	var second: SceneTreeTimer = _us._arm_check_deadline(serial)
+	_us._check_deadline = second
+	eq(first.timeout.get_connections().size(), 0, "a re-armed deadline: the earlier timer no longer ends the check")
+	eq(second.timeout.get_connections().size(), 1, "a re-armed deadline: the new one does, with the whole deadline")
+	check(second.time_left > _us.CHECK_DEADLINE - 1.0, "a re-armed deadline starts from the full length")
+
 
 ## Cancel stops whatever the updater is busy with (#25). Driven by hand, with
 ## requests that never start: a real transfer needs a server.
@@ -1331,6 +1341,12 @@ func _test_catalog() -> void:
 		"an empty tag": DOWNLOADS + "/manifest.json",
 		"a query": DOWNLOADS + "t/manifest.json?x=1",
 		"a fragment": DOWNLOADS + "t/manifest.json#x",
+		"a line break, to add a header": DOWNLOADS + "t/manifest.json\r\nX-Injected: yes",
+		"a line break, encoded": DOWNLOADS + "t/manifest.json%0D%0AX-Injected:%20yes",
+		"a space": DOWNLOADS + " ../manifest.json",
+		"a tab": DOWNLOADS + "t\t/manifest.json",
+		"a space, encoded": DOWNLOADS + "t%20x/manifest.json",
+		"DEL": DOWNLOADS + "t\u007f/manifest.json",
 	}
 	for what: String in bad:
 		var entry := _cat_build("t", 1)
@@ -1383,6 +1399,9 @@ func _test_catalog() -> void:
 	config.update_repo = ""
 	check(not _us.can_choose_builds(), "choosing: not with updates turned off")
 	config.update_repo = REPO
+	_bi.release_branch = "not a branch name!"
+	check(not _us.can_choose_builds(), "choosing: not with a config a check would refuse")
+	_bi.release_branch = ""
 	eq(_us._builds_dir(), _bi.BUILDS_DIR, "choosing: the updater keeps builds where BuildInfo mounts them from")
 	_bi.release_branch = ""
 	eq(_us._own_catalog_branch(), "main", "choosing: an app on the latest release is 'main' in the catalog by default")
