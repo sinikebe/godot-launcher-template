@@ -32,6 +32,11 @@ const SELECTION_PATH := "user://build_selection.json"
 ## branch or a tag, so nothing a catalog says ever becomes part of a path. Not "builds":
 ## that is a name a game may well use for its own saves.
 const BUILDS_DIR := "user://launcher_builds"
+## Written as a chosen build is mounted, removed once it has started: a frame has run with a
+## scene in the tree. Found at the next launch, it means the chosen build never got that far,
+## and would not this time either. A launch killed before its first frame leaves it too, which
+## costs a re-pick: the alternative is an app that cannot start, at every launch.
+const SELECTION_STARTING_PATH := "user://build_selection.starting"
 
 ## Version of the APK/EXE. A manifest advertising a higher one cannot be
 ## satisfied by a content pack -- it needs a new binary.
@@ -94,6 +99,26 @@ func _init() -> void:
 	_sweep_builds_dir()
 	# After mounting, so a content update can ship a new title or background.
 	_load_config()
+
+
+func _ready() -> void:
+	if not selected_tag.is_empty():
+		get_tree().process_frame.connect(_on_chosen_build_frame)
+
+
+## The chosen build has started once a frame runs with a scene in the tree. A file the mask hid
+## that the main scene needed keeps it from loading, and that launch ends without one; so does
+## every launch after it. Not one-shot: a main scene that changes scene in _ready() can leave
+## the first frame without a current scene. Not the autoloads either: one may free itself once
+## it has done its work, and a missing autoload script is refused before mounting.
+func _on_chosen_build_frame() -> void:
+	# From the main loop rather than get_tree(), as UpdateService arms its deadline: the
+	# tests call this on a BuildInfo that is not in the tree.
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree == null or tree.current_scene == null:
+		return
+	tree.process_frame.disconnect(_on_chosen_build_frame)
+	DirAccess.remove_absolute(SELECTION_STARTING_PATH)
 
 
 func _load_config() -> void:
@@ -214,9 +239,12 @@ func _mount_selected_build() -> bool:
 		print("[BuildInfo] An update was staged after a build was chosen; following the app's own stream again.")
 		clear_selection()
 		return false
-	# So did installing a newer app build, which a choice for the old one cannot follow.
-	var chosen_binary: Variant = selection.get("binary_version")
-	if (chosen_binary is int or chosen_binary is float) and int(chosen_binary) < binary_version:
+	# So did installing a newer app build, which a choice made on the old one cannot follow.
+	# Told by the app build that wrote the record, not by the chosen build's binary_version:
+	# a choice written on this app build for a build of another one is an error to report,
+	# not a way back to hide.
+	var chosen_on: Variant = selection.get("app_binary_version")
+	if (chosen_on is int or chosen_on is float) and int(chosen_on) < binary_version:
 		print("[BuildInfo] The app was updated after a build was chosen; following its own stream again.")
 		clear_selection()
 		return false
@@ -228,6 +256,14 @@ func _mount_selected_build() -> bool:
 		clear_selection()
 		return false
 
+	# The mask can hide a file the main scene or an autoload depends on, which no check here
+	# can see; a launch that never started is how it shows. Every launch after it would be the
+	# same, with the choice recorded and nothing on screen to undo it.
+	if FileAccess.file_exists(SELECTION_STARTING_PATH):
+		selection_error = "The chosen build did not start last time."
+		push_warning("[BuildInfo] " + selection_error)
+		clear_selection()
+		return false
 	var pack_path: String = selection["pack_path"]
 	var chosen: Variant = list_pack_files(pack_path)
 	var chosen_files := {}
@@ -245,6 +281,9 @@ func _mount_selected_build() -> bool:
 		return false
 	# Listed before mounting, while res:// still holds only this binary's own content.
 	var built_in := _list_res_files("res://") if _can_hide_built_in_files() else PackedStringArray()
+	var starting := FileAccess.open(SELECTION_STARTING_PATH, FileAccess.WRITE)
+	if starting != null:
+		starting.close()
 	if not ProjectSettings.load_resource_pack(pack_path, true):
 		selection_error = "The chosen build's content pack failed to mount."
 		push_warning("[BuildInfo] " + selection_error)
@@ -308,7 +347,8 @@ func _selection_problem(selection: Dictionary) -> String:
 ## hex digits of the SHA-256 of its tag (#118, #119). Nothing else under BUILDS_DIR is the
 ## launcher's, so nothing else is mounted from it or swept: a game may keep its own files there.
 static func _is_build_dir_name(name: String) -> bool:
-	return name.length() == 16 and name == name.to_lower() and name.is_valid_hex_number(false)
+	# Not is_valid_hex_number(): that takes a leading + or -, so "-" and 15 hex digits passed.
+	return name.length() == 16 and name.lstrip("0123456789abcdef").is_empty()
 
 
 ## The first file in [param files] (relative to res://, as a set) that this app cannot start
@@ -473,6 +513,10 @@ static func list_pack_files(pack_path: String) -> Variant:
 ## through a link: this runs at every launch, chosen build or not, and a game's own
 ## files in this directory, or a linked folder's, are not this launcher's to delete.
 func _sweep_builds_dir() -> void:
+	# Nor through BUILDS_DIR itself, if that is a link.
+	var parent := DirAccess.open(BUILDS_DIR.get_base_dir())
+	if parent == null or parent.is_link(BUILDS_DIR.get_file()):
+		return
 	var dir := DirAccess.open(BUILDS_DIR)
 	if dir == null:
 		return
@@ -485,7 +529,7 @@ func _sweep_builds_dir() -> void:
 
 
 ## Removes [param path]'s files, then the directory. Not recursive: the updater writes no
-## subdirectories, so a directory holding one is left as it is.
+## subdirectories, so one found there is left, and with it the directory.
 func _remove_build_dir(path: String) -> void:
 	var dir := DirAccess.open(path)
 	if dir == null:
@@ -585,12 +629,17 @@ func read_selection() -> Dictionary:
 ## follow ("latest" or "pinned"), binary_version, content_version, pack_path (under
 ## BUILDS_DIR), size and sha256. For the updater, once the chosen pack is downloaded and
 ## verified. Adds a fingerprint of update_state.json, which is how a launch tells that an
-## ordinary update has been staged since and the choice is over. The fingerprint is taken
-## now, so this is the last thing a choice writes: touching update_state.json after it
-## ends the choice at the next launch.
+## ordinary update has been staged since and the choice is over, and this app's own
+## binary_version, which is how it tells that the app has been updated since. The
+## fingerprint is taken now, so this is the last thing a choice writes: touching
+## update_state.json after it ends the choice at the next launch.
 func write_selection(selection: Dictionary) -> bool:
 	var record := selection.duplicate()
 	record["default_state_sha256"] = _default_state_digest()
+	record["app_binary_version"] = binary_version
+	# A new choice has not failed to start yet.
+	if FileAccess.file_exists(SELECTION_STARTING_PATH):
+		DirAccess.remove_absolute(SELECTION_STARTING_PATH)
 	var file := FileAccess.open(SELECTION_PATH, FileAccess.WRITE)
 	if file == null:
 		push_warning("[BuildInfo] Could not write %s" % SELECTION_PATH)
@@ -603,6 +652,8 @@ func write_selection(selection: Dictionary) -> bool:
 func clear_selection() -> void:
 	if FileAccess.file_exists(SELECTION_PATH):
 		DirAccess.remove_absolute(SELECTION_PATH)
+	if FileAccess.file_exists(SELECTION_STARTING_PATH):
+		DirAccess.remove_absolute(SELECTION_STARTING_PATH)
 
 
 ## "android", "windows", "linux", "macos", "web" or the lowercased OS name.

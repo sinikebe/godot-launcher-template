@@ -944,6 +944,9 @@ func _mount_chosen_from_clean(installed: int) -> bool:
 	_bi.selected_tag = ""
 	_bi.selection_follows_latest = false
 	_bi._chosen_files = {}
+	# As after a launch that started. This process is not in a running tree, so it cannot run
+	# _on_chosen_build_first_frame() itself; the exported-game runs in the PR cover that.
+	DirAccess.remove_absolute(_bi.SELECTION_STARTING_PATH)
 	return _bi._mount_selected_build()
 
 
@@ -1102,6 +1105,13 @@ func _test_chosen_build() -> void:
 	_bi._sweep_builds_dir()
 	check(not DirAccess.dir_exists_absolute(_build_dir("a")), "sweep with nothing chosen: every build is removed")
 	DirAccess.make_dir_recursive_absolute(_bi.BUILDS_DIR.path_join("warrior"))
+	# Sixteen characters, but a sign and fifteen hex digits: not a name the updater gives.
+	var signed: String = _bi.BUILDS_DIR.path_join("-" + "1".repeat(15))
+	DirAccess.make_dir_recursive_absolute(signed)
+	_write_text(signed.path_join("content.pck"), "game's")
+	var nested: String = _bi.BUILDS_DIR.path_join("2".repeat(16))
+	DirAccess.make_dir_recursive_absolute(nested.path_join("sub"))
+	_write_text(nested.path_join("sub/keep.txt"), "keep")
 	_write_text(_bi.BUILDS_DIR.path_join("warrior/build.json"), "{}")
 	DirAccess.make_dir_recursive_absolute("user://outside")
 	_write_text("user://outside/keep.txt", "keep")
@@ -1109,17 +1119,30 @@ func _test_chosen_build() -> void:
 	check(DirAccess.dir_exists_absolute(_build_dir("link")), "(setup) a linked directory named like a build")
 	_bi._sweep_builds_dir()
 	check(FileAccess.file_exists(_bi.BUILDS_DIR.path_join("warrior/build.json")), "sweep: a directory the updater does not name is the game's, and kept")
+	check(FileAccess.file_exists(signed.path_join("content.pck")), "sweep: a sign and fifteen hex digits is not a build's name, and kept")
+	check(FileAccess.file_exists(nested.path_join("sub/keep.txt")), "sweep: not recursive, so a subdirectory is left")
 	check(FileAccess.file_exists("user://outside/keep.txt"), "sweep: a link is not followed")
 	DirAccess.open(_bi.BUILDS_DIR).remove(_build_dir("link").get_file())
+	_remove_tree("user://outside")
+	# BUILDS_DIR itself a link: not followed either.
+	_wipe_chosen()
+	DirAccess.make_dir_recursive_absolute("user://outside".path_join("3".repeat(16)))
+	_write_text("user://outside".path_join("3".repeat(16)).path_join("keep.txt"), "keep")
+	DirAccess.open("user://").create_link(ProjectSettings.globalize_path("user://outside"), ProjectSettings.globalize_path(_bi.BUILDS_DIR))
+	check(DirAccess.open("user://").is_link(_bi.BUILDS_DIR.get_file()), "(setup) BUILDS_DIR is a link")
+	_bi._sweep_builds_dir()
+	check(FileAccess.file_exists("user://outside".path_join("3".repeat(16)).path_join("keep.txt")), "sweep: BUILDS_DIR that is a link is not followed")
+	DirAccess.open("user://").remove(_bi.BUILDS_DIR.get_file())
 	_remove_tree("user://outside")
 	_wipe_chosen()
 	_wipe()
 
 	# Each reason a choice cannot be used: refused, dropped, and said why.
 	var cases := [
-		# A newer app build than this one: not something an app update explains. (An older
-		# one is the way back after an app update; tested below.)
+		# Another app build than this one, on a record this app build wrote: not something an
+		# app update explains. (A record an older app build wrote is the way back; tested below.)
 		["made for another app build", func(r: Dictionary) -> void: r["binary_version"] = _bi.binary_version + 1, "app build"],
+		["made for an older app build", func(r: Dictionary) -> void: r["binary_version"] = _bi.binary_version - 1, "app build"],
 		["a wrong checksum", func(r: Dictionary) -> void: r["sha256"] = "0".repeat(64), "checksum"],
 		["no checksum", func(r: Dictionary) -> void: r["sha256"] = "", "checksum"],
 		["a wrong size", func(r: Dictionary) -> void: r["size"] = int(r["size"]) + 1, "truncated"],
@@ -1142,6 +1165,14 @@ func _test_chosen_build() -> void:
 		["a pack one level deeper", func(r: Dictionary) -> void: r["pack_path"] = _build_dir("b").path_join("x/content.pck"), "does not point"],
 		["a pack named like the mask", func(r: Dictionary) -> void: r["pack_path"] = _build_dir("b").path_join("mask.pck"), "does not point"],
 		["a directory the updater would not name", func(r: Dictionary) -> void: r["pack_path"] = _bi.BUILDS_DIR.path_join("b/content.pck"), "does not point"],
+		["a directory named with a sign", func(r: Dictionary) -> void:
+			var dir: String = _bi.BUILDS_DIR.path_join("-" + _build_dir("b").get_file().substr(1))
+			DirAccess.make_dir_recursive_absolute(dir)
+			DirAccess.copy_absolute(r["pack_path"], dir.path_join("content.pck"))
+			r["pack_path"] = dir.path_join("content.pck"), "does not point"],
+		["an uppercase directory", func(r: Dictionary) -> void: r["pack_path"] = _bi.BUILDS_DIR.path_join(_build_dir("b").get_file().to_upper() + "/content.pck"), "does not point"],
+		["a 16-letter directory that is not hex", func(r: Dictionary) -> void: r["pack_path"] = _bi.BUILDS_DIR.path_join("ghijklmnopqrstuv/content.pck"), "does not point"],
+		["a relative path", func(r: Dictionary) -> void: r["pack_path"] = _build_dir("b").get_file().path_join("content.pck"), "does not point"],
 	]
 	for case: Array in cases:
 		var record := _make_chosen("b")
@@ -1171,10 +1202,44 @@ func _test_chosen_build() -> void:
 		check("could not be read" in _bi.selection_error, "a record reading %s: says why" % text)
 		check(not FileAccess.file_exists(_bi.SELECTION_PATH), "a record reading %s: dropped" % text)
 
+	# A launch that never got the chosen build to its first frame ends the choice at the next.
+	var stuck := _make_chosen("e")
+	_bi.write_selection(stuck)
+	_reset_build(5)
+	_bi.selection_error = ""
+	check(_bi._mount_selected_build(), "(setup) chosen build e mounted, and never started")
+	_bi.selection_error = ""
+	check(not _bi._mount_selected_build(), "a chosen build that did not start last time: not mounted")
+	check("did not start" in _bi.selection_error, "a chosen build that did not start last time: says why")
+	check(_bi.read_selection().is_empty() and not FileAccess.file_exists(_bi.SELECTION_STARTING_PATH),
+			"a chosen build that did not start last time: dropped")
+	_bi.write_selection(stuck)
+	check(_mount_chosen_from_clean(5), "a chosen build that started: mounted again")
+
+	# What clears the marker: a frame with a scene in the tree, however many frames that takes.
+	check(FileAccess.file_exists(_bi.SELECTION_STARTING_PATH), "(setup) a mounted choice is marked as starting")
+	process_frame.connect(_bi._on_chosen_build_frame)
+	_bi._on_chosen_build_frame()
+	check(FileAccess.file_exists(_bi.SELECTION_STARTING_PATH), "a frame with no scene yet: still starting")
+	check(process_frame.is_connected(_bi._on_chosen_build_frame), "a frame with no scene yet: still watching")
+	var scene := Node.new()
+	root.add_child(scene)
+	current_scene = scene
+	_bi._on_chosen_build_frame()
+	check(not FileAccess.file_exists(_bi.SELECTION_STARTING_PATH), "a frame with a scene: started, the marker is gone")
+	check(not process_frame.is_connected(_bi._on_chosen_build_frame), "a frame with a scene: no longer watching")
+	current_scene = null
+	scene.free()
+	check(_mount_chosen_from_clean(5), "a chosen build that started: mounted at the next launch")
+	_wipe_chosen()
+
 	# An app update since the choice is the way back, like an ordinary update: quiet.
 	var before := _make_chosen("d")
-	before["binary_version"] = _bi.binary_version - 1
+	var app: int = _bi.binary_version
+	_bi.binary_version = app - 1
+	before["binary_version"] = app - 1
 	_bi.write_selection(before)
+	_bi.binary_version = app
 	check(not _mount_chosen_from_clean(5), "a choice made before an app update: not mounted")
 	eq(_bi.selection_error, "", "a choice made before an app update: the way back, not an error")
 	check(_bi.read_selection().is_empty(), "a choice made before an app update: dropped")
@@ -1188,6 +1253,16 @@ func _test_start_files() -> void:
 	eq(_bi._first_missing_start_file({}), "res://addons/launcher/launcher.tscn", "start files: one without the main scene")
 	all.erase("addons/launcher/update_service.gd.remap")
 	eq(_bi._first_missing_start_file(all), "res://addons/launcher/update_service.gd", "start files: one without an autoload")
+	var main_scene: Variant = ProjectSettings.get_setting("application/run/main_scene")
+	var uid := ResourceUID.id_to_text(ResourceLoader.get_resource_uid("res://addons/launcher/launcher.gd"))
+	check(uid.begins_with("uid://"), "(setup) launcher.gd has a uid")
+	ProjectSettings.set_setting("application/run/main_scene", uid)
+	var with_uid := {"addons/launcher/launcher.gd.remap": true, "addons/launcher/build_info.gd.remap": true,
+			"addons/launcher/update_service.gd.remap": true}
+	eq(_bi._first_missing_start_file(with_uid), "", "start files: a main scene given as uid:// is the file it names")
+	with_uid.erase("addons/launcher/launcher.gd.remap")
+	eq(_bi._first_missing_start_file(with_uid), "res://addons/launcher/launcher.gd", "start files: one without the uid:// main scene")
+	ProjectSettings.set_setting("application/run/main_scene", main_scene)
 
 
 func _test_removal_pack() -> void:

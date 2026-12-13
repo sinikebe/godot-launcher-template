@@ -48,7 +48,9 @@ also refuses one that is not exactly where the updater puts it, without a tag, o
 without a size and checksum that match, and it type-checks the record first: in a
 debug build `int(null)` is a script error that would end the check early, as a
 pass. An ordinary update staged after the choice ends it (the record holds a
-fingerprint of `update_state.json`), and so does an app update. That is the way
+fingerprint of `update_state.json`), and so does an app update (it holds the
+`binary_version` of the app that wrote it; the chosen build's own is not that, and a
+mismatch there is an error, not the way back). An ordinary update is the way
 back from a chosen build older than choosing, once the app's own stream has a
 build newer than the chosen one: until then its update offer has nothing to offer.
 
@@ -57,6 +59,9 @@ built-in content, so in an exported game `BuildInfo` mounts a pack of `PCKPacker
 removal entries for every built-in file the chosen build lacks (#120 is the same
 overlay for ordinary updates). It first refuses a chosen build that lacks the main
 scene or an autoload's script, which the mask would otherwise hide at every launch.
+It cannot see what those depend on, so a launch that never gets a scene into the
+tree ends the choice at the next (`user://build_selection.starting`). A launch
+killed before then ends it too: a re-pick, against an app that cannot start.
 Three things it cannot hide: on Android a removed file is still reachable by path,
 through the APK's raw asset, so code that probes for an optional file asks
 `BuildInfo.active_build_has()`, by name, as the hooks probe in `launcher.gd` does; a
