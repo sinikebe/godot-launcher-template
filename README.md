@@ -540,7 +540,7 @@ the text area ignores the theme's `ScrollContainer` panel.
 Your theme sets fonts, buttons and panels, but not the colour or size of the
 title, the tagline, the status line, the version stamp or the dialog's title
 and text, nor the font size of the update bar's buttons or the colour of
-the veil behind the dialog: the launcher's scene sets those itself. Pick a
+the veil behind the dialog: the launcher's default screen sets those itself. Pick a
 background they read against, or raise `background_dim`. The rows of the
 **Builds** dialog are buttons of the theme type variation `OverlayListButton`:
 to style them apart, add that type to your theme with base type `Button`, or
@@ -587,6 +587,10 @@ Things to watch:
   (`"field" in BuildInfo.config`, `has_method()`) instead of reading it outright.
 - **Don't `await` in it.** The launcher builds its screen as soon as the
   function returns.
+- **The screen is not there yet.** Its nodes are built once the function
+  returns, so the function cannot reach them. A node it adds to the launcher is
+  shown above the screen, in the launcher's theme (`theme_override` when you set
+  one).
 - **It runs again each time your game comes back to the launcher.**
   Connections to the launcher's own signals go away with it. For an
   autoload's signal, connect a method of your hooks script, not a lambda. The
@@ -756,7 +760,8 @@ So hold the template to the bar you set for any dependency:
 | Path | |
 |---|---|
 | `addons/launcher/` | **The launcher.** Synced into games; never edit downstream |
-| `addons/launcher/launcher.tscn` | The launcher scene, and every game's main scene; its path never changes |
+| `addons/launcher/launcher.tscn` | The launcher, and every game's main scene; its path never changes |
+| `addons/launcher/screen/` | The default screen the launcher shows: its scene, its dialog, and the script that builds it from your config |
 | `addons/launcher/launcher_config.gd` | Every knob, documented inline |
 | `addons/launcher/launcher_version.gd` | The launcher's own version; CI fails a launcher change that does not bump `VERSION`. In a game, that check turns itself off once `.launcher-sync.json` exists |
 | `addons/launcher/launcher.pot` | The launcher's strings, to translate |

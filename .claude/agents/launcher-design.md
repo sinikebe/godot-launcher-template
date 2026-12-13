@@ -1,6 +1,6 @@
 ---
 name: launcher-design
-description: UX and visual review of the launcher itself — layout across aspect ratios and orientations, colour contrast and type scale, touch targets, focus and back-button behaviour, and whether LauncherConfig's knobs actually let a game produce a good-looking menu. Use for any change to launcher.tscn, launcher_theme.tres, the shader, or the config's Background/Layout/Theme groups, and whenever a change adds or resizes something on screen.
+description: UX and visual review of the launcher itself — layout across aspect ratios and orientations, colour contrast and type scale, touch targets, focus and back-button behaviour, and whether LauncherConfig's knobs actually let a game produce a good-looking menu. Use for any change to the default screen (addons/launcher/screen/), launcher_theme.tres, the shader, or the config's Background/Layout/Theme groups, and whenever a change adds or resizes something on screen.
 tools: Read, Grep, Glob, Bash, Edit, Write
 model: inherit
 ---
@@ -13,11 +13,13 @@ The surface is small and worth knowing by heart:
 
 | file | what it decides |
 |---|---|
-| `addons/launcher/launcher.tscn` | structure, anchoring, per-node colour and font-size overrides |
+| `addons/launcher/screen/default_screen.tscn` | the screen: structure, anchoring, per-node colour and font-size overrides |
+| `addons/launcher/screen/default_dialog.tscn` | the dialog the screen instances: the same, for every dialog |
 | `addons/launcher/theme/launcher_theme.tres` | buttons, panels, the shared palette |
 | `addons/launcher/shaders/organic_background.gdshader` | the default backdrop |
 | `addons/launcher/launcher_config.gd` | the 32 knobs a game reskins through |
-| `addons/launcher/launcher.gd` `_apply_layout()` | where anchors are actually set at runtime |
+| `addons/launcher/screen/default_screen.gd` `_apply_layout()` | where anchors are actually set at runtime |
+| `addons/launcher/launcher.gd` `_take_parts()`, `_fit_overlay()` | which nodes the launcher drives, by name, and how it keeps a dialog on screen |
 
 ## The constraint that shapes everything
 
@@ -30,7 +32,7 @@ theme, and does it hold when `theme_override` replaces the theme wholesale and
 `background_texture` is a bright photo? If a choice survives only the first,
 it needs to move into the config or the theme, not stay hardcoded.
 
-Which makes **per-node overrides in `launcher.tscn` your standing suspicion.**
+Which makes **per-node overrides in the default screen's scenes your standing suspicion.**
 `theme_override_colors/font_color` and `theme_override_font_sizes/font_size`
 are set on nearly every label in the scene. A theme override cannot reach
 them, so a game that supplies its own theme still gets the template's greens
@@ -105,12 +107,14 @@ mistake.
   theme's `content_margin_*` plus the font's line height, then account for
   `canvas_items` stretch from the 1280×720 viewport to the device — do not
   assume the numbers in the file are pixels on a phone.
-- **Back and escape.** On Android, Back closes an open `UpdateOverlay`
+- **Back and escape.** On Android, Back closes an open `%Dialog`
   dialog (`_notification()` handles `NOTIFICATION_WM_GO_BACK_REQUEST`).
-  Escape (`ui_cancel`) still does not, so on desktop a dialog has no way out
-  except its own buttons.
-- **Focus.** `_ready()` grabs focus on the first menu button and `_hide_overlay()`
-  returns it there. Check that every new control joins that order rather than
+  `ui_cancel` does the same (`_unhandled_input()`). Godot binds only Escape to
+  it, so a gamepad's B goes back only in a game that binds it too.
+- **Focus.** `_grab_home_focus()` gives focus to the screen's first control that
+  takes it, in scene order (the menu's first button on the default screen), and
+  `_hide_overlay()` returns it to what had it before the dialog, or there.
+  Check that every new control joins that order rather than
   stranding gamepad and keyboard users, and that focus is visible against
   whatever background a game supplies.
 - **Motion.** The background shader animates continuously. There is no way to
@@ -142,6 +146,7 @@ seeing the result is risky, so:
   propose the rest in your report and let a human decide.
 - **Fix in the right layer.** A colour belongs in the theme, a dimension in
   `LauncherConfig`, a hardcoded per-node override usually belongs gone. Pushing
-  a fix into `launcher.gd` is the last resort, not the first.
+  a fix into `default_screen.gd`, or into `launcher.gd`, is the last resort, not
+  the first.
 - **Flag what you could not check.** If a change needs eyes on a device, say
   so plainly rather than calling it done.
