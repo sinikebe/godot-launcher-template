@@ -83,7 +83,7 @@ else changes.
 | `UpdateProgress` | any `Range` | Shown while downloading. `max_value` and `value` follow the download | Only the status line shows progress |
 | `VersionLabel` | `Label` | Sets the version stamp | No version stamp |
 | `Dialog` | `Control` | Shows it when a dialog opens, and hides it when the dialog closes. Must hold the five parts marked **Required** below | The launcher's default dialog, on a layer above your screen, in your screen's theme and then the launcher's, as if it were inside your screen |
-| `DialogFrame` | `Control` | Reads its `custom_minimum_size.x` as the dialog's width. Widens it for the Builds dialog's list, up to 560 pixels, and narrows it for a window too narrow for it, leaving 24 pixels either side, as far as its contents allow | The dialog keeps whatever width it has |
+| `DialogFrame` | `Control` | Reads its `custom_minimum_size.x` as the dialog's width. Widens it for the Builds dialog's list, up to 560 pixels, and narrows it for a window too narrow for it, leaving 24 pixels either side. What it holds can still make it wider: the default dialog puts its buttons in an `HFlowContainer`, which takes them onto a second row when they do not fit side by side | The dialog keeps whatever width it has |
 | `DialogTitle` | `Label` | The dialog's title | **Required** in `%Dialog` |
 | `DialogScroll` | `ScrollContainer` | Holds the text. Set to the vertical scroll mode **Maximize First**: it grows with its text up to a height that keeps the dialog's buttons on screen, and scrolls past it. Scrolled back to the top for each new dialog, and its `panel` style removed | Long text pushes the buttons off a short screen, and the [CI check](#check-it-in-ci) fails on it |
 | `DialogBody` | `Label` | The dialog's text | **Required** in `%Dialog` |
@@ -238,14 +238,15 @@ gets the default screen.
 `ci/check_launcher_screen.sh` opens the launcher headless, in the window your
 project opens in on a desktop: its window size override where it sets one, else
 its viewport size. Then it does what a player does: an update step, and a long
-dialog with a list, opened and closed. It fails on:
+dialog with a list and the Builds dialog's buttons, opened and closed. It fails on:
 
 - each problem above;
 - a file your screen needs that is not there, or one those files need in turn,
   such as a theme's font. Godot loads the scene without it, or without the
   whole theme;
 - a dialog whose text has no height, or whose buttons are outside the window
-  once its opening animation has had a second and a half;
+  once its opening animation has had a second and a half: below it, for text
+  that does not scroll, or beside it, for a dialog wider than the window;
 - a dialog still showing after its closing animation;
 - any `SCRIPT ERROR` logged meanwhile, your `launcher_hooks.gd`'s included.
 

@@ -2328,9 +2328,23 @@ func _test_game_screen() -> void:
 	var frame: Rect2 = launcher._overlay_dialog.get_global_rect()
 	check(launcher.get_global_rect().grow(0.5 - launcher.OVERLAY_MARGIN).encloses(frame),
 		"dialog: no wider than a narrow window, less its margins (%s in %s)" % [frame, launcher.get_global_rect()])
+	# The widest buttons it has, the Builds dialog's, with more text than fits.
+	var lines := "\n".join(range(60).map(func(i: int) -> String: return "Line %d" % i))
+	launcher._show_overlay("Builds", lines, "Close", Callable(launcher, "_hide_overlay"), "Return to default build", Callable())
+	await process_frame
+	await process_frame
+	var parts := [launcher._overlay_dialog.get_global_rect(), launcher._overlay_primary.get_global_rect(),
+		launcher._overlay_secondary.get_global_rect()]
+	check(parts.all(func(part: Rect2) -> bool: return launcher.get_global_rect().grow(0.5).encloses(part)),
+		"dialog: and its buttons stay in it, too wide to sit side by side there (%s)" % [parts])
 	launcher.size = Vector2(1280, 720)
 	await process_frame
 	eq(launcher._overlay_dialog.size.x, wide, "dialog: and as wide as it was made once the window has the room")
+	# As a screen's opening animation may set it: the title wrapping anew must not undo it.
+	launcher._overlay_dialog.custom_minimum_size.x = 300.0
+	await process_frame
+	await process_frame
+	eq(launcher._overlay_dialog.custom_minimum_size.x, 300.0, "dialog: a width the screen gives it stays until the window or the page changes")
 	launcher._hide_overlay()
 	_close_launcher(launcher)
 

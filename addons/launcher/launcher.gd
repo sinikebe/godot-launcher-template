@@ -299,8 +299,11 @@ func _ready() -> void:
 	# The launcher's own size is the screen's: _fit_overlay() measures against it.
 	resized.connect(_fit_overlay)
 	# A title that wraps, as a long branch name does, is only as tall as its width makes
-	# it once the dialog has laid it out.
-	_overlay_title.resized.connect(_fit_overlay)
+	# it once the dialog has laid it out, and so are buttons that wrap onto a second row
+	# in a narrow window. Its height alone: the width follows only the window and the
+	# page, and a screen's opening animation may be playing with it.
+	_overlay_title.resized.connect(_fit_overlay_height)
+	_overlay_dialog.resized.connect(_fit_overlay_height, CONNECT_DEFERRED)
 	# The dialog's own panel is its frame, so the text area draws none of its
 	# own, whatever a game's theme gives ScrollContainer. Margins there would also
 	# undo _fit_overlay(): Godot 4.7 holds the scroll to its cap but reports the
@@ -1562,6 +1565,13 @@ func _fit_overlay() -> void:
 	# depends on its width.
 	_overlay_dialog.custom_minimum_size.x = minf(_overlay_wanted_width,
 		maxf(size.x - 2.0 * OVERLAY_MARGIN, 0.0))
+	_fit_overlay_height()
+
+
+## The height half of _fit_overlay(), for when only the dialog's height can have
+## changed. It leaves %DialogFrame's width alone: setting it here, on every resize of
+## the title, would undo a screen's own animation of it as each frame of it played.
+func _fit_overlay_height() -> void:
 	var text_height := _overlay_scroll.get_combined_minimum_size().y
 	var rest_of_dialog := 0.0
 	var outer := _overlay_scroll.get_parent()

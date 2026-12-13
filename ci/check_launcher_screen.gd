@@ -52,9 +52,11 @@ func _run() -> void:
 	launcher.call("_on_progress_changed", 1024, 2048)
 	launcher.call("_refresh_update_ui")
 
-	# A dialog with more text than fits, and a list, as the Builds dialog has.
+	# A dialog with more text than fits, and a list and the widest buttons, as the Builds
+	# dialog has.
 	var body := "\n".join(range(60).map(func(i: int) -> String: return "Line %d of a long dialog." % (i + 1)))
-	launcher.call("_show_overlay", "A long dialog", body, "OK", Callable(launcher, "_hide_overlay"), "Later", Callable())
+	launcher.call("_show_overlay", "A long dialog", body, "Close", Callable(launcher, "_hide_overlay"),
+		"Return to default build", Callable())
 	launcher.call("_fill_overlay_list", [{"id": "a", "text": "A row"}, {"id": "b", "text": "Another row"}])
 	await create_timer(DIALOG_OPENING_MSEC / 1000.0, true, false, true).timeout
 	var view := Rect2(Vector2.ZERO, launcher.get_viewport().get_visible_rect().size)
@@ -65,9 +67,12 @@ func _run() -> void:
 		problems.append("%DialogScroll has no height, so a dialog shows none of its text: see its row in docs/SCREEN.md.")
 	else:
 		for part: String in ["_overlay_primary", "_overlay_secondary"]:
-			var button: Control = launcher.get(part)
-			if not view.encloses(button.get_global_rect().grow(-0.5)):
-				problems.append("%%%s is outside the window when a dialog has more text than fits: see %%DialogScroll in docs/SCREEN.md." % ("DialogPrimary" if part == "_overlay_primary" else "DialogSecondary"))
+			var button := (launcher.get(part) as Control).get_global_rect().grow(-0.5)
+			var part_name := "DialogPrimary" if part == "_overlay_primary" else "DialogSecondary"
+			if button.position.x < view.position.x or button.end.x > view.end.x:
+				problems.append("%%%s is beside the window when a dialog's buttons are as wide as the Builds dialog's: see %%DialogFrame in docs/SCREEN.md." % part_name)
+			elif not view.encloses(button):
+				problems.append("%%%s is outside the window when a dialog has more text than fits: see %%DialogScroll in docs/SCREEN.md." % part_name)
 
 	launcher.call("_on_overlay_primary")
 	var wait_msec: int = launcher.get("DIALOG_CLOSING_WAIT_MSEC") + 500
