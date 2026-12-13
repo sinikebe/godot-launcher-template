@@ -165,9 +165,18 @@ func _ready() -> void:
 	# chose -- is already in force when the screen below is built.
 	_run_opening_hook()
 
-	# The screen builds itself as it enters the tree, after the hooks.
+	# Here as well as on the screen: whatever the game adds to the launcher, from the
+	# hooks or later, is styled as the screen is. After the hooks, as a config's theme
+	# always was.
+	if _config.theme_override != null:
+		theme = _config.theme_override
+
+	# The screen builds itself as it enters the tree, after the hooks. Beneath what
+	# they added -- a panel of the game's own -- which would otherwise be under it,
+	# behind its background and out of reach of every tap.
 	_screen = (load(DEFAULT_SCREEN) as PackedScene).instantiate()
 	add_child(_screen)
+	move_child(_screen, 0)
 	_take_parts()
 
 	_overlay.hide()
@@ -1115,7 +1124,9 @@ func _show_overlay(title: String, body: String, primary_text: String,
 ## The rest of the dialog is measured, not added up from what the default dialog
 ## holds: the most that any container between %DialogScroll and %Dialog needs
 ## beyond the scroll's own height. That is the dialog's frame -- its panel's
-## margins, the title and the buttons -- however a screen arranges them.
+## margins, the title and the buttons -- stacked above and below the text. Something
+## beside the text that is taller than it counts as frame too, so the cap comes out
+## lower than it could be, never higher.
 ##
 ## The default dialog's scroll is in SCROLL_MODE_MAXIMIZE_FIRST, which grows with
 ## its text up to custom_maximum_size and scrolls only past it, so short text still

@@ -146,6 +146,7 @@ seeing the result is risky, so:
   propose the rest in your report and let a human decide.
 - **Fix in the right layer.** A colour belongs in the theme, a dimension in
   `LauncherConfig`, a hardcoded per-node override usually belongs gone. Pushing
-  a fix into `launcher.gd` is the last resort, not the first.
+  a fix into `default_screen.gd`, or into `launcher.gd`, is the last resort, not
+  the first.
 - **Flag what you could not check.** If a change needs eyes on a device, say
   so plainly rather than calling it done.

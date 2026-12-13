@@ -1943,7 +1943,8 @@ func _close_launcher(launcher: Node) -> void:
 
 func _test_screen() -> void:
 	var config: LauncherConfig = _bi.config
-	var saved := [config.check_on_launch, config.show_play, config.show_quit, config.extra_buttons, config.tagline]
+	var saved := [config.check_on_launch, config.show_play, config.show_quit, config.extra_buttons, config.tagline,
+		config.theme_override, _us.manifest]
 	config.check_on_launch = false
 	config.show_play = true
 	config.show_quit = true
@@ -1989,6 +1990,32 @@ func _test_screen() -> void:
 	eq(launcher.get_viewport().gui_get_focus_owner(), launcher._play_button, "screen: closing it gives focus back")
 	_close_launcher(launcher)
 
+	# What a game's hooks add to the launcher -- a panel of its own -- is above the
+	# screen, where it can be seen and tapped, and styled by the launcher's theme.
+	var theme := load("res://addons/launcher/theme/launcher_theme.tres") as Theme
+	launcher = (load("res://addons/launcher/launcher.tscn") as PackedScene).instantiate()
+	var panel := PanelContainer.new()
+	var panel_button := Button.new()
+	panel.add_child(panel_button)
+	launcher.add_child(panel)
+	root.add_child(launcher)
+	check(launcher._screen.get_index() < panel.get_index(), "screen: under a panel the game's hooks added")
+	eq(panel.get_theme_stylebox("panel"), theme.get_stylebox("panel", "PanelContainer"), "screen: that panel has the launcher's theme")
+	eq(panel_button.get_theme_stylebox("normal"), theme.get_stylebox("normal", "Button"), "screen: and so do its buttons")
+	_close_launcher(launcher)
+	var override := Theme.new()
+	var override_normal := StyleBoxFlat.new()
+	override.set_stylebox("normal", "Button", override_normal)
+	config.theme_override = override
+	launcher = (load("res://addons/launcher/launcher.tscn") as PackedScene).instantiate()
+	panel_button = Button.new()
+	launcher.add_child(panel_button)
+	root.add_child(launcher)
+	eq(panel_button.get_theme_stylebox("normal"), override_normal, "screen: or the config's theme_override, when it has one")
+	eq(launcher._update_button.get_theme_stylebox("normal"), override_normal, "screen: as the screen has")
+	_close_launcher(launcher)
+	config.theme_override = saved[5]
+
 	# With no menu at all, focus starts on the first thing that takes it.
 	config.show_play = false
 	config.show_quit = false
@@ -1997,6 +2024,13 @@ func _test_screen() -> void:
 	check(launcher._play_button == null and launcher._quit_button == null, "screen: no Play or Quit when the config hides them")
 	eq(launcher.get_viewport().gui_get_focus_owner(), launcher._update_button, "screen: with no menu, focus starts on the update bar")
 	_close_launcher(launcher)
+	# The bar's first button in the scene's order that is showing: What's new, once there are notes.
+	_us.manifest = {"changelog": [_entry(3, ["real"])]}
+	launcher = _open_launcher()
+	check(launcher._notes_button.visible, "(premise) there are notes to show")
+	eq(launcher.get_viewport().gui_get_focus_owner(), launcher._notes_button, "screen: with no menu, focus starts on the bar's first button")
+	_close_launcher(launcher)
+	_us.manifest = saved[6]
 
 	config.check_on_launch = saved[0]
 	config.show_play = saved[1]
@@ -2293,7 +2327,7 @@ func _test_builds_dialog() -> void:
 	check(not launcher._overlay.visible, "dialog: ui_cancel with no dialog open does nothing")
 
 	# A long branch name wraps in the title rather than widening the dialog off screen.
-	launcher._overlay.size = Vector2(1280, 720)
+	launcher.size = Vector2(1280, 720)
 	launcher._go_builds({"page": "builds", "branch": "feature/" + "very-long-branch-name-".repeat(6)})
 	check(launcher._overlay_title.autowrap_mode != TextServer.AUTOWRAP_OFF, "dialog: titles wrap")
 	launcher._hide_overlay()
