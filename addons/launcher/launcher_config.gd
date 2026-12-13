@@ -59,6 +59,8 @@ var background_stretch: int = 3
 
 @export_enum("Vertical", "Horizontal") var menu_orientation: int = 0
 
+## Gap between the menu's buttons, and the room the title and the menu keep from the
+## update bar and from each other.
 @export_range(0, 64) var menu_separation: int = 12
 
 # ---------------------------------------------------------------------------

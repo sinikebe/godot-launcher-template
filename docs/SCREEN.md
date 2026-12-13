@@ -33,13 +33,14 @@ changes:
   names nodes inside a launcher file, and a sync that rearranges that file drops
   it.
 - **The theme** on its root is `addons/launcher/theme/launcher_theme.tres`.
-  When the config sets `theme_override`, the copied script replaces it with that
-  in `_ready()`. To restyle everything at once, point the root at a theme of
-  your own and leave `theme_override` empty, or take those lines out of the
-  script. The launcher's text is styled by the theme's type variations,
-  `LauncherTitle`, `OverlayBody` and the rest, which the README's
-  [Look](../README.md#look) lists. Each one your theme does not define keeps the
-  launcher's look.
+  When the config sets `theme_override`, the copied script's `_ready()` styles
+  the screen from that instead. To restyle everything at once, point the root
+  at a theme of your own and leave `theme_override` empty. Either way the
+  script adds the launcher's text styles where your theme has none, on a copy
+  it makes again whenever your theme changes. The launcher's text is styled by
+  the theme's type variations, `LauncherTitle`, `OverlayBody` and the rest,
+  which the README's [Look](../README.md#look) lists. Each one your theme does
+  not define keeps the launcher's look.
 
 The copied script still does what the default screen does with the config's
 Identity, Background, Layout and Buttons fields, in four functions:
@@ -51,8 +52,9 @@ Identity, Background, Layout and Buttons fields, in four functions:
 | `_build_menu()` | Play, Quit and the extra buttons, built in code |
 | `_apply_layout()` | Where the title, the menu and the bar are, and their spacing |
 
-Each runs as the screen starts. `_apply_layout()` runs again whenever the menu
-changes size, and `_apply_identity()` whenever the language changes. So the
+Each runs as the screen starts. `_apply_layout()` runs again whenever the
+screen, the menu or the bottom stack changes size, or the update bar is shown or
+hidden, and `_apply_identity()` whenever the language changes. So the
 editor shows the title as "YOUR GAME", the background's colour alone and an
 empty menu, and a title or menu you move there goes back to its place when the
 screen runs. To place or word one of these in the editor instead, make the
@@ -85,7 +87,7 @@ else changes.
 | `BuildsButton` | any `BaseButton` | Shown when testers can choose a build. Opens the Builds dialog when pressed. Its text, if it has one, is set to "Builds" | No Builds dialog |
 | `UpdateProgress` | any `Range` | Shown while downloading. `max_value` and `value` follow the download | Only the status line shows progress |
 | `VersionLabel` | `Label` | Sets the version stamp | No version stamp |
-| `Dialog` | `Control` | Shows it when a dialog opens, and hides it when the dialog closes. Must hold the five parts marked **Required** below | The launcher's default dialog, on a layer above your screen, in your screen's theme and then the launcher's, as if it were inside your screen |
+| `Dialog` | `Control` | Shows it when a dialog opens, and hides it when the dialog closes. Must hold the five parts marked **Required** below | The launcher's default dialog, on a layer above your screen, in your screen's theme and then the launcher's, as if it were inside your screen. Where your screen's theme has no dialog text styles, it keeps the launcher's, a `theme_override`'s included |
 | `DialogFrame` | `Control` | Reads its `custom_minimum_size.x` as the dialog's width. Widens it for the Builds dialog's list, up to 560 pixels, and narrows it for a window too narrow for it, leaving 24 pixels either side. What it holds can still make it wider: the default dialog puts its buttons in an `HFlowContainer`, which takes them onto a second row when they do not fit side by side | The dialog keeps whatever width it has |
 | `DialogTitle` | `Label` | The dialog's title | **Required** in `%Dialog` |
 | `DialogScroll` | `ScrollContainer` | Holds the text. Set to the vertical scroll mode **Maximize First**: it grows with its text up to a height that keeps the dialog's buttons on screen, and scrolls past it. Scrolled back to the top for each new dialog, and its `panel` style removed | Long text pushes the buttons off a short screen, and the [CI check](#check-it-in-ci) fails on it |
@@ -296,6 +298,22 @@ receives the pack sees it, whichever app build they have installed.
 
 Each version of the launcher's screen parts, and each part or hook added
 within one, with the launcher version that brought it.
+
+### Launcher 2.15.0, still version 1
+
+No part or hook changed. The default screen's and dialog's text are styled by
+theme type variations now, rather than by colours and sizes fixed on the nodes,
+and the default screen keeps its menu and title clear of the update bar.
+
+A screen copied from 2.14.0 keeps the colours and sizes fixed on its own nodes,
+but its dialog is still the launcher's `default_dialog.tscn`, which no longer
+fixes them, and its script puts `theme_override` on its root as it is. Where
+your theme sets `Label`'s colour or size, the dialog's title and text take
+them. Copy the start of `_ready()` and `_follow_game_theme()` from
+`addons/launcher/screen/default_screen.gd` into your screen's script, or define
+`OverlayTitle` and `OverlayBody` in your theme. Keeping clear of the bar is
+`_keep_clear_of_bar()` in that script, called from `_apply_layout()`; copy it
+too if your screen has the default's layout.
 
 ### Version 1 (launcher 2.14.0)
 

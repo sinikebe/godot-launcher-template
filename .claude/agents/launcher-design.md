@@ -13,9 +13,9 @@ The surface is small and worth knowing by heart:
 
 | file | what it decides |
 |---|---|
-| `addons/launcher/screen/default_screen.tscn` | the screen: structure, anchoring, per-node colour and font-size overrides |
+| `addons/launcher/screen/default_screen.tscn` | the screen: structure, anchoring, and which type variation each text uses |
 | `addons/launcher/screen/default_dialog.tscn` | the dialog the screen instances: the same, for every dialog |
-| `addons/launcher/theme/launcher_theme.tres` | buttons, panels, the shared palette |
+| `addons/launcher/theme/launcher_theme.tres` | buttons, panels, the shared palette, and every text colour and size (the type variations) |
 | `addons/launcher/shaders/organic_background.gdshader` | the default backdrop |
 | `addons/launcher/launcher_config.gd` | the 32 knobs a game reskins through |
 | `addons/launcher/screen/default_screen.gd` `_apply_layout()` | where anchors are actually set at runtime |
@@ -45,7 +45,7 @@ reached by a game's theme, so a game that supplies its own theme still gets the
 template's greens on that text. The screen's text is styled by type variations
 in `launcher_theme.tres` instead (`LauncherTitle`, `OverlayBody` and the rest,
 listed in `LOOK_VARIATIONS` in `default_screen.gd`). A `theme_override` without one
-gets the launcher's, so a game's theme keeps its look. A new per-node override
+gets the launcher's, so a theme made before them shows that text as it did. A new per-node override
 is either a deliberate exception you can justify or a bug; treat it as a bug
 until you can say which. The dialog's veil colour is the one such exception left.
 
@@ -64,8 +64,9 @@ _bottom_stack.offset_bottom = -margin     # offset_top is never set
 band is a fixed height while its contents are not. When something inside grows
 — a second line in the version stamp, a status message that wraps to three
 lines on a narrow screen — the stack's combined minimum exceeds the band and
-Godot grows it downward into the margin. Check this arithmetic whenever
-anything in that stack changes size.
+Godot grows it upward (`grow_vertical = 0`), into the band above it, where the
+title or the menu may be. `_keep_clear_of_bar()` moves them up out of its way;
+check that it still does whenever anything in that stack changes size.
 
 What to exercise, since the launcher ships to phones:
 
@@ -77,8 +78,10 @@ What to exercise, since the launcher ships to phones:
   targets at that scale, not wrapping at ~400px.
 - **The nine-position grid.** `title_*_align` × `menu_*_align` gives 81
   combinations. They are all reachable from config, so a game will find the
-  bad ones. Look for pairs that collide — title and menu both centre-centre,
-  menu bottom-centre overlapping the update bar.
+  bad ones. `_keep_clear_of_bar()` keeps both blocks off the update bar, and
+  off each other when it moves one. What is left: a block taller than the room
+  above the bar, and a title and menu that collide where neither had to move,
+  both centre-centre.
 - **Ultrawide and 4:3.** Anchored blocks drift far apart at 21:9; `edge_margin`
   is a single value used for everything.
 - **Long strings.** `game_title` has no length limit and `Title` is 62px with

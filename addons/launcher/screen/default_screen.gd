@@ -14,12 +14,19 @@ extends Control
 const LOOK_VARIATIONS: PackedStringArray = [
 	"LauncherTitle", "LauncherTagline", "LauncherStatus", "LauncherBarButton",
 	"LauncherVersion", "OverlayTitle", "OverlayBody"]
+## Variations [constant LAUNCHER_THEME] defines that a game's theme need not: without
+## one, the text it styles takes the game's base type, as the Builds dialog's rows
+## take the look of the game's other buttons. One the game's theme declares without
+## its base type is given it, as each of [constant LOOK_VARIATIONS] is.
+const BASE_ONLY_VARIATIONS: PackedStringArray = ["OverlayListButton"]
 const LAUNCHER_THEME := preload("res://addons/launcher/theme/launcher_theme.tres")
 
 var _config: LauncherConfig
 ## The theme this screen is styled from: the config's override, else its root's own.
 ## Its root has it with the launcher's text styles added, which may be a copy.
 var _game_theme: Theme
+## True while a restyle waits for the end of the frame. See _queue_follow_game_theme().
+var _restyle_queued := false
 ## The launcher showing this screen, once it has connected the parts.
 var _launcher: Node = null
 var _menu_box: BoxContainer
@@ -47,7 +54,7 @@ func _ready() -> void:
 	_follow_game_theme()
 	if _game_theme != null:
 		# A copy would not see a change the game makes to its theme as the screen shows.
-		_game_theme.changed.connect(_follow_game_theme)
+		_game_theme.changed.connect(_queue_follow_game_theme)
 
 	_apply_identity()
 	_apply_background()
@@ -65,38 +72,52 @@ func _ready() -> void:
 
 
 ## [param game_theme] with each of [constant LOOK_VARIATIONS] it does not define
-## taken from [constant LAUNCHER_THEME], or [param game_theme] itself when it defines
-## them all. A game's theme made before these variations existed keeps the look it
-## had, when the colours and sizes were fixed on the nodes. One that defines a
-## variation styles that text its own way, falling back to its Label or Button for
-## what the variation leaves out. The game's resource itself is left as it is.
+## taken from [param styles], or [param game_theme] itself when it defines them all.
+## A game's theme made before these variations existed keeps the look it had, when
+## the colours and sizes were fixed on the nodes. One that defines a variation styles
+## that text its own way, falling back to its Label or Button for what the variation
+## leaves out. The game's resource itself is left as it is.
 ##
 ## Static, and used by the launcher too: for its own theme, and for its own dialog on
 ## a screen of the game's whose %Dialog it cannot use, which is styled from that
-## screen's theme first.
-static func with_look_variations(game_theme: Theme) -> Theme:
-	if game_theme == null or game_theme == LAUNCHER_THEME:
+## screen's theme first, with the styles of the launcher's theme, a theme_override's
+## included, where the screen's has none.
+static func with_look_variations(game_theme: Theme, styles: Theme = LAUNCHER_THEME) -> Theme:
+	if game_theme == null or game_theme == LAUNCHER_THEME or game_theme == styles:
 		return game_theme
 	var merged: Theme = null
-	for variation in LOOK_VARIATIONS:
-		var base := LAUNCHER_THEME.get_type_variation_base(variation)
+	var styled := styles.get_type_list()
+	for variation in LOOK_VARIATIONS + BASE_ONLY_VARIATIONS:
 		var defined := variation in game_theme.get_type_list()
 		if defined and not String(game_theme.get_type_variation_base(variation)).is_empty():
+			continue
+		var base_only := variation in BASE_ONLY_VARIATIONS
+		if base_only and not defined:
 			continue
 		if merged == null:
 			merged = game_theme.duplicate()
 		# Items of a variation declared without its base type would style nothing:
 		# Godot reads them only as a variation of something.
-		merged.set_type_variation(variation, base)
+		merged.set_type_variation(variation, LAUNCHER_THEME.get_type_variation_base(variation))
 		if defined:
 			continue
+		var source := styles if variation in styled else LAUNCHER_THEME
 		for data_type in Theme.DATA_TYPE_MAX:
-			for item in LAUNCHER_THEME.get_theme_item_list(data_type, variation):
-				merged.set_theme_item(data_type, item, variation, LAUNCHER_THEME.get_theme_item(data_type, item, variation))
+			for item in source.get_theme_item_list(data_type, variation):
+				merged.set_theme_item(data_type, item, variation, source.get_theme_item(data_type, item, variation))
 	return merged if merged != null else game_theme
 
 
+## Restyles the screen once, at the end of the frame, however many changes the game
+## makes to its theme in it: each restyle may copy the whole theme.
+func _queue_follow_game_theme() -> void:
+	if not _restyle_queued:
+		_restyle_queued = true
+		_follow_game_theme.call_deferred()
+
+
 func _follow_game_theme() -> void:
+	_restyle_queued = false
 	theme = with_look_variations(_game_theme)
 
 
