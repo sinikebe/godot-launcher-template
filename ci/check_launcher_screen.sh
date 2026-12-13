@@ -9,11 +9,13 @@
 # Godot exits 0 all the same. This is where a developer finds out: after a launcher
 # sync above all, which may change the parts a screen has to fit.
 #
-# ci/check_launcher_screen.gd opens the launcher and prints what it found; this
-# fails on what it reports, and on any SCRIPT ERROR logged as the launcher opens:
-# the screen's scripts, or the game's launcher_hooks.gd, which runs first.
-# Without a screen of the game's own it checks the default one, and passes.
+# ci/check_launcher_screen.gd opens the launcher, opens and closes a dialog, and
+# prints what it found; this fails on what it reports, and on any SCRIPT ERROR
+# logged meanwhile: the screen's scripts, or the game's launcher_hooks.gd, which
+# runs first. Without a screen of the game's own it checks the default one, and
+# passes.
 #
+# Needs the project imported first (ci.yml's "Import project" step runs before it).
 # Usage: bash ci/check_launcher_screen.sh       (Godot at $GODOT, else ~/godot/godot)
 set -euo pipefail
 
@@ -48,7 +50,7 @@ if [[ "$status" -eq 124 || "$status" -eq 137 ]]; then
 	exit 1
 fi
 if grep -q 'SCRIPT ERROR' <<<"$out"; then
-	echo "::error::A script logged a SCRIPT ERROR as the launcher opened, listed above: the screen's, or launcher_hooks.gd's." >&2
+	echo "::error::A script logged a SCRIPT ERROR as the launcher opened or showed a dialog, listed above: the screen's, or launcher_hooks.gd's." >&2
 	exit 1
 fi
 if [[ "$status" -ne 0 ]] || ! grep -qx 'Launcher screen: no problems' <<<"$out"; then

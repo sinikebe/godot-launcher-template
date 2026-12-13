@@ -127,6 +127,18 @@ class NewLauncherScreen(Sandbox):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("uid://b1x2y3", self.read("launcher_screen.tscn"))
 
+    def test_the_scenes_own_uid_is_dropped_so_the_copy_has_one_of_its_own(self):
+        path = self.root / "addons/launcher/screen/default_screen.tscn"
+        text = path.read_text(encoding="utf-8")
+        header, rest = text.split("\n", 1)
+        self.assertTrue(header.startswith("[gd_scene "), header)
+        path.write_text(header.replace("[gd_scene ", '[gd_scene uid="uid://c4d5e6" ', 1) + "\n" + rest, encoding="utf-8")
+        result = self.run_script("new_launcher_screen.sh")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        scene = self.read("launcher_screen.tscn")
+        self.assertNotIn("uid://c4d5e6", scene)
+        self.assertTrue(scene.startswith("[gd_scene "), scene[:80])
+
     def test_it_never_overwrites_a_screen_the_game_has(self):
         for existing in ("launcher_screen.tscn", "launcher_screen.gd"):
             with self.subTest(existing=existing):

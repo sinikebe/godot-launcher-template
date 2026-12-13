@@ -34,10 +34,12 @@ for file in "$SCENE" "$SCRIPT"; do
 done
 
 # The script's ext_resource may carry a uid, which Godot resolves before the path:
-# left in, the copy would still run the launcher's script. Dropped, Godot gives the
-# copy its own the first time the editor opens it.
+# left in, the copy would still run the launcher's script. So may the scene's own
+# header, a uid the copy would then share with the default screen. Both dropped,
+# Godot gives the copies their own the first time the editor opens them.
 script_line="path=\"res://${SRC_SCRIPT}\""
-copy=$(sed -e "\\|${script_line}|{s| uid=\"[^\"]*\"||;s|${script_line}|path=\"res://${SCRIPT}\"|;}" "$SRC_SCENE")
+copy=$(sed -e '/^\[gd_scene /s| uid="[^"]*"||' \
+	-e "\\|${script_line}|{s| uid=\"[^\"]*\"||;s|${script_line}|path=\"res://${SCRIPT}\"|;}" "$SRC_SCENE")
 if ! grep -qF "path=\"res://${SCRIPT}\"" <<<"$copy"; then
 	echo "::error::${SRC_SCENE} does not reference ${SRC_SCRIPT} as expected; copy the screen by hand (docs/SCREEN.md)." >&2
 	exit 1

@@ -118,8 +118,9 @@ mistake.
   dialog (`_notification()` handles `NOTIFICATION_WM_GO_BACK_REQUEST`).
   `ui_cancel` does the same (`_unhandled_input()`). Godot binds only Escape to
   it, so a gamepad's B goes back only in a game that binds it too.
-- **Focus.** `_grab_home_focus()` gives focus to the screen's first control that
-  takes it, in scene order (the menu's first button on the default screen), and
+- **Focus.** `_grab_home_focus()` gives focus to `%PlayButton` when it is shown
+  and takes focus, else to the screen's first control that takes it, in scene
+  order (the menu's first button on the default screen), and
   `_hide_overlay()` returns it to what had it before the dialog, or there.
   Check that every new control joins that order rather than
   stranding gamepad and keyboard users, and that focus is visible against

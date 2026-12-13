@@ -20,9 +20,9 @@ bash ci/new_launcher_screen.sh
 
 This copies the default screen to `launcher_screen.tscn`, and its script to
 `launcher_screen.gd`, the copy pointing at the copied script. It looks exactly
-like the default and is now yours to change in any way: move nodes, replace
-them, delete the script, add an `AnimationPlayer`. It never overwrites a screen
-you already have.
+like the default and is now yours to change in any way: replace nodes, delete
+the script, add an `AnimationPlayer`. It never overwrites a screen you already
+have.
 
 Two things in the copy still come from the launcher, and keep receiving its
 changes:
@@ -38,14 +38,27 @@ changes:
   your own and leave `theme_override` empty, or take those two lines out of the
   script.
 
-The copied script reads the config's Identity, Background, Layout and Buttons
-fields, and builds Play, Quit and the extra buttons in code. To place the menu
-in the editor instead, take `_build_menu()` out of the script and put your own
-buttons in the scene, Play named `%PlayButton`. Delete a node the script reaches
-with `%` and the script fails as it starts, so change both together.
+The copied script still does, as the screen starts, what the default screen
+does with the config's Identity, Background, Layout and Buttons fields. Each is
+one call in its `_ready()`:
+
+| Call | What it sets, over whatever the scene says |
+|---|---|
+| `_apply_identity()` | The title's and tagline's texts |
+| `_apply_background()` | The background's colour, shader or texture, and its dim |
+| `_build_menu()` | Play, Quit and the extra buttons, built in code |
+| `_apply_layout()` | Where the title, the menu and the bar are, and their spacing |
+
+So the editor shows the title as "YOUR GAME", no background and an empty menu,
+and a title or menu you move there goes back to its place when the screen runs.
+To place or word one of these in the editor instead, take its call out of
+`_ready()`. For the menu, put your own buttons in the scene, Play named
+`%PlayButton`. Delete a node the script reaches with `%` and the script fails as
+it starts, so change both together.
 
 You can also start from an empty scene. Any scene with a `Control` at its root
-will do.
+will do. Give its root the version entry that [Its version](#its-version)
+describes, or the CI check fails on it.
 
 ## Parts
 
@@ -63,20 +76,20 @@ else changes.
 | `QuitButton` | any `BaseButton` | Quits when pressed | No Quit. On desktop the window still closes |
 | `UpdateBar` | any `CanvasItem` | Shows or hides it with `show_update_bar`, and turns it off when updates are off | The update parts are shown whatever those settings say |
 | `StatusLabel` | `Label` | Sets the update status: "Checking for updates…", "Downloading… 3.0 MB of 9.0 MB" | No status line |
-| `UpdateButton` | `Button` | Sets its text for each state ("Check for updates", "Download update", "Restart", "Cancel"…). When pressed, it does what that text says | Players cannot start an update from the launcher. `check_on_launch` still checks, but nothing can download what it finds |
+| `UpdateButton` | any `BaseButton` | Sets its text, if it has one, for each state ("Check for updates", "Download update", "Restart", "Cancel"…). When pressed, it does what that text says. A button with no text, such as a `TextureButton`, can show the state from `_launcher_refreshed()`, reading `UpdateService.state` | Players cannot start an update from the launcher. `check_on_launch` still checks, but nothing can download what it finds |
 | `NotesButton` | any `BaseButton` | Shown when there are patch notes. Opens them when pressed. Its text, if it has one, is set to "What's new" | No patch notes |
 | `BuildsButton` | any `BaseButton` | Shown when testers can choose a build. Opens the Builds dialog when pressed. Its text, if it has one, is set to "Builds" | No Builds dialog |
 | `UpdateProgress` | any `Range` | Shown while downloading. `max_value` and `value` follow the download | Only the status line shows progress |
 | `VersionLabel` | `Label` | Sets the version stamp | No version stamp |
-| `Dialog` | `Control` | Shows it when a dialog opens, and hides it when the dialog closes. Must hold the five parts marked **Required** below | The launcher's default dialog, added on top of your screen |
+| `Dialog` | `Control` | Shows it when a dialog opens, and hides it when the dialog closes. Must hold the five parts marked **Required** below | The launcher's default dialog, on a layer above your screen |
 | `DialogFrame` | `Control` | Reads its `custom_minimum_size.x` as the dialog's width. Widens it for the Builds dialog's list, up to 560 pixels where the screen has room | The dialog keeps whatever width it has |
 | `DialogTitle` | `Label` | The dialog's title | **Required** in `%Dialog` |
-| `DialogScroll` | `ScrollContainer` | Holds the text. Its height is capped so that the dialog's buttons stay on screen. Scrolled back to the top for each new dialog, and its `panel` style removed | Long text pushes the buttons off a short screen |
+| `DialogScroll` | `ScrollContainer` | Holds the text. Set to the vertical scroll mode **Maximize First**: it grows with its text up to a height that keeps the dialog's buttons on screen, and scrolls past it. Scrolled back to the top for each new dialog, and its `panel` style removed | Long text pushes the buttons off a short screen |
 | `DialogBody` | `Label` | The dialog's text | **Required** in `%Dialog` |
 | `DialogList` | any `Container` | Emptied, and filled with a row for each item of a list, such as the builds. Hidden when there is none | **Required** in `%Dialog` |
 | `DialogPrimary` | `Button` | The dialog's main button: its text, and what it does. It takes focus when a dialog opens | **Required** in `%Dialog` |
 | `DialogSecondary` | `Button` | The second button, such as "Later": shown only when a dialog has one | **Required** in `%Dialog` |
-| `DialogRow` | `Button` | A pattern for the list's rows. The launcher takes it out of the tree and copies it for each row, keeping its look, its script and the signals connected to it in the editor. It sets each copy's `text`, `disabled` and `mouse_filter`, and connects it. Put it in `%DialogList`, so you see it there while editing | Rows are plain buttons of the theme's `OverlayListButton` variation |
+| `DialogRow` | `Button` | A pattern for the list's rows. The launcher takes it out of the tree and copies it for each row, keeping its look, its script, its children and the signals connected to it in the editor. It sets each copy's `text`, `disabled` and `mouse_filter`, and connects it. Put it in `%DialogList`, so you see it there while editing. A copy's children are not your scene's, so `%` does not reach them: a script on the row finds them with `$`, or make the row the root of a scene of its own | Rows are plain buttons of the theme's `OverlayListButton` variation |
 
 Some notes on these:
 
@@ -84,26 +97,38 @@ Some notes on these:
   of your screen while a dialog is open, and it must stop taps from reaching
   what is underneath. The default dialog does this with a full-screen root
   whose `mouse_filter` is **Stop**, holding a dim and a centred `%DialogFrame`.
-  If `%Dialog` is only the box, Play stays tappable during an update prompt.
+  While a dialog is open the launcher ignores its own parts being pressed:
+  Play, Quit, Update, What's new and Builds. Your own buttons still answer, if
+  `%Dialog` is only the box. Until `%Dialog` is hidden, after its closing
+  animation, it still takes the taps it covers.
 - **Put `%DialogBody` and `%DialogList` inside `%DialogScroll`**, which belongs
   between the title and the buttons. The cap is worked out from the size of
   everything around the scroll inside `%Dialog`, however that is arranged.
-- **The launcher's texts overwrite yours.** It fills the texts above, the
-  visibility of the bar, the progress, the two buttons and the dialog's parts,
-  and nothing else. To show something different on the update parts, change it
+- **The launcher's texts overwrite yours.** It sets the texts the table names,
+  and shows or hides the update bar, the progress bar, What's new, Builds and
+  the dialog's parts. Nothing else. To show something different on the update parts, change it
   in `_launcher_refreshed()` below, which runs after every fill of them. The
   dialog's parts are refilled on every page of a dialog, and
   `_launcher_dialog_opening()` follows only the first. To reword one of
   its strings everywhere, add it to a translation catalog of yours, an English one
   included. The strings are in `addons/launcher/launcher.pot`.
+- **What sits beside a part is yours to show and hide.** A caption next to a
+  `%NotesButton` that is a `TextureButton` stays when the launcher hides the
+  button. Follow it in `_launcher_refreshed()`:
+  `$NotesCaption.visible = %NotesButton.visible`.
+- **Hide a part, never free it.** A part your screen frees in its `_ready()`
+  counts as left out. One freed later leaves the launcher driving a node that
+  is gone.
 - **The launcher sizes your screen's root to fill the window**, whatever its
   anchors say.
-- **Focus starts on the first control in your scene's order that takes focus**:
-  one with `focus_mode` All, showing, outside `%Dialog`, and not a disabled
-  button. Order your scene so that is Play, or call `grab_focus()` yourself: in
-  your screen's `_ready()`, and the launcher leaves it there, or in
-  `_launcher_ready()`. When a dialog closes, focus goes back to what had it
-  before, or here when that is no longer showing.
+- **Focus starts on `%PlayButton`** when it is showing and takes focus. Without
+  one, it starts on the first control in your scene's order that does: one with
+  `focus_mode` All, showing, outside `%Dialog`, and not a disabled button. Call
+  `grab_focus()` yourself to start it elsewhere: in your screen's `_ready()`,
+  and the launcher leaves it there, or in `_launcher_ready()`. When a dialog
+  closes, focus goes back to what had it before, or here when that is no longer
+  showing. A `TextureButton` shows focus only with a `texture_focused`: without
+  one, a keyboard or gamepad player cannot see where they are.
 - **Back and `ui_cancel` close dialogs**, as on the default screen. Outside one,
   Back does what the README's [Back on Android](../README.md#back-on-android)
   says.
@@ -117,8 +142,11 @@ Your screen's root script can define any of these methods. Each one is optional.
 | `_launcher_ready(launcher: Node)` | Once, after the launcher has found and filled the parts and given focus. `launcher` has the signals and methods listed in the README's [What your code can use](../README.md#what-your-code-can-use) |
 | `_launcher_refreshed()` | After every time the launcher fills the parts: once after `_launcher_ready()`, on each change of update state, on each step of a download, and on a change of language. Your screen has the last word |
 | `_launcher_dialog_opening(dialog: Control)` | When a dialog opens, just after `%Dialog` is shown. Not when an open dialog changes page. Start an animation here |
-| `_launcher_dialog_closing(dialog: Control)` | When a dialog closes. If it `await`s, the launcher hides `%Dialog` once it returns, or after one second at most. Until then the dialog is closed and nothing in it answers, and focus is already back on the screen. A dialog that opens meanwhile stays open |
-| `_launcher_leaving()` | When Play is pressed and `play_scene` is set, before the fade into the game. If it `await`s, the launcher waits for it, for two seconds at most. Back does nothing in the meantime |
+| `_launcher_dialog_closing(dialog: Control)` | When a dialog closes. If it `await`s, the launcher hides `%Dialog` in the frame it returns, or after one second at most. Until then the dialog is closed and nothing in it answers, and focus is already back on the screen. A dialog that opens meanwhile stays open |
+| `_launcher_leaving()` | When Play is pressed and `play_scene` is set, before the fade into the game. If it `await`s, the launcher waits for it, for two seconds at most. In the meantime a clear veil covers the screen, so nothing on it answers a tap or a key, and Back does nothing |
+
+Declare each as the table shows, with the same number of arguments. One that
+cannot take what the launcher passes it is reported, and never called.
 
 ```gdscript
 # res://launcher_screen.gd
@@ -163,17 +191,19 @@ What it adds to the launcher shows above your screen.
 ## What the config still does
 
 With a screen of your own, the config's Identity, Background, Layout and Buttons
-groups mean only what your screen's script makes of them. The Game, Updates and
-Theme groups still apply: `play_scene` and the fade into it, every update
-setting, `show_update_bar`, and `theme_override`. The override is set on the launcher
-itself, so it styles a screen that sets no theme of its own.
+groups mean only what your screen's script makes of them, with one exception:
+`background_color` is still the colour Play fades through into the game. The
+Game, Updates and Theme groups still apply: `play_scene` and the fade into it,
+every update setting, `show_update_bar`, and `theme_override`. The override is
+set on the launcher itself, so it styles a screen that sets no theme of its own.
 
 ## Its version
 
 The parts and hooks above are version **1** of the launcher's screen parts. Say
 which version your screen was made for, in a metadata entry on its root: select
 the root, then in the Inspector choose **Add Metadata**, with the name
-`launcher_screen_version`, type `int` and value `1`. A screen copied with
+`launcher_screen_version`, type `int` and value `1`. An entry of another type,
+such as a `String`, is reported too. A screen copied with
 `ci/new_launcher_screen.sh` already has it.
 
 When a launcher update renames or removes a part, narrows a part's class, or
@@ -193,21 +223,32 @@ each problem as an error that starts `[Launcher] Screen:`, and carries on:
 |---|---|
 | `launcher_screen.tscn` cannot be loaded, its root is not a `Control`, or its root's script fails to load | Shows the default screen instead |
 | A part is not the class the table says, or its name is used twice | Does not drive it. With a name used twice, it drives none of them |
-| `%Dialog` lacks one of the five required parts | Hides your `%Dialog`, adds its default dialog on top of your screen and uses that |
-| `launcher_screen_version` is missing or another number | Shows your screen all the same |
+| `%Dialog` lacks one of the five required parts, is not a `Control`, or its name is used twice | Hides every `%Dialog` of yours, and uses its default dialog instead, on a layer above your screen |
+| A hook does not take the arguments the launcher passes it | Never calls it |
+| `launcher_screen_version` is missing, not an `int`, or another number | Shows your screen all the same |
 
 A tester who chooses a build in the Builds dialog that has no screen of its own
 gets the default screen.
 
 ## Check it in CI
 
-`ci/check_launcher_screen.sh` opens the launcher headless and fails on each
-problem above, and on any `SCRIPT ERROR` logged as the launcher opens, your
-`launcher_hooks.gd`'s included. Without a screen of your own it checks the
-default one. Run it yourself after
-a launcher sync:
+`ci/check_launcher_screen.sh` opens the launcher headless, then does what a
+player does: an update step, and a long dialog with a list, opened and closed.
+It fails on:
+
+- each problem above;
+- a file your screen needs that is not there, which Godot loads the scene
+  without;
+- a dialog whose text has no height, or whose buttons are outside the window
+  once its opening animation has had a second and a half;
+- a dialog still showing after its closing animation;
+- any `SCRIPT ERROR` logged meanwhile, your `launcher_hooks.gd`'s included.
+
+Without a screen of your own it checks the default one. Run it yourself after
+a launcher sync, in a project Godot has imported:
 
 ```bash
+godot --headless --path . --import    # once, as ci.yml does before it
 bash ci/check_launcher_screen.sh      # Godot at $GODOT, else ~/godot/godot
 ```
 

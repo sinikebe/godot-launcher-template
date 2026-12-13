@@ -28,6 +28,7 @@ color = Color(0.023, 0.055, 0.05, 1)
 
 [node name="BackgroundShader" type="ColorRect" parent="."]
 unique_name_in_owner = true
+visible = false
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -179,4 +180,5 @@ text = "v0.0.0"
 
 [node name="Dialog" parent="." instance=ExtResource("3_dialog")]
 unique_name_in_owner = true
+visible = false
 layout_mode = 1

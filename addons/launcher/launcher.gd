@@ -61,7 +61,7 @@ const PARTS := {
 	"QuitButton": "BaseButton",
 	"UpdateBar": "CanvasItem",
 	"StatusLabel": "Label",
-	"UpdateButton": "Button",
+	"UpdateButton": "BaseButton",
 	"NotesButton": "BaseButton",
 	"BuildsButton": "BaseButton",
 	"UpdateProgress": "Range",
@@ -75,6 +75,15 @@ const PARTS := {
 	"DialogPrimary": "Button",
 	"DialogSecondary": "Button",
 	"DialogRow": "Button",
+}
+
+## The methods a screen's script can have for the launcher to call, as it calls them.
+const SCREEN_HOOKS := {
+	"_launcher_ready": "_launcher_ready(launcher: Node)",
+	"_launcher_refreshed": "_launcher_refreshed()",
+	"_launcher_dialog_opening": "_launcher_dialog_opening(dialog: Control)",
+	"_launcher_dialog_closing": "_launcher_dialog_closing(dialog: Control)",
+	"_launcher_leaving": "_launcher_leaving()",
 }
 
 ## The parts a screen's own %Dialog needs all of. Without any one, a dialog could
@@ -129,7 +138,7 @@ var _play_button: BaseButton
 var _quit_button: BaseButton
 var _update_bar: CanvasItem
 var _status_label: Label
-var _update_button: Button
+var _update_button: BaseButton
 var _notes_button: BaseButton
 var _builds_button: BaseButton
 var _progress: Range
@@ -149,6 +158,8 @@ var _overlay_secondary: Button
 var _row_template: Button = null
 ## What is wrong with the screen, as logged. See _screen_problem().
 var _screen_problems := PackedStringArray()
+## The SCREEN_HOOKS the screen has, and that take what the launcher passes them.
+var _screen_hooks := {}
 ## Stand-ins for the parts a screen does not have, and the row template: nodes out
 ## of the tree, freed with the launcher.
 var _detached: Array[Node] = []
@@ -165,6 +176,13 @@ var _screen_told := false
 ## Keep it the same as that field's default.
 const DEFAULT_PLAY_FADE_SECONDS := 0.3
 const LauncherVeil := preload("res://addons/launcher/launcher_veil.gd")
+
+## The CanvasLayer Play's veil is drawn on, over everything of the launcher's and,
+## once the scene changes, over the game's first frames.
+const VEIL_LAYER := 128
+## The layer the launcher's own dialog is drawn on when a screen's %Dialog cannot be
+## used: over whatever layers the screen has, under the veil.
+const DIALOG_LAYER := 100
 
 var _config: LauncherConfig
 ## Set once Play has started to leave for the game, so a second press, from the
@@ -258,13 +276,15 @@ func _ready() -> void:
 	_inspector = UpdateService.inspect_build
 	_version_label.text = BuildInfo.display_version()
 
+	# A part pressed while a dialog is open does nothing: a screen's own %Dialog need
+	# not cover the screen, and arrow keys can leave one (#124).
 	if _play_button != null:
-		_play_button.pressed.connect(_on_play_pressed)
+		_play_button.pressed.connect(_unless_dialog_open.bind(_on_play_pressed))
 	if _quit_button != null:
-		_quit_button.pressed.connect(_on_quit_pressed)
-	_notes_button.pressed.connect(_show_history)
-	_builds_button.pressed.connect(_show_builds)
-	_update_button.pressed.connect(_on_update_pressed)
+		_quit_button.pressed.connect(_unless_dialog_open.bind(_on_quit_pressed))
+	_notes_button.pressed.connect(_unless_dialog_open.bind(_show_history))
+	_builds_button.pressed.connect(_unless_dialog_open.bind(_show_builds))
+	_update_button.pressed.connect(_unless_dialog_open.bind(_on_update_pressed))
 	_overlay_primary.pressed.connect(_on_overlay_primary)
 	_overlay_secondary.pressed.connect(_on_overlay_secondary)
 	# The launcher's own size is the screen's: _fit_overlay() measures against it.
@@ -278,6 +298,10 @@ func _ready() -> void:
 	# cap plus those margins as its minimum height, and the dialog stacks its
 	# buttons after the larger figure -- below its own frame, and off screen.
 	_overlay_scroll.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+	# Grows with its text up to the cap _fit_overlay() sets, which only this mode
+	# keeps to. A screen's own %DialogScroll, left in the default mode, would be no
+	# height at all: a dialog with no text in it, and a list no one can see.
+	_overlay_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_MAXIMIZE_FIRST
 
 	UpdateService.state_changed.connect(_on_update_state_changed)
 	UpdateService.progress_changed.connect(_on_progress_changed)
@@ -295,7 +319,7 @@ func _ready() -> void:
 	# hooks have given focus to something of their own: a menu they built, say.
 	if get_viewport().gui_get_focus_owner() == null:
 		_grab_home_focus()
-	if _screen.has_method("_launcher_ready"):
+	if _screen_has("_launcher_ready"):
 		_screen.call("_launcher_ready", self)
 	_screen_told = true
 	_tell_screen_refreshed()
@@ -397,7 +421,7 @@ func _run_opening_hook() -> void:
 	# app's own copy. BuildInfo hides that copy, but on Android a path looked up directly
 	# still reaches it; BuildInfo knows which files the running build ships. By name: an
 	# older binary has no such method, and nothing chosen.
-	if BuildInfo.has_method("active_build_has") and not BuildInfo.call("active_build_has", HOOKS_PATH):
+	if not _active_build_has(HOOKS_PATH):
 		return
 	var script := load(HOOKS_PATH) as Script
 	if script == null or not script.can_instantiate():
@@ -527,6 +551,7 @@ func _instantiate_screen(path: String) -> Control:
 ## Everything else on the screen is the screen's own business.
 func _take_parts() -> void:
 	_check_screen_version()
+	_check_screen_hooks()
 	_play_button = _part(_screen, "PlayButton")
 	_quit_button = _part(_screen, "QuitButton")
 	_update_bar = _part_or_stand_in(_screen, "UpdateBar", Control)
@@ -547,14 +572,17 @@ func _take_dialog() -> void:
 		for part_name in DIALOG_PARTS:
 			if _part(dialog, part_name) == null:
 				_screen_problem("%%Dialog has no %%%s inside it, so the launcher's own dialog is shown instead." % part_name)
-				# Out of sight, as the launcher would keep it between dialogs: left showing,
-				# it would sit over the screen and take every tap.
-				dialog.hide()
 				dialog = null
 				break
 	if dialog == null:
-		dialog = (load(DEFAULT_DIALOG) as PackedScene).instantiate()
-		_screen.add_child(dialog)
+		# Every %Dialog the screen has is out of sight, as the launcher would keep its
+		# own between dialogs: one it does not use -- missing a part, of the wrong
+		# class, or one of two -- left showing would sit over the screen and take
+		# every tap.
+		for rejected in _screen.find_children("Dialog", "", true, false):
+			if rejected.is_unique_name_in_owner() and rejected.has_method("hide"):
+				rejected.call("hide")
+		dialog = _add_default_dialog()
 	_overlay = dialog
 	_overlay_title = _part(dialog, "DialogTitle")
 	_overlay_body = _part(dialog, "DialogBody")
@@ -572,6 +600,28 @@ func _take_dialog() -> void:
 		_detached.append(_row_template)
 
 
+## The launcher's own dialog, for a screen whose %Dialog it cannot use. On a layer of
+## its own, above the screen: the screen neither lays it out, as a container at its
+## root would, nor draws over it, as a CanvasLayer of its own would.
+func _add_default_dialog() -> Control:
+	var layer := CanvasLayer.new()
+	layer.layer = DIALOG_LAYER
+	add_child(layer)
+	# Hidden with the launcher, as it would be inside it: a CanvasLayer is drawn
+	# whatever the visibility of the node it is under.
+	visibility_changed.connect(func() -> void: layer.visible = is_visible_in_tree())
+	var dialog := (load(DEFAULT_DIALOG) as PackedScene).instantiate() as Control
+	# No theme reaches past a CanvasLayer, so the dialog is given the one it would
+	# have had inside the screen: the screen's own over the launcher's.
+	var look := Theme.new()
+	for source: Theme in [theme, _screen.theme]:
+		if source != null:
+			look.merge_with(source)
+	dialog.theme = look
+	layer.add_child(dialog)
+	return dialog
+
+
 ## The node in [param root] named [param part_name] and marked Access as Unique
 ## Name, or null; null too, reported, when it is not the class the part must be or
 ## the name is used twice. find_children() rather than %: a % path reaches only the
@@ -579,7 +629,9 @@ func _take_dialog() -> void:
 func _part(root: Node, part_name: String) -> Node:
 	var found: Array[Node] = []
 	for node in root.find_children(part_name, "", true, false):
-		if node.is_unique_name_in_owner():
+		# Not one the screen has already freed, in its _ready(): it would be gone by
+		# the next frame, and the launcher left driving nothing.
+		if node.is_unique_name_in_owner() and not _is_going(node, root):
 			found.append(node)
 	if found.size() > 1:
 		_screen_problem("%d nodes are called %%%s; the launcher drives none of them." % [found.size(), part_name])
@@ -591,6 +643,15 @@ func _part(root: Node, part_name: String) -> Node:
 		_screen_problem("%%%s is a %s, and must be a %s; the launcher does not drive it." % [part_name, found[0].get_class(), wanted])
 		return null
 	return found[0]
+
+
+## Whether [param node], or what holds it below [param root], is queued for deletion.
+func _is_going(node: Node, root: Node) -> bool:
+	while node != null and node != root:
+		if node.is_queued_for_deletion():
+			return true
+		node = node.get_parent()
+	return false
 
 
 ## [method _part], or, when the screen has no such part, a node of class [param kind]
@@ -611,9 +672,35 @@ func _check_screen_version() -> void:
 	if not _screen.has_meta(&"launcher_screen_version"):
 		_screen_problem("%s does not say which version of the launcher's screen parts it was made for. Once it fits this launcher, set the metadata launcher_screen_version = %d on its root; see docs/SCREEN.md." % [_screen.scene_file_path, SCREEN_VERSION])
 		return
-	var made_for := int(_screen.get_meta(&"launcher_screen_version"))
+	var meta: Variant = _screen.get_meta(&"launcher_screen_version")
+	if typeof(meta) != TYPE_INT:
+		_screen_problem("%s has a launcher_screen_version that is a %s, and must be an int: %d, once the screen fits this launcher. See docs/SCREEN.md." % [_screen.scene_file_path, type_string(typeof(meta)), SCREEN_VERSION])
+		return
+	var made_for: int = meta
 	if made_for != SCREEN_VERSION:
 		_screen_problem("%s was made for version %d of the launcher's screen parts, and this launcher drives version %d. See what changed in docs/SCREEN.md, adapt the screen, then set its launcher_screen_version to %d." % [_screen.scene_file_path, made_for, SCREEN_VERSION, SCREEN_VERSION])
+
+
+## Takes note of the SCREEN_HOOKS the screen has. One that cannot take what the
+## launcher passes it is reported and never called: called, it would only log a
+## SCRIPT ERROR each time, and do nothing.
+func _check_screen_hooks() -> void:
+	for method: Dictionary in _screen.get_method_list():
+		var hook: String = method.name
+		if not SCREEN_HOOKS.has(hook) or _screen_hooks.has(hook):
+			continue
+		var passed := 0 if (SCREEN_HOOKS[hook] as String).ends_with("()") else 1
+		var most: int = method.args.size()
+		var least: int = most - method.default_args.size()
+		var takes: bool = passed >= least and (passed <= most or method.flags & METHOD_FLAG_VARARG)
+		_screen_hooks[hook] = takes
+		if not takes:
+			_screen_problem("%s() on the screen does not take what the launcher passes it, so the launcher does not call it: declare it as func %s. See docs/SCREEN.md." % [hook, SCREEN_HOOKS[hook]])
+
+
+## Whether the screen has [param hook], one of SCREEN_HOOKS, for the launcher to call.
+func _screen_has(hook: String) -> bool:
+	return _screen_hooks.get(hook, false)
 
 
 func _screen_problem(text: String) -> void:
@@ -624,33 +711,46 @@ func _screen_problem(text: String) -> void:
 ## Calls the screen's _launcher_refreshed(), if it has one: the parts have just been
 ## filled, and the screen has the last word on them.
 func _tell_screen_refreshed() -> void:
-	if _screen_told and _screen.has_method("_launcher_refreshed"):
+	if _screen_told and _screen_has("_launcher_refreshed"):
 		_screen.call("_launcher_refreshed")
 
 
 ## Runs the screen's [param method] and returns once it has finished, or after
 ## [param wait_msec] at the most, in real time. A method that does not await returns
 ## at once.
-func _wait_for_screen(method: String, args: Array, wait_msec: int) -> void:
-	if not _screen.has_method(method):
+## [param then], if given, is called the moment the method returns, in the same frame,
+## and not at all if it is cut short.
+func _wait_for_screen(method: String, args: Array, wait_msec: int, then := Callable()) -> void:
+	if not _screen_has(method):
 		return
 	var finished := [false]
-	_run_screen_method(method, args, finished)
+	_run_screen_method(method, args, finished, then)
 	var deadline := Time.get_ticks_msec() + wait_msec
 	while not finished[0] and Time.get_ticks_msec() < deadline and is_inside_tree():
 		await get_tree().process_frame
 
 
-func _run_screen_method(method: String, args: Array, finished: Array) -> void:
+func _run_screen_method(method: String, args: Array, finished: Array, then: Callable) -> void:
 	await _screen.callv(method, args)
 	finished[0] = true
+	if then.is_valid():
+		then.call()
 
 
-## Gives the keyboard's and gamepad's focus to where the screen starts: its first
-## control that takes focus, in the scene's order, outside the dialog. On the default
-## screen that is the menu's first button.
+## Runs [param action] for a part of the screen pressed, unless a dialog is open.
+func _unless_dialog_open(action: Callable) -> void:
+	if not _overlay_open:
+		action.call()
+
+
+## Gives the keyboard's and gamepad's focus to where the screen starts: %PlayButton
+## when it is shown and can take it, else the first control that can, in the scene's
+## order, outside the dialog. On the default screen that is the menu's first button.
 func _grab_home_focus() -> void:
-	var home := _home_focus(_screen)
+	var home: Control = _play_button
+	if home == null or not home.is_visible_in_tree() or home.focus_mode != Control.FOCUS_ALL \
+			or _play_button.disabled:
+		home = _home_focus(_screen)
 	if home != null:
 		home.grab_focus()
 
@@ -691,12 +791,16 @@ func _on_play_pressed() -> void:
 			_explain_play()
 		return
 	_leaving = true
+	# Up before the screen's way out, clear until the fade: from here nothing on the
+	# screen answers a tap or a key, which could open a dialog or start a download
+	# on the way into the game.
+	var layer := _put_up_veil()
 	# The screen's own way out first -- the menu sliding away, a logo shrinking --
 	# then the fade, which covers whatever it leaves on screen.
 	await _wait_for_screen("_launcher_leaving", [], LEAVING_WAIT_MSEC)
 	if not is_inside_tree():
 		return
-	await _fade_into(_config.play_scene, _play_fade_seconds())
+	await _fade_into(layer, _config.play_scene, _play_fade_seconds())
 
 
 ## LauncherConfig.play_fade_seconds, read by name: the config is the installed
@@ -707,31 +811,17 @@ func _play_fade_seconds() -> float:
 	return DEFAULT_PLAY_FADE_SECONDS
 
 
-## Fades the launcher out to background_color, loads [param scene] under that
-## colour, then fades the colour away over the game (#27). A cut from the
-## launcher's moving background straight to the game's first frame is the first
-## thing a player sees of the game proper.
-##
-## The veil is the launcher's own child while it fades in, so a game that changes
-## scene later, during the fade, takes it down with the launcher; one that changes
-## scene straight from play_requested never gets one (see _on_play_pressed()).
-## Only once the fade is done does it move to the root, where it outlives the
-## scene change: the frame between the two scenes then shows the veil rather than
-## the project's clear colour, which is the game's own setting and may be any
-## colour.
-func _fade_into(scene: String, seconds: float) -> void:
-	if seconds <= 0.0:
-		_change_to(scene)
-		return
+## A veil over the whole launcher, clear, on a [CanvasLayer] of its own: it takes
+## the mouse, and the keyboard's focus with nowhere to move it. With nothing
+## focused, Tab would focus the menu again for Enter to press.
+func _put_up_veil() -> CanvasLayer:
 	var layer := CanvasLayer.new()
-	layer.layer = 128
+	layer.layer = VEIL_LAYER
 	# A game that pauses its tree as it starts must not leave the veil up.
 	layer.process_mode = Node.PROCESS_MODE_ALWAYS
 	var veil := LauncherVeil.new()
 	veil.color = Color(_config.background_color, 0.0)
 	veil.set_anchors_preset(Control.PRESET_FULL_RECT)
-	# The veil takes the mouse, and the keyboard's focus with nowhere to move it:
-	# with nothing focused, Tab would focus the menu again for Enter to press.
 	veil.mouse_filter = Control.MOUSE_FILTER_STOP
 	veil.focus_mode = Control.FOCUS_ALL
 	for side: Side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
@@ -741,6 +831,29 @@ func _fade_into(scene: String, seconds: float) -> void:
 	layer.add_child(veil)
 	add_child(layer)
 	veil.grab_focus()
+	return layer
+
+
+## Fades the launcher out to background_color under the veil on [param layer], loads
+## [param scene] under that colour, then fades the colour away over the game (#27).
+## A cut from the launcher's moving background straight to the game's first frame
+## is the first thing a player sees of the game proper.
+##
+## The veil is the launcher's own child while it fades in, so a game that changes
+## scene later, during the fade, takes it down with the launcher; one that changes
+## scene straight from play_requested never gets one (see _on_play_pressed()).
+## Only once the fade is done does it move to the root, where it outlives the
+## scene change: the frame between the two scenes then shows the veil rather than
+## the project's clear colour, which is the game's own setting and may be any
+## colour.
+func _fade_into(layer: CanvasLayer, scene: String, seconds: float) -> void:
+	var veil := layer.get_child(0) as LauncherVeil
+	if seconds <= 0.0:
+		_change_to(scene)
+		if not _leaving:
+			# Not loaded: the launcher is the player's again.
+			layer.free()
+		return
 
 	# In real time: a game that came back here with Engine.time_scale at 0 would
 	# otherwise never get past the fade.
@@ -854,22 +967,22 @@ func _fill_update_parts() -> void:
 	if UpdateService.is_busy():
 		# Never a disabled button with no way out: busy, it stops the check or
 		# download (#25). The status line says what is under way.
-		_update_button.text = tr("Cancel")
+		_set_text(_update_button, tr("Cancel"))
 		return
 
 	match UpdateService.state:
 		UpdateService.State.BINARY_READY:
-			_update_button.text = tr("Update app")
+			_set_text(_update_button, tr("Update app"))
 		UpdateService.State.CONTENT_READY:
-			_update_button.text = tr("Download update")
+			_set_text(_update_button, tr("Download update"))
 		UpdateService.State.NEEDS_PERMISSION:
-			_update_button.text = tr("Install")
+			_set_text(_update_button, tr("Install"))
 		UpdateService.State.RESTART_REQUIRED:
-			_update_button.text = tr("Restart")
+			_set_text(_update_button, tr("Restart"))
 		UpdateService.State.UNAVAILABLE when UpdateService.manual_download_needed:
-			_update_button.text = tr("Open releases page")
+			_set_text(_update_button, tr("Open releases page"))
 		_:
-			_update_button.text = tr("Check for updates")
+			_set_text(_update_button, tr("Check for updates"))
 
 
 func _on_progress_changed(downloaded: int, total: int) -> void:
@@ -1356,7 +1469,7 @@ func _show_overlay(title: String, body: String, primary_text: String,
 	if opening:
 		# Also stops a closing animation still under way from hiding this one.
 		_overlay_serial += 1
-		if _screen.has_method("_launcher_dialog_opening"):
+		if _screen_has("_launcher_dialog_opening"):
 			_screen.call("_launcher_dialog_opening", _overlay)
 
 
@@ -1423,8 +1536,13 @@ func _release_quit() -> void:
 ## Closes the dialog. Everything it held is let go of at once, and focus goes back;
 ## %Dialog itself is hidden once the screen's _launcher_dialog_closing() has played,
 ## if it has one. Until then it stays on screen, closed: nothing in it answers.
+##
+## Closing a closed dialog does nothing. OK and Close have this as their action too,
+## after _on_overlay_primary() has closed the dialog: run again, it would cut the
+## closing animation short and send focus home rather than back.
 func _hide_overlay() -> void:
-	var was_open := _overlay_open
+	if not _overlay_open:
+		return
 	_overlay_open = false
 	_overlay_action = Callable()
 	_overlay_resay = Callable()
@@ -1439,14 +1557,24 @@ func _hide_overlay() -> void:
 	else:
 		_grab_home_focus()
 	_focus_before_overlay = null
-	if was_open and _screen.has_method("_launcher_dialog_closing"):
+	if _screen_has("_launcher_dialog_closing"):
 		_hide_overlay_after_screen(_overlay_serial)
 	else:
 		_overlay.hide()
 
 
+## Hides %Dialog as the screen's _launcher_dialog_closing() returns: in that same
+## frame, so an animation that puts the dialog back as it found it, ready for the
+## next one, is never seen doing so.
 func _hide_overlay_after_screen(serial: int) -> void:
-	await _wait_for_screen("_launcher_dialog_closing", [_overlay], DIALOG_CLOSING_WAIT_MSEC)
+	await _wait_for_screen("_launcher_dialog_closing", [_overlay], DIALOG_CLOSING_WAIT_MSEC,
+		_hide_closed_overlay.bind(serial))
+	_hide_closed_overlay(serial)
+
+
+## Hides %Dialog, unless another dialog has opened since the one numbered [param serial]
+## closed.
+func _hide_closed_overlay(serial: int) -> void:
 	if serial == _overlay_serial and not _overlay_open and is_instance_valid(_overlay):
 		_overlay.hide()
 

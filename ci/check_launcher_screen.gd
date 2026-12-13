@@ -2,8 +2,14 @@ extends SceneTree
 ## Opens the launcher as a player would see it, and fails on what is wrong with its
 ## screen: a game's res://launcher_screen.tscn made for another version of the
 ## launcher's screen parts, a part of the wrong class or named twice, a dialog missing
-## a part, or a screen that could not be used at all. The launcher logs each of these
-## and carries on, so a player never sees it; this is where a developer does.
+## a part, a method the launcher calls that takes the wrong arguments, a file the
+## screen needs that is not there, or a screen that could not be used at all. The
+## launcher logs each of these and carries on, so a player never sees it; this is
+## where a developer does.
+##
+## Then it does what a player does: an update step, and a long dialog opened and
+## closed, so that the screen's own methods run, and a dialog whose text or buttons
+## would be out of sight is caught.
 ##
 ## Run by ci/check_launcher_screen.sh, which also fails on any SCRIPT ERROR the
 ## screen's own scripts log. See docs/SCREEN.md.
@@ -11,6 +17,9 @@ extends SceneTree
 ## Frames the screen runs for before it is judged, so its own _ready() and first
 ## frames have run.
 const FRAMES := 30
+## Time a dialog has to lay itself out and play its opening animation, in real
+## time: a frame of a headless run takes next to none.
+const DIALOG_OPENING_MSEC := 1500
 
 
 func _initialize() -> void:
@@ -32,10 +41,60 @@ func _run() -> void:
 	for i in FRAMES:
 		await process_frame
 	var screen: Node = launcher.get("_screen")
-	var problems: PackedStringArray = launcher.get("_screen_problems")
+	var problems: PackedStringArray = launcher.get("_screen_problems").duplicate()
+	problems.append_array(_missing_files(screen.scene_file_path))
+
+	# What the update bar goes through, which the screen has the last word on.
+	launcher.call("_on_progress_changed", 1024, 2048)
+	launcher.call("_refresh_update_ui")
+
+	# A dialog with more text than fits, and a list, as the Builds dialog has.
+	var body := "\n".join(range(60).map(func(i: int) -> String: return "Line %d of a long dialog." % (i + 1)))
+	launcher.call("_show_overlay", "A long dialog", body, "OK", Callable(launcher, "_hide_overlay"), "Later", Callable())
+	launcher.call("_fill_overlay_list", [{"id": "a", "text": "A row"}, {"id": "b", "text": "Another row"}])
+	await create_timer(DIALOG_OPENING_MSEC / 1000.0, true, false, true).timeout
+	var view := Rect2(Vector2.ZERO, launcher.get_viewport().get_visible_rect().size)
+	var scroll: Control = launcher.get("_overlay_scroll")
+	if scroll.size.y < 1.0:
+		problems.append("%DialogScroll has no height, so a dialog shows none of its text: see its row in docs/SCREEN.md.")
+	for part: String in ["_overlay_primary", "_overlay_secondary"]:
+		var button: Control = launcher.get(part)
+		if not view.encloses(button.get_global_rect().grow(-0.5)):
+			problems.append("%%%s is outside the window when a dialog has more text than fits: see %%DialogScroll in docs/SCREEN.md." % ("DialogPrimary" if part == "_overlay_primary" else "DialogSecondary"))
+
+	launcher.call("_on_overlay_primary")
+	var wait_msec: int = launcher.get("DIALOG_CLOSING_WAIT_MSEC") + 500
+	await create_timer(wait_msec / 1000.0, true, false, true).timeout
+	if (launcher.get("_overlay") as CanvasItem).visible:
+		problems.append("%Dialog was still showing after its closing animation.")
+
 	print("Launcher screen: %s" % screen.scene_file_path)
 	for problem in problems:
 		print("FAIL  " + problem)
 	if problems.is_empty():
 		print("Launcher screen: no problems")
 	quit(1 if not problems.is_empty() else 0)
+
+
+## The files [param path] needs that are not there, and those its scenes need, each
+## once: Godot loads a scene without them, logging an error that is no SCRIPT ERROR.
+func _missing_files(path: String, seen := {}) -> PackedStringArray:
+	var missing := PackedStringArray()
+	for dependency in ResourceLoader.get_dependencies(path):
+		# "uid://…::Type::res://…", or the path alone. Godot goes by the uid when it
+		# knows it: the file may have moved since the scene was saved.
+		var file := dependency.get_slice("::", 2)
+		if file.is_empty():
+			file = dependency.get_slice("::", 0)
+		if dependency.begins_with("uid://"):
+			var id := ResourceUID.text_to_id(dependency.get_slice("::", 0))
+			if ResourceUID.has_id(id):
+				file = ResourceUID.get_id_path(id)
+		if seen.has(file):
+			continue
+		seen[file] = true
+		if not ResourceLoader.exists(file):
+			missing.append("%s needs %s, which is not there." % [path, file])
+		elif file.get_extension() in ["tscn", "scn"]:
+			missing.append_array(_missing_files(file, seen))
+	return missing

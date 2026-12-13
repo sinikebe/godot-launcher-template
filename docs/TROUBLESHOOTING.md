@@ -323,15 +323,18 @@ FAIL  res://launcher_screen.tscn was made for version 1 of the launcher's screen
 Usually it follows a launcher sync that changed the parts. Read that version's
 entry under [What changed](SCREEN.md#what-changed), adapt your screen, then set
 its `launcher_screen_version` to the new number. A part of the wrong class, a
-name used twice, or a `%Dialog` missing a part is named in its line; the
-[parts table](SCREEN.md#parts) says what each must be. A screen that could not
-be used at all, because it fails to load, its root is not a `Control`, or its
-root's script has an error, says so. Players are shown the default screen
-instead until it is fixed.
+name used twice, a `%Dialog` missing a part, or a hook declared with the wrong
+arguments is named in its line; the [parts table](SCREEN.md#parts) says what
+each must be. So is a file the screen needs that is not there, and a dialog
+whose text or buttons would be out of sight. A screen that could not be used
+at all, because it fails to load, its root is not a `Control`, or its root's
+script has an error, says so. Players are shown the default screen instead
+until it is fixed.
 
-A `SCRIPT ERROR` above the red line is a script failing as the launcher opens:
-your screen's, or your `launcher_hooks.gd`'s, which runs first. Fix it as you
-would any other. To reproduce on your machine:
+A `SCRIPT ERROR` above the red line is a script failing as the launcher opens,
+or as the check opens and closes a dialog: your screen's, or your
+`launcher_hooks.gd`'s, which runs first. Fix it as you would any other. To
+reproduce on your machine, in a project Godot has imported:
 
 ```bash
 bash ci/check_launcher_screen.sh
