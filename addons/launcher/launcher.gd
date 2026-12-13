@@ -352,7 +352,7 @@ func _ready() -> void:
 	_screen_told = true
 	_tell_screen_refreshed()
 
-	# Said once per run: a tester who chose a build must not take the default build
+	# Said once per run: a tester who chose a build must not take the app's own build
 	# they are looking at for the one they chose. After the menu's focus, which the
 	# dialog takes for itself.
 	_selection_error = UpdateService.take_selection_error()

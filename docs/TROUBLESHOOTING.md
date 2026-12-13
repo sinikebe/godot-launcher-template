@@ -154,6 +154,16 @@ The branch of the running chosen build was removed from the catalog. It keeps
 running, offline too, but nothing on that branch can be offered. Open **Builds**
 and choose **Return to default build**, or another branch.
 
+### The Builds dialog says "The build catalog has no build of …, the default branch, to return to."
+
+On a branch build, **Return to default build** switches to the newest build of
+the default branch, and the catalog lists none. The default branch is
+`build_catalog_default_branch` (`main` when unset): if the game releases from
+another branch, set it to that branch's name. Otherwise publish a build of the
+default branch to the catalog. "Returning to …, the default branch, needs the
+list of builds." means the dialog could not load the catalog and has no copy
+from before, offline for instance: it tries again each time it opens.
+
 ### The bar says "… needs app build N, and this is app build M."
 
 The build was made for another `binary_version`, and a content pack runs only on

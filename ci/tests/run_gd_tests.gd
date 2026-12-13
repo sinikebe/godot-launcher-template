@@ -1966,8 +1966,8 @@ func _test_catalog_answers() -> void:
 	_bi.content_version = 7
 	eq([_us.is_older_than_running(_cat_build("v6", 6)), _us.is_older_than_app(_cat_build("v6", 6))], [true, false],
 		"older: below the running content after an update")
-	# A return goes back to the app's own content, or to the update it installed: older
-	# than a chosen build running now, or not.
+	# On an app whose own stream is the default branch, a return goes back to the app's own
+	# content, or to the update it installed: older than a chosen build running now, or not.
 	var saved_tag: String = _bi.selected_tag
 	var saved_state: Dictionary = _bi.read_state()
 	_bi.selected_tag = "a1"

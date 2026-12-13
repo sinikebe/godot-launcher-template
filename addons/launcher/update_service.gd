@@ -1147,7 +1147,7 @@ func _settle_chosen_check(serial: int, response: Dictionary, catalog_serial := -
 	var branch := _branch_named(catalog["branches"], name)
 	var builds: Array = branch.get("builds", [])
 	_clear_pending()
-	# The app's own stream is always listed, with or without builds.
+	# Any branch can be gone, the default one too: the catalog lists only what it has (#132).
 	if branch.is_empty():
 		# It keeps running, offline too; the player decides when to leave it.
 		chosen_branch_gone = true
@@ -1340,9 +1340,11 @@ func is_older_than_running(build: Dictionary) -> bool:
 	return int(build.get("content_version", 0)) < BuildInfo.content_version
 
 
-## Whether the default build, which a return goes back to, is older than the chosen build
-## running now. The default is the app's own content, or the update it has installed for
-## its own branch, whichever is newer, as BuildInfo mounts it.
+## Whether the app's own stream, which a return goes back to on an app whose own stream is
+## the default branch, is older than the chosen build running now. It is the app's own
+## content, or the update it has installed for its own stream, whichever is newer, as
+## BuildInfo mounts it. On a branch build a return is a switch to the default branch's
+## newest build instead, measured by is_older_than_running().
 func is_default_older_than_running() -> bool:
 	if chosen_tag().is_empty() or not "base_content_version" in BuildInfo:
 		return false
