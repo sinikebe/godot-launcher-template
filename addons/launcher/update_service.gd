@@ -91,6 +91,9 @@ var manual_download_needed: bool = false
 ## released_at}, ...]}], each branch's builds newest first. Empty until fetch_catalog()
 ## has read a catalog, or found one cached. See parse_catalog().
 var catalog_branches: Array = []
+## Whether a catalog has been read, from the network or the cached copy: an empty
+## catalog_branches is then the catalog's own answer, not the lack of one.
+var _catalog_read := false
 ## True when the last check found the branch of the running chosen build gone from the
 ## catalog: it keeps running, and another choice is the way on, return_to_default() where
 ## the catalog still has the default branch.
@@ -879,6 +882,7 @@ func _read_catalog(data: Variant, cache: bool, request_serial: int) -> Dictionar
 			return catalog
 		_catalog_kept_serial = request_serial
 	catalog_branches = catalog["branches"]
+	_catalog_read = true
 	if cache:
 		_write_json(CATALOG_CACHE_PATH, {
 			"cached_at": Time.get_datetime_string_from_system(true),
@@ -949,8 +953,9 @@ func open_build_release_page(build: Dictionary) -> bool:
 ## newer (PINNED).
 ##
 ## A build made for another app build cannot be switched to in the app: that ends on
-## UNAVAILABLE, with open_releases_page() leading to its release. Following the default
-## branch on an app whose own stream it is, is no choice at all, but return_to_default().
+## UNAVAILABLE, with open_releases_page() leading to its release. Following the app's own
+## stream, the default branch on a release app or its own branch on a branch build, is no
+## choice at all: it ends the choice, as _return_to_own_stream() does.
 ## Choosing the build that is running now changes only its branch and how it continues,
 ## with no download.
 func choose_build(branch: String, build: Dictionary, follow_latest: bool) -> State:
@@ -1153,9 +1158,9 @@ func _settle_chosen_check(serial: int, response: Dictionary, catalog_serial := -
 	# Any branch can be gone, the default one too: the catalog lists only what it has (#132).
 	if branch.is_empty():
 		# It keeps running, offline too; the player decides when to leave it. Return to default
-		# build is the way on only where the Builds dialog offers it (#132): not when the branch
-		# gone is the default one followed, nor on a branch build whose catalog has no build of
-		# the default branch either.
+		# build is the way on only where the Builds dialog offers it (#132): not on a branch
+		# build whose catalog has no build of the default branch, whether the branch gone is
+		# the default one it followed or another. A release app's way back needs no catalog.
 		chosen_branch_gone = true
 		if can_return_to_default() and default_unavailable_reason().is_empty():
 			_finish(State.UNAVAILABLE,
@@ -1299,7 +1304,7 @@ func default_build() -> Dictionary:
 func default_unavailable_reason() -> String:
 	if default_is_own_stream() or not default_build().is_empty():
 		return ""
-	if catalog_branches.is_empty():
+	if catalog_branches.is_empty() and not _catalog_read:
 		return tr("Returning to %s, the default branch, needs the list of builds.") % default_branch()
 	return tr("The build catalog has no build of %s, the default branch, to return to.") % default_branch()
 

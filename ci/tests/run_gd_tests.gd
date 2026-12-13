@@ -1881,7 +1881,11 @@ func _test_builds_view() -> void:
 	eq(_us.return_to_default(), _us.State.FAILED, "branch build: returning then changes nothing")
 	eq([_us.status_text(), _bi.read_selection().get("tag")], [_us.default_unavailable_reason(), "v6"],
 		"branch build: says why, and keeps the build running")
+	_us._take_catalog(_catalog({}), false)
+	eq(_us.default_unavailable_reason(), "The build catalog has no build of main, the default branch, to return to.",
+		"branch build: a catalog read that lists nothing has no build of it either")
 	_us.catalog_branches = []
+	_us._catalog_read = false
 	eq(_us.default_unavailable_reason(), "Returning to main, the default branch, needs the list of builds.",
 		"branch build: nor without the list at all")
 	# Its own branch, listed: following it ends the choice, back to the app's own stream,
