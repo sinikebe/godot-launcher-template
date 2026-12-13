@@ -1878,6 +1878,13 @@ func _test_kept_builds() -> void:
 	var d := _make_chosen("d")
 	choose.call("d", 6, d)
 	eq(_kept_tags(), ["tag-c", "tag-b"], "a second choice before the restart: the running build, then the first choice")
+	# Nothing goes before the next launch, so a limit lowered can be raised again.
+	var tags_now := func() -> Array: return _us.kept_builds().map(func(e: Dictionary) -> String: return str(e["tag"]))
+	_us.set_kept_builds_limit(0)
+	eq([tags_now.call(), _us.kept_builds_size()], [[], 0], "a limit lowered to none: nothing is kept")
+	_us.set_kept_builds_limit(2)
+	eq(tags_now.call(), ["tag-c", "tag-b"], "raised again before the next launch: both are kept after all")
+	eq(_kept_tags(), ["tag-c", "tag-b"], "and the list says so")
 	_us.set_kept_builds_limit(1)
 	eq(_kept_tags(), ["tag-c"], "a lower limit takes the rest off the list at once")
 	launch.call()
@@ -1908,6 +1915,29 @@ func _test_kept_builds() -> void:
 	eq(_kept_tags(), [], "tidy: neither a pack that is gone nor one for another app build is kept")
 	var tidied: Variant = JSON.parse_string(FileAccess.get_file_as_string(_bi.KEPT_BUILDS_PATH))
 	eq([int(tidied["limit"]), tidied["builds"]], [1, []], "tidy: and the file says so, so the next launch frees the space")
+
+	# A game's lower limit, from a content update: the list is cut down as the updater
+	# starts, whether or not the dialog opens, so the next launch frees that space. A size
+	# that is not a number counts as nothing.
+	_wipe_chosen()
+	config.kept_builds = 3
+	var listed := []
+	for label: String in ["x", "y", "z"]:
+		var made := _make_chosen(label)
+		listed.append({"dir": _build_dir(label).get_file(), "tag": "tag-" + label, "binary_version": _bi.binary_version,
+			"size": null if label == "y" else made["size"]})
+	_write_text(_bi.KEPT_BUILDS_PATH, JSON.stringify({"builds": listed}))
+	_us._kept = null
+	eq(_us.kept_builds_size(), int(listed[0]["size"]) + int(listed[2]["size"]), "a size that is not a number counts as nothing")
+	config.kept_builds = 1
+	_us._kept = null
+	_us._ready()
+	var started: Variant = JSON.parse_string(FileAccess.get_file_as_string(_bi.KEPT_BUILDS_PATH))
+	eq((started["builds"] as Array).map(func(e: Dictionary) -> String: return str(e["tag"])), ["tag-x"],
+		"a game's lower limit: the list is cut down as the updater starts")
+	_bi._sweep_builds_dir()
+	eq([DirAccess.dir_exists_absolute(_build_dir("x")), DirAccess.dir_exists_absolute(_build_dir("y"))], [true, false],
+		"a game's lower limit: and the next launch frees the rest")
 
 	# Limit 0: nothing is kept, as before #133.
 	_wipe_chosen()
@@ -3454,7 +3484,8 @@ func _test_builds_dialog() -> void:
 	_us._take_catalog(_catalog({"dev": [_cat_build("d1", 7)], "main": [_cat_build("v6", 6), _cat_build("v5", 5)]}), false)
 	inspection["result"] = {"ok": true, "size": 2048, "app_build": _bi.binary_version, "error": ""}
 	launcher._go_builds({"page": "branches"})
-	eq(_list_of(launcher), [["main  —  default", true], ["dev", true]], "dialog: a branch build lists the catalog's branches only")
+	eq(_list_of(launcher), [["main  —  default", true], ["dev", true], ["Kept on this device  —  up to 1 build", true]],
+		"dialog: a branch build lists the catalog's branches only")
 	check(launcher._overlay_body.text.begins_with(
 		"Running build 5 from feature-old, following its latest build. feature-old is not in the build catalog."),
 		"dialog: and says its own branch runs, gone from the catalog")
@@ -3533,13 +3564,24 @@ func _test_builds_dialog() -> void:
 	check(launcher._overlay_body.text.contains("None is kept now."), "kept: says what is kept now")
 	check(launcher._overlay_body.text.contains("A lower limit frees the space at the next launch. Your saves are not touched."),
 		"kept: and when a lower limit frees space")
-	eq(_list_of(launcher), [["Keep none", true], ["Keep 1 build  —  chosen", false], ["Keep 2 builds", true],
+	eq(_list_of(launcher), [["Keep none", true], ["Keep 1 build  —  current", false], ["Keep 2 builds", true],
 		["Keep 3 builds", true], ["Keep 5 builds", true], ["Keep 10 builds", true]], "kept: the limits, the one in force marked")
+	# A double-click on its row: the second click must not land on a limit.
+	launcher._confirm_delay_msec = 500
+	launcher._go_builds({"page": "kept"})
+	var kept_view: Dictionary = launcher._builds_view
+	eq(_list_of(launcher).map(func(r: Array) -> bool: return r[1]), [false, false, false, false, false, false],
+		"kept: no limit can be pressed the moment the page opens")
+	launcher._arm_confirm(kept_view, int(kept_view["arm_token"]))
+	eq(_list_of(launcher).map(func(r: Array) -> bool: return r[1]), [true, false, true, true, true, true],
+		"kept: a moment later they can, but the one in force")
+	launcher._confirm_delay_msec = 0
+	launcher._go_builds({"page": "kept"})
 	eq(launcher.get_viewport().gui_get_focus_owner(), launcher._overlay_list.get_child(1), "kept: focus on the one in force")
 	(launcher._overlay_list.get_child(2) as Button).pressed.emit()
 	eq(_us.kept_builds_limit(), 2, "kept: a press sets the player's limit")
 	eq([launcher._overlay_title.text, _list_of(launcher)[1], _list_of(launcher)[2]],
-		["Kept builds", ["Keep 1 build", true], ["Keep 2 builds  —  chosen", false]], "kept: and the page says so")
+		["Kept builds", ["Keep 1 build", true], ["Keep 2 builds  —  current", false]], "kept: and the page says so")
 	eq(launcher.get_viewport().gui_get_focus_owner(), launcher._overlay_list.get_child(2), "kept: focus stays on it")
 	launcher._overlay_secondary.pressed.emit()
 	eq(launcher._overlay_title.text, "Builds", "kept: Back goes to the branch list")
@@ -3560,7 +3602,7 @@ func _test_builds_dialog() -> void:
 	config.kept_builds = 4
 	launcher._go_builds({"page": "kept"})
 	eq(_list_of(launcher).map(func(r: Array) -> String: return r[0]), ["Keep none", "Keep 1 build", "Keep 2 builds",
-		"Keep 3 builds", "Keep 4 builds  —  chosen", "Keep 5 builds", "Keep 10 builds"], "kept: the game's 4, among the others")
+		"Keep 3 builds", "Keep 4 builds  —  current", "Keep 5 builds", "Keep 10 builds"], "kept: the game's 4, among the others")
 	check(launcher._overlay_body.text.contains("Kept now: 1 build, 2.0 KB."), "kept: what is kept now, and its size")
 	config.kept_builds = 1
 	DirAccess.remove_absolute(_bi.KEPT_BUILDS_PATH)

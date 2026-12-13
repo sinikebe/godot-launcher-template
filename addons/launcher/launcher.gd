@@ -1245,7 +1245,9 @@ func _go_builds(view: Dictionary) -> void:
 			and str((view["build"] as Dictionary).get("tag", "")) != UpdateService.chosen_tag():
 		view["inspect"] = {}
 		_inspect_build(view)
-	if view.get("page") == "confirm" and not view.has("armed"):
+	# The kept builds' page acts on one press, so it waits as a confirmation does: a
+	# double-click on its row must not land on a limit.
+	if view.get("page") in ["confirm", "kept"] and not view.has("armed"):
 		_delay_confirm(view)
 	_say_builds()
 
@@ -1433,12 +1435,14 @@ func _say_branch_builds() -> void:
 
 ## How many builds the game keeps on this device once it has switched away from them, so
 ## switching back needs no download (#133). A choice applies at once and stays on the page:
-## nothing goes before the next launch, so another press undoes it.
+## nothing goes before the next launch, so another press undoes it. Its rows wait a moment
+## once the page opens, as a confirmation's button does.
 func _say_kept_builds() -> void:
 	var limit := UpdateService.kept_builds_limit()
+	var armed := bool(_builds_view.get("armed", true))
 	var kept := UpdateService.kept_builds()
 	var lines := PackedStringArray()
-	lines.append(tr("A build the game switches away from stays on this device, so switching back to it needs no download. Past the limit, the one used longest ago goes first."))
+	lines.append(tr("Builds the game switches away from can stay on this device, so switching back to one needs no download. Past the limit, the one used longest ago goes first."))
 	if kept.is_empty():
 		lines.append(tr("None is kept now."))
 	else:
@@ -1454,8 +1458,8 @@ func _say_kept_builds() -> void:
 		items.append({
 			"id": "keep-%d" % count,
 			"text": _with_marks(_kept_choice_text(count),
-				PackedStringArray([tr("chosen")]) if count == limit else PackedStringArray()),
-			"disabled": count == limit,
+				PackedStringArray([tr("current")]) if count == limit else PackedStringArray()),
+			"disabled": count == limit or not armed,
 			"action": _choose_kept_limit.bind(count),
 		})
 	_show_overlay(tr("Kept builds"), "\n\n".join(lines), tr("Close"), Callable(self, "_hide_overlay"),

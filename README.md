@@ -415,7 +415,7 @@ game to it. Either asks first, saying what is downloaded and, for a build older
 than the app, that it may not read newer saves. The switch downloads and
 verifies like an update, then restarts; the last build the game left, or as many
 as `kept_builds` says, stays on the device, so switching back to it needs no
-download. A pinned build's bar says what it is
+download, only a check. A pinned build's bar says what it is
 pinned to, and what is newer on its branch, and offers nothing; **Return to default build**, in the same
 dialog, follows the default branch again, from a branch build too. The version stamp leads with
 `chosen <branch> · <tag>` while a chosen build runs.

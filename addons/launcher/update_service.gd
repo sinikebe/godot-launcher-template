@@ -151,6 +151,9 @@ func _ready() -> void:
 	set_process(false)
 	# Nothing has written the record since BuildInfo mounted it: autoloads are made first.
 	_launch_record = _mounted_record()
+	# Read now, so a list the game's lower kept_builds cuts down is written cut down, and the
+	# next launch frees that space, whether or not anything opens the Builds dialog (#133).
+	_kept_record()
 
 
 func _process(_delta: float) -> void:
@@ -1097,7 +1100,8 @@ func _settle_choice(serial: int, generation: int, choice: Dictionary, response: 
 	DirAccess.make_dir_recursive_absolute(dir)
 	DirAccess.make_dir_recursive_absolute(BuildInfo.STAGING_DIR)
 	var pack := dir.path_join("content.pck")
-	# Chosen, left and chosen again in one session: the verified pack is still there.
+	# On the device already: kept (#133), or chosen and left this session. Used only if it
+	# matches this manifest, read afresh for this switch.
 	if not _matches_pending_checksum(pack):
 		var download_state := await _download_verified(str(pending_artifact.get("url", "")), pack,
 				tr("%s has been removed from the releases.") % _describe_build(build, tag))
@@ -1594,16 +1598,18 @@ func set_kept_builds_limit(limit: int) -> void:
 
 
 ## The builds kept on this device, most recently used first: [{dir, tag, branch,
-## binary_version, content_version, version_name, size, used_at}, ...].
+## binary_version, content_version, version_name, size, used_at}, ...]. Those the next
+## launch spares: within the limit.
 func kept_builds() -> Array:
-	return _kept_record()["builds"]
+	return (_kept_record()["builds"] as Array).slice(0, kept_builds_limit())
 
 
 ## The space the kept builds' packs take, in bytes.
 func kept_builds_size() -> int:
 	var total := 0
 	for entry: Dictionary in kept_builds():
-		total += maxi(int(entry.get("size", 0)), 0)
+		var size: Variant = entry.get("size")
+		total += maxi(int(size), 0) if _is_number(size) else 0
 	return total
 
 
@@ -1668,14 +1674,17 @@ func _read_kept_file(listed: Dictionary) -> Dictionary:
 	return record
 
 
-## Writes [param record], its builds cut to the limit, as the list BuildInfo spares.
+## Writes [param record], its builds cut to the limit, as the list BuildInfo spares. The
+## copy in memory keeps those past the limit, up to MAX_KEPT_BUILDS: their packs stay until
+## the next launch, so a limit raised again before then keeps them after all.
 func _save_kept(record: Dictionary) -> void:
-	_kept = record
-	var limit := kept_builds_limit()
 	var builds: Array = record["builds"]
-	if builds.size() > limit:
-		record["builds"] = builds.slice(0, limit)
-	_write_json(_kept_builds_path(), record)
+	if builds.size() > MAX_KEPT_BUILDS:
+		record["builds"] = builds.slice(0, MAX_KEPT_BUILDS)
+	_kept = record
+	var written := record.duplicate()
+	written["builds"] = (record["builds"] as Array).slice(0, kept_builds_limit())
+	_write_json(_kept_builds_path(), written)
 
 
 ## Puts [param leaving], the choice records of builds the game is switching away from, at
@@ -1688,7 +1697,7 @@ func _keep_builds_left(leaving: Array, staying: String) -> void:
 	var record := _kept_record()
 	var builds: Array = record["builds"]
 	var now := int(Time.get_unix_time_from_system())
-	# The last one given ends up on top: callers name the build running now first.
+	# The first one given ends up on top: callers name the build running now first.
 	var added := 0
 	for index in range(leaving.size() - 1, -1, -1):
 		var left: Dictionary = leaving[index]
