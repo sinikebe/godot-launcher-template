@@ -86,8 +86,8 @@ var pending_version: int = 0
 ## only way forward there is the release page; see [method open_releases_page].
 var manual_download_needed: bool = false
 
-## The branches of the game's build catalog this app may choose from, its own stream
-## first: [{name, own, builds: [{tag, manifest_url, content_version, version_name,
+## The branches of the game's build catalog this app may choose from, the default branch
+## first: [{name, default, builds: [{tag, manifest_url, content_version, version_name,
 ## released_at}, ...]}], each branch's builds newest first. Empty until fetch_catalog()
 ## has read a catalog, or found one cached. See parse_catalog().
 var catalog_branches: Array = []
@@ -234,16 +234,32 @@ func _catalog_url() -> String:
 	return ""
 
 
-## The catalog's name for this app's own stream: its branch stamp, or for a build
-## that follows the latest release, the branch the game says its releases come from.
-func _own_catalog_branch() -> String:
-	var branch := _release_branch()
-	if not branch.is_empty():
-		return branch
+## The branch the Builds dialog calls default (#132): the one Return to default build
+## follows, on every app, a branch build's too. The game names it; "main" from a binary
+## whose config predates the field.
+func default_branch() -> String:
 	var config := BuildInfo.config
 	if "build_catalog_default_branch" in config:
-		return str(config.get("build_catalog_default_branch"))
+		var name := str(config.get("build_catalog_default_branch")).strip_edges()
+		if not name.is_empty():
+			return name
 	return "main"
+
+
+## The catalog's name for the app's own stream, which runs when nothing is chosen: a
+## branch build's branch, and for an app that follows the latest release, the default
+## branch, which its releases are built from.
+func _own_stream_branch() -> String:
+	var branch := _release_branch()
+	return branch if not branch.is_empty() else default_branch()
+
+
+## Whether the app's own stream is the default branch, as it is for an app that follows the
+## latest release. Returning to the default is then running that stream again, which needs
+## neither the catalog nor a download. A branch build returns by choosing the default
+## branch's newest build instead.
+func default_is_own_stream() -> bool:
+	return _own_stream_branch() == default_branch()
 
 
 ## Whether this app can offer a choice of builds: the game publishes a catalog, the
@@ -695,11 +711,13 @@ func retry_install() -> State:
 ## left with no builds. Keys this does not know are ignored.
 ##
 ## Returns {error, branches}. error is "" when [param data] is a catalog this can read,
-## "schema" when it is from a newer format, and "malformed" otherwise. branches has the
-## app's own stream, [param own_branch], first, even when the catalog does not list it,
-## then the rest in the catalog's order: [{name, own, builds: [{tag, manifest_url,
-## content_version, version_name, released_at}, ...]}].
-static func parse_catalog(data: Variant, repo: String, own_branch: String) -> Dictionary:
+## "schema" when it is from a newer format, and "malformed" otherwise. branches are the
+## catalog's, [param default_branch] first and marked default when it has builds, then the
+## rest in the catalog's order: [{name, default, builds: [{tag, manifest_url,
+## content_version, version_name, released_at}, ...]}]. Nothing the catalog does not
+## list: the branch an app was built from is listed as any other, and not at all once the
+## catalog drops it (#132).
+static func parse_catalog(data: Variant, repo: String, default_branch: String) -> Dictionary:
 	var malformed := {"error": "malformed", "branches": []}
 	if not data is Dictionary or repo.is_empty():
 		return malformed
@@ -712,7 +730,7 @@ static func parse_catalog(data: Variant, repo: String, own_branch: String) -> Di
 	if not listed is Dictionary:
 		return malformed
 	var prefix := "https://github.com/%s/releases/download/" % repo
-	var own := {"name": own_branch, "own": true, "builds": []}
+	var first: Array = []
 	var others: Array = []
 	for key: Variant in listed:
 		# JSON keys are always strings; the name is never part of a path.
@@ -727,11 +745,14 @@ static func parse_catalog(data: Variant, repo: String, own_branch: String) -> Di
 			if not build.is_empty() and not seen.has(build["tag"]):
 				seen[build["tag"]] = true
 				builds.append(build)
-		if name == own_branch:
-			own["builds"] = builds
-		elif not builds.is_empty():
-			others.append({"name": name, "own": false, "builds": builds})
-	return {"error": "", "branches": [own] + others}
+		if builds.is_empty():
+			continue
+		var branch := {"name": name, "default": name == default_branch, "builds": builds}
+		if name == default_branch:
+			first.append(branch)
+		else:
+			others.append(branch)
+	return {"error": "", "branches": first + others}
 
 
 ## One catalog entry as a build, or {} when it is not one this app may fetch. The
@@ -849,7 +870,7 @@ func _take_catalog(data: Variant, cache: bool) -> String:
 ## [param request_serial] and an answer to a later request is kept already; -1 is no
 ## request, and always kept.
 func _read_catalog(data: Variant, cache: bool, request_serial: int) -> Dictionary:
-	var catalog := parse_catalog(data, BuildInfo.config.update_repo, _own_catalog_branch())
+	var catalog := parse_catalog(data, BuildInfo.config.update_repo, default_branch())
 	if not str(catalog["error"]).is_empty():
 		return catalog
 	if request_serial >= 0:
@@ -927,16 +948,17 @@ func open_build_release_page(build: Dictionary) -> bool:
 ## newer (PINNED).
 ##
 ## A build made for another app build cannot be switched to in the app: that ends on
-## UNAVAILABLE, with open_releases_page() leading to its release. Following the app's
-## own stream is no choice at all, but return_to_default(). Choosing the build that is
-## running now changes only its branch and how it continues, with no download.
+## UNAVAILABLE, with open_releases_page() leading to its release. Following the default
+## branch on an app whose own stream it is, is no choice at all, but return_to_default().
+## Choosing the build that is running now changes only its branch and how it continues,
+## with no download.
 func choose_build(branch: String, build: Dictionary, follow_latest: bool) -> State:
 	if _busy:
 		return state
 	if not can_choose_builds():
 		return _finish(State.UNAVAILABLE, tr("This app cannot switch builds."))
-	if follow_latest and branch == _own_catalog_branch():
-		return await return_to_default()
+	if follow_latest and branch == default_branch() and default_is_own_stream():
+		return await _return_to_own_stream()
 	# Checked again here, not only when the catalog was read: whatever calls this, the
 	# trust root is update_repo's releases.
 	var clean := _catalog_build(build, _downloads_prefix())
@@ -949,10 +971,25 @@ func choose_build(branch: String, build: Dictionary, follow_latest: bool) -> Sta
 	return await _switch_to({"branch": branch, "build": clean, "follow": follow_latest, "offer": false})
 
 
+## Goes back to following the default branch (#132). On an app whose own stream it is,
+## that ends the choice of build: see _return_to_own_stream(). On a branch build it is a
+## choice like any other, of the default branch's newest build, so it needs the catalog;
+## without a build of that branch in it, nothing changes and this fails, saying why.
+func return_to_default() -> State:
+	if _busy:
+		return state
+	if default_is_own_stream():
+		return await _return_to_own_stream()
+	var build := default_build()
+	if build.is_empty():
+		return _fail(default_unavailable_reason())
+	return await choose_build(default_branch(), build, true)
+
+
 ## Ends the choice of build: from the next launch the app runs its own stream again.
 ## Ends on RESTART_REQUIRED when a chosen build is running now; otherwise there is
 ## nothing to restart, and this checks the app's own stream.
-func return_to_default() -> State:
+func _return_to_own_stream() -> State:
 	if _busy:
 		return state
 	if BuildInfo.has_method("clear_selection"):
@@ -1224,12 +1261,37 @@ func _describe_build(build: Dictionary, tag: String) -> String:
 # The Builds dialog's view of the catalog. Here rather than in the launcher so the tests
 # reach it.
 
-## Whether a choice of build is running or recorded, and no return from it is due
-## already: whether there is one to return from.
+## Whether a choice of build is running or recorded, and no return to the app's own stream
+## is due already. Return to default build asks can_return_to_default() instead (#132).
 func has_choice() -> bool:
 	if pending_switch() == "return":
 		return false
 	return not chosen_tag().is_empty() or not _selection_record().is_empty()
+
+
+## Whether Return to default build means anything now (#132): the app does not follow the
+## default branch's newest build already, nor will once the restart that is due is done.
+## Whether it can be done as well is default_unavailable_reason().
+func can_return_to_default() -> bool:
+	return _follow_state_of(default_branch()).is_empty()
+
+
+## The default branch's newest build, which a branch build returns to, or {} when the
+## catalog read has none.
+func default_build() -> Dictionary:
+	var builds: Array = _catalog_branch(default_branch()).get("builds", [])
+	return builds[0] if not builds.is_empty() else {}
+
+
+## Why returning to the default branch cannot be done now, or "" when it can. Only a branch
+## build needs the catalog for it: an app that follows the latest release returns to its
+## own stream.
+func default_unavailable_reason() -> String:
+	if default_is_own_stream() or not default_build().is_empty():
+		return ""
+	if catalog_branches.is_empty():
+		return tr("Returning to %s, the default branch, needs the list of builds.") % default_branch()
+	return tr("The build catalog has no build of %s, the default branch, to return to.") % default_branch()
 
 
 ## What the restart that is due will do: "switch" to a build chosen this session,
@@ -1247,15 +1309,19 @@ func is_running_build(branch: Dictionary, build: Dictionary) -> bool:
 	var tag := chosen_tag()
 	if not tag.is_empty():
 		return str(build.get("tag", "")) == tag
-	return bool(branch.get("own", false)) and int(build.get("content_version", -1)) == BuildInfo.content_version
+	return str(branch.get("name", "")) == _own_stream_branch() \
+		and int(build.get("content_version", -1)) == BuildInfo.content_version
 
 
-## Whether [param branch] is what the app keeps to now: the chosen build's branch, or
-## with nothing chosen, its own stream.
+## The catalog branch the app keeps to now: the chosen build's, or with nothing chosen,
+## its own stream's.
+func running_branch() -> String:
+	return _own_stream_branch() if chosen_tag().is_empty() else chosen_branch()
+
+
+## Whether [param branch] is what the app keeps to now. See running_branch().
 func is_running_branch(branch: Dictionary) -> bool:
-	if chosen_tag().is_empty():
-		return bool(branch.get("own", false))
-	return str(branch.get("name", "")) == chosen_branch()
+	return str(branch.get("name", "")) == running_branch()
 
 
 ## Whether [param build] is older than the content this app was installed with. Below
@@ -1303,9 +1369,13 @@ func build_label(build: Dictionary, builds: Array) -> String:
 ## with nothing chosen, on its own stream; otherwise on the running build's branch, when
 ## that follows rather than pins.
 func is_following(branch: Dictionary) -> bool:
+	return _is_following(str(branch.get("name", "")))
+
+
+func _is_following(branch_name: String) -> bool:
 	if chosen_tag().is_empty():
-		return bool(branch.get("own", false))
-	return chosen_follows_latest() and str(branch.get("name", "")) == chosen_branch()
+		return branch_name == _own_stream_branch()
+	return chosen_follows_latest() and branch_name == chosen_branch()
 
 
 ## Whether [param build] is running now, pinned: choosing it pinned again changes nothing.
@@ -1335,14 +1405,18 @@ func next_launch_label() -> String:
 ## when that is how the app goes on now, with no restart due to change it; "next" when
 ## the restart due makes it so; or "". Either way, choosing it again changes nothing.
 func follow_state(branch: Dictionary) -> String:
+	return _follow_state_of(str(branch.get("name", "")))
+
+
+func _follow_state_of(branch_name: String) -> String:
 	match pending_switch():
 		"return":
-			return "next" if bool(branch.get("own", false)) else ""
+			return "next" if branch_name == _own_stream_branch() else ""
 		"switch":
 			var record := _selection_record()
 			return "next" if str(record.get("follow", "")) == "latest" \
-				and str(record.get("branch", "")) == str(branch.get("name", "")) else ""
-	return "current" if is_following(branch) else ""
+				and str(record.get("branch", "")) == branch_name else ""
+	return "current" if _is_following(branch_name) else ""
 
 
 ## As follow_state(), for pinning [param build] of [param branch].
@@ -1358,10 +1432,11 @@ func pinned_state(branch: Dictionary, build: Dictionary) -> String:
 	return "current" if is_pinned_build(branch, build) else ""
 
 
-## Whether the running chosen build's branch is still in [member catalog_branches]. True
-## with nothing chosen: the app's own stream is always listed.
+## Whether the branch the app keeps to now is in [member catalog_branches]: the running
+## chosen build's, or with nothing chosen, the app's own stream's, which a branch build's
+## catalog may have dropped (#132).
 func running_branch_listed() -> bool:
-	return chosen_tag().is_empty() or not _catalog_branch(chosen_branch()).is_empty()
+	return not _catalog_branch(running_branch()).is_empty()
 
 
 ## The catalog branch of the build that pending_kind "chosen" offers, or "".
@@ -1403,11 +1478,9 @@ func running_build_label() -> String:
 		return _describe_build(_build_in(_catalog_branch(chosen_branch()).get("builds", []), tag), tag)
 	# The app's own stream, at whatever content it has updated to. Named as its catalog
 	# entry names it when it has one; BuildInfo.version_name is the app build's.
-	for branch: Dictionary in catalog_branches:
-		if bool(branch.get("own", false)):
-			for build: Dictionary in branch["builds"]:
-				if int(build["content_version"]) == BuildInfo.content_version:
-					return _describe_build(build, str(build["tag"]))
+	for build: Dictionary in _catalog_branch(_own_stream_branch()).get("builds", []):
+		if int(build["content_version"]) == BuildInfo.content_version:
+			return _describe_build(build, str(build["tag"]))
 	return tr("build %d") % BuildInfo.content_version
 
 

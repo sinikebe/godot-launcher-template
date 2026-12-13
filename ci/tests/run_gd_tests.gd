@@ -1316,18 +1316,21 @@ func _test_catalog() -> void:
 		"main": [_cat_build("v1.1", 3), _cat_build("v1.0", 2)],
 	}}), REPO, "main")
 	eq(parsed["error"], "", "catalog: a v1 catalog reads, unknown keys and all")
-	eq(_names(parsed), ["main", "feature/x"], "catalog: the app's own stream first, then the rest; a slash is part of a name")
+	eq(_names(parsed), ["main", "feature/x"], "catalog: the default branch first, then the rest; a slash is part of a name")
 	eq(_tags(parsed["branches"][1]), ["x-2", "x-1"], "catalog: builds stay newest first")
-	check(parsed["branches"][0]["own"] and not parsed["branches"][1]["own"], "catalog: the app's own stream is marked")
+	check(parsed["branches"][0]["default"] and not parsed["branches"][1]["default"], "catalog: the default branch is marked")
 	eq(parsed["branches"][1]["builds"][0], {"tag": "x-2", "manifest_url": DOWNLOADS + "x-2/manifest.json",
 			"content_version": 5, "version_name": "1.5", "released_at": "2026-12-01T00:00:00Z"},
 		"catalog: a build keeps what the launcher reads, as the types it reads them as")
 
+	# Only what the catalog lists (#132): not a default branch it lacks, nor the branch an
+	# app was built from, once the catalog drops it.
 	parsed = _us.parse_catalog(_catalog({"feature/x": [_cat_build("x-1", 4)]}), REPO, "main")
-	eq(_names(parsed), ["main", "feature/x"], "catalog: the app's own stream is listed when the catalog has nothing under it")
-	eq(parsed["branches"][0]["builds"], [], "catalog: with no builds to choose from")
-	eq(_names(_us.parse_catalog(_catalog({"trunk": [_cat_build("t", 1)]}), REPO, "trunk")), ["trunk"],
-		"catalog: the own stream is found under the name it is given")
+	eq(_names(parsed), ["feature/x"], "catalog: a default branch the catalog does not list is not added")
+	check(not parsed["branches"][0]["default"], "catalog: and nothing else is marked default")
+	parsed = _us.parse_catalog(_catalog({"dev": [_cat_build("d", 2)], "trunk": [_cat_build("t", 1)]}), REPO, "trunk")
+	eq(_names(parsed), ["trunk", "dev"], "catalog: the default branch is found under the name it is given")
+	check(parsed["branches"][0]["default"], "catalog: and marked")
 
 	# The trust root stays update_repo's releases.
 	var bad := {
@@ -1360,12 +1363,12 @@ func _test_catalog() -> void:
 	for what: String in bad:
 		var entry := _cat_build("t", 1)
 		entry["manifest_url"] = bad[what]
-		eq(_names(_us.parse_catalog(_catalog({"b": [entry]}), REPO, "main")), ["main"],
+		eq(_names(_us.parse_catalog(_catalog({"b": [entry]}), REPO, "main")), [],
 			"catalog: a manifest at %s is left out" % what)
 	var plus := _cat_build("v0.1.0+111", 111)
 	var escaped := _cat_build("v0.1.0+112", 112)
 	escaped["manifest_url"] = DOWNLOADS + "v0.1.0%2B112/manifest.json"
-	eq(_tags(_us.parse_catalog(_catalog({"b": [plus, escaped]}), REPO, "main")["branches"][1]), ["v0.1.0+111", "v0.1.0+112"],
+	eq(_tags(_us.parse_catalog(_catalog({"b": [plus, escaped]}), REPO, "main")["branches"][0]), ["v0.1.0+111", "v0.1.0+112"],
 		"catalog: a tag with a + in it is fine, escaped as the pipeline writes it or not")
 
 	# Entries that are not builds, among ones that are.
@@ -1383,9 +1386,9 @@ func _test_catalog() -> void:
 	named["released_at"] = null
 	odd.append(named)
 	parsed = _us.parse_catalog(_catalog({"b": odd, "empty": [], "not a list": {"a": 1}, " ": [_cat_build("s", 1)]}), REPO, "main")
-	eq(_names(parsed), ["main", "b"], "catalog: a branch with nothing to choose is left out")
-	eq(_tags(parsed["branches"][1]), ["good", "named"], "catalog: only entries that are builds are kept, a tag once")
-	eq([parsed["branches"][1]["builds"][1]["version_name"], parsed["branches"][1]["builds"][1]["released_at"]], ["", ""],
+	eq(_names(parsed), ["b"], "catalog: a branch with nothing to choose is left out")
+	eq(_tags(parsed["branches"][0]), ["good", "named"], "catalog: only entries that are builds are kept, a tag once")
+	eq([parsed["branches"][0]["builds"][1]["version_name"], parsed["branches"][0]["builds"][1]["released_at"]], ["", ""],
 		"catalog: a name or date of the wrong type reads as none")
 
 	for data: Variant in [null, [], "catalog", {}, {"schema": "1", "branches": {}}, {"schema": 1},
@@ -1394,7 +1397,7 @@ func _test_catalog() -> void:
 	eq(_us.parse_catalog(_json({"schema": 2, "branches": {}}), REPO, "main")["error"], "schema",
 		"catalog: a newer format is told apart")
 	eq(_us.parse_catalog(_catalog({}), "", "main")["error"], "malformed", "catalog: none without an update_repo to trust")
-	eq(_names(_us.parse_catalog(_catalog({}), REPO, "main")), ["main"], "catalog: an empty one still lists the app's own stream")
+	eq(_names(_us.parse_catalog(_catalog({}), REPO, "main")), [], "catalog: an empty one lists nothing")
 
 	# The config, and what it takes to offer a choice.
 	var config: LauncherConfig = _bi.config
@@ -1413,11 +1416,16 @@ func _test_catalog() -> void:
 	_bi.release_branch = ""
 	eq(_us._builds_dir(), _bi.BUILDS_DIR, "choosing: the updater keeps builds where BuildInfo mounts them from")
 	_bi.release_branch = ""
-	eq(_us._own_catalog_branch(), "main", "choosing: an app on the latest release is 'main' in the catalog by default")
+	eq([_us.default_branch(), _us._own_stream_branch(), _us.default_is_own_stream()], ["main", "main", true],
+		"choosing: an app on the latest release follows the default branch, 'main' unless the game says")
+	config.build_catalog_default_branch = " trunk "
+	eq([_us.default_branch(), _us._own_stream_branch()], ["trunk", "trunk"], "choosing: or whatever the game names")
+	config.build_catalog_default_branch = " "
+	eq(_us.default_branch(), "main", "choosing: a default left empty is 'main'")
 	config.build_catalog_default_branch = "trunk"
-	eq(_us._own_catalog_branch(), "trunk", "choosing: or whatever the game names")
 	_bi.release_branch = "feature/y"
-	eq(_us._own_catalog_branch(), "feature/y", "choosing: a branch build is its branch")
+	eq([_us.default_branch(), _us._own_stream_branch(), _us.default_is_own_stream()], ["trunk", "feature/y", false],
+		"choosing: a branch build's own stream is its branch, and its default the game's (#132)")
 	config.build_catalog_default_branch = "main"
 	_bi.release_branch = ""
 
@@ -1726,7 +1734,7 @@ func _test_builds_view() -> void:
 	var a: Dictionary = feature["builds"][1]
 
 	# Nothing chosen: the app's own stream runs, following it.
-	eq([_us.has_choice(), _us.pending_switch()], [false, ""], "builds view: nothing chosen, nothing to return from")
+	eq([_us.can_return_to_default(), _us.pending_switch()], [false, ""], "builds view: nothing chosen, the default branch is followed already")
 	eq([_us.is_running_branch(main), _us.is_running_branch(feature)], [true, false], "builds view: the own branch runs")
 	eq(Array(_us.build_markers(main, v6, 0)), ["latest"], "builds view: the newest is marked latest")
 	eq(Array(_us.build_markers(main, v5, 1)), ["running"], "builds view: the running content is marked")
@@ -1745,14 +1753,14 @@ func _test_builds_view() -> void:
 	var undated := v6.duplicate()
 	undated["released_at"] = ""
 	eq(_us.build_label(undated, [undated]), "v1.6 (build 6)", "builds view: no date, no separator")
-	check(_us.running_branch_listed(), "builds view: the own stream is always listed")
+	check(_us.running_branch_listed(), "builds view: the branch running is listed")
 
 	# A chosen build running, pinned.
 	var made := _make_chosen("a")
 	_bi.write_selection(made)
 	check(_mount_chosen_from_clean(5), "(setup) chosen build a mounted")
 	_us._launch_record = _us._mounted_record()
-	eq([_us.has_choice(), _us.pending_switch()], [true, ""], "builds view: a running choice can be returned from")
+	eq([_us.can_return_to_default(), _us.pending_switch()], [true, ""], "builds view: a running choice can be returned from")
 	eq([_us.is_running_branch(main), _us.is_running_branch(feature)], [false, true], "builds view: its branch runs")
 	eq(Array(_us.build_markers(feature, a, 1)), ["running", "pinned"], "builds view: the running pinned build")
 	eq(Array(_us.build_markers(main, v5, 1)), [], "builds view: the own stream's build does not run now")
@@ -1780,17 +1788,87 @@ func _test_builds_view() -> void:
 	eq(Array(_us.build_markers(feature, a2, 0)), ["after restart", "latest"], "builds view: what runs after the restart")
 	eq([_us.follow_state(feature), _us.pinned_state(feature, a2), _us.pinned_state(feature, a)], ["next", "", ""],
 		"builds view: following it is what the restart does; pinning either is not")
-	check(_us.has_choice(), "builds view: a choice waiting for the restart can be returned from")
+	check(_us.can_return_to_default(), "builds view: a choice waiting for the restart can be returned from")
 	# Taking it back to the running build, pinned: undone, with no restart.
 	check(_us._keep_running_build("feature/a", false), "(setup) the running build chosen again")
 	eq([_us.pending_switch(), _us.pinned_state(feature, a)], ["", "current"], "builds view: back as it was")
 
 	# Returning to the default build, waiting for the restart.
 	eq(_us.return_to_default(), _us.State.RESTART_REQUIRED, "(setup) return to default")
-	eq([_us.pending_switch(), _us.has_choice()], ["return", false], "builds view: a return due is not offered again")
+	eq([_us.pending_switch(), _us.can_return_to_default()], ["return", false], "builds view: a return due is not offered again")
 	eq([_us.follow_state(main), _us.follow_state(feature), _us.pinned_state(feature, a)], ["next", "", ""],
 		"builds view: the own stream is what the restart brings")
 	eq(_us.next_launch_label(), "", "builds view: no chosen build next")
+
+	# A branch build whose branch the catalog has dropped (#132): only the catalog's
+	# branches, the game's default first, and the way back is to follow it.
+	_us._choice_awaits_restart = false
+	_wipe_chosen()
+	check(not _mount_chosen_from_clean(5), "(setup) nothing chosen")
+	_us._launch_record = {}
+	var saved_branch: String = _bi.release_branch
+	_bi.release_branch = "feature/old"
+	var two := _catalog({"dev": [_cat_build("d2", 9), _cat_build("d1", 7)], "main": [_cat_build("v6", 6), _cat_build("v5", 5)]})
+	eq(_us._take_catalog(two, false), "", "(setup) catalog of main and dev")
+	eq(_names({"branches": _us.catalog_branches}), ["main", "dev"], "branch build: only the catalog's branches, the default first")
+	var b_main: Dictionary = _us.catalog_branches[0]
+	var b_dev: Dictionary = _us.catalog_branches[1]
+	eq([b_main["default"], b_dev["default"]], [true, false], "branch build: the game's default branch is the default")
+	eq([_us.running_branch(), _us.running_branch_listed()], ["feature/old", false],
+		"branch build: its own branch runs, and is said to be gone from the catalog")
+	eq([_us.is_running_branch(b_main), _us.is_running_branch(b_dev)], [false, false], "branch build: no listed branch runs")
+	eq(Array(_us.build_markers(b_main, b_main["builds"][1], 1)), [], "branch build: nor does the default's build at its content")
+	eq([_us.follow_state(b_main), _us.follow_state(b_dev)], ["", ""], "branch build: nor is either followed")
+	eq(_us.running_build_label(), "build 5", "branch build: what runs is named by number")
+	eq([_us.can_return_to_default(), _us.default_unavailable_reason(), _us.default_build()["tag"]], [true, "", "v6"],
+		"branch build: the way back is the default branch's newest build")
+	# Returning is a choice of that build, made as any is: here refused, as any is, where the
+	# app cannot switch builds, and leaving the app's own stream as it was.
+	config.build_catalog_url = ""
+	eq(_us.return_to_default(), _us.State.UNAVAILABLE, "branch build: returning chooses the default's newest build")
+	eq(_us.status_text(), "This app cannot switch builds.", "branch build: (which choose_build() refuses here)")
+	check(not _us._choice_awaits_restart, "branch build: and no return to the app's own stream is made instead")
+	config.build_catalog_url = "https://example.invalid/catalog.json"
+	# Following the default's newest build: nothing to return to.
+	var on_main := _make_chosen("m")
+	on_main["branch"] = "main"
+	on_main["tag"] = "v6"
+	on_main["follow"] = "latest"
+	_bi.write_selection(on_main)
+	check(_mount_chosen_from_clean(5), "(setup) main's newest build mounted, following it")
+	_us._launch_record = _us._mounted_record()
+	eq([_us.running_branch(), _us.running_branch_listed(), _us.follow_state(b_main)], ["main", true, "current"],
+		"branch build: following the default branch, which runs")
+	check(not _us.can_return_to_default(), "branch build: then there is nothing to return to")
+	check(_us._keep_running_build("main", false), "(setup) pinned instead")
+	check(_us.can_return_to_default(), "branch build: pinned to it, the way back is following it")
+	# A switch due that follows the default branch: nothing to return to either.
+	var follows_main := on_main.duplicate()
+	follows_main["tag"] = "v5"
+	_bi.write_selection(follows_main)
+	_us._choice_awaits_restart = true
+	eq([_us.follow_state(b_main), _us.can_return_to_default()], ["next", false], "branch build: a switch due that follows it")
+	_us._choice_awaits_restart = false
+	_bi.write_selection(_us._launch_record)
+	# The default branch not in the catalog: the way back cannot be taken, and says why.
+	eq(_us._take_catalog(_catalog({"dev": [_cat_build("d2", 9)]}), false), "", "(setup) main dropped from the catalog")
+	eq([_us.can_return_to_default(), _us.default_build()], [true, {}], "branch build: with no default branch listed")
+	eq(_us.default_unavailable_reason(), "The build catalog has no build of main, the default branch, to return to.",
+		"branch build: the way back is not there, and says why")
+	eq(_us.return_to_default(), _us.State.FAILED, "branch build: returning then changes nothing")
+	eq([_us.status_text(), _bi.read_selection().get("tag")], [_us.default_unavailable_reason(), "v6"],
+		"branch build: says why, and keeps the build running")
+	_us.catalog_branches = []
+	eq(_us.default_unavailable_reason(), "Returning to main, the default branch, needs the list of builds.",
+		"branch build: nor without the list at all")
+	# Another default branch, named by the game.
+	config.build_catalog_default_branch = "dev"
+	_us._take_catalog(two, false)
+	eq(_names({"branches": _us.catalog_branches}), ["dev", "main"], "branch build: the default is the game's to name")
+	eq(_us.default_build()["tag"], "d2", "branch build: and returning follows it")
+	config.build_catalog_default_branch = "main"
+	_bi.release_branch = saved_branch
+	_us._finish(_us.State.IDLE, "")
 
 	# A pending offer names its branch, for the update prompt.
 	_us._clear_pending()
@@ -2895,7 +2973,7 @@ func _test_builds_dialog() -> void:
 	check(launcher._overlay.visible and launcher._builds_showing, "dialog: the branch list opens")
 	eq(launcher._overlay_title.text, "Builds", "dialog: titled")
 	eq(_list_of(launcher), [["main  —  default", true], ["feature/a  —  running", true]],
-		"dialog: the branches, the app's own first, the running one marked")
+		"dialog: the branches, the default first, the running one marked")
 	check(launcher._overlay_body.text.begins_with("Running v1.3 (build 3) from feature/a, pinned to it."),
 		"dialog: says what runs now")
 	eq([launcher._overlay_secondary.visible, launcher._overlay_secondary.text], [true, "Return to default build"],
@@ -3118,6 +3196,48 @@ func _test_builds_dialog() -> void:
 	launcher._go_builds({"page": "branches"})
 	check(not launcher._overlay_secondary.visible, "dialog: a return already due is not offered again")
 	check(launcher._overlay_body.text.contains("After a restart: the default build."), "dialog: it is said instead")
+
+	# A branch build whose branch the catalog has dropped (#132): the catalog's branches only,
+	# and Return to default build follows the game's default branch.
+	_us._choice_awaits_restart = false
+	_wipe_chosen()
+	_mount_chosen_from_clean(5)
+	_us._launch_record = {}
+	var saved_branch: String = _bi.release_branch
+	_bi.release_branch = "feature/old"
+	_us._take_catalog(_catalog({"dev": [_cat_build("d1", 7)], "main": [_cat_build("v6", 6), _cat_build("v5", 5)]}), false)
+	inspection["result"] = {"ok": true, "size": 2048, "app_build": _bi.binary_version, "error": ""}
+	launcher._go_builds({"page": "branches"})
+	eq(_list_of(launcher), [["main  —  default", true], ["dev", true]], "dialog: a branch build lists the catalog's branches only")
+	check(launcher._overlay_body.text.begins_with(
+		"Running build 5 from feature/old, following its latest build. feature/old is not in the build catalog."),
+		"dialog: and says its own branch runs, gone from the catalog")
+	eq([launcher._overlay_secondary.visible, launcher._overlay_secondary.text], [true, "Return to default build"],
+		"dialog: the way back is offered")
+	launcher._overlay_secondary.pressed.emit()
+	eq([launcher._overlay_title.text, launcher._overlay_primary.text], ["Return to the default build?", "Return"],
+		"dialog: returning is confirmed as returning")
+	check(launcher._overlay_body.text.begins_with("The game follows main, the default branch: it runs v1.6 (build 6), the latest build there"),
+		"dialog: by following the default branch")
+	check(launcher._overlay_body.text.contains("Its content, 2.0 KB, is downloaded and checked"),
+		"dialog: downloaded as any build is, read from its manifest first")
+	launcher._overlay_back.call()
+	eq([launcher._overlay_title.text, launcher.get_viewport().gui_get_focus_owner()], ["Builds", launcher._overlay_secondary],
+		"dialog: Back goes back to its button")
+	launcher._go_builds({"page": "builds", "branch": "main"})
+	eq(launcher._overlay_body.text.contains("updates to by itself"), false, "dialog: the default branch is a branch like another here")
+	(launcher._overlay_list.get_child(0) as Button).pressed.emit()
+	eq(launcher._overlay_title.text, "Follow main?", "dialog: and following it from its page is following it")
+	_us._take_catalog(_catalog({"dev": [_cat_build("d1", 7)]}), false)
+	launcher._go_builds({"page": "branches"})
+	check(not launcher._overlay_secondary.visible, "dialog: with no default branch in the catalog, no way back is offered")
+	check(launcher._overlay_body.text.contains("The build catalog has no build of main, the default branch, to return to."),
+		"dialog: and it says why")
+	_bi.release_branch = saved_branch
+	_us._take_catalog(_catalog({
+		"feature/a": [_cat_build("tag-a2", 8), _cat_build("tag-a", 3)],
+		"main": [_cat_build("v6", 6), _cat_build("v5", 5), _cat_build("v4", 4), _cat_build("v2", 2)],
+	}), false)
 
 	# Nothing to list.
 	launcher._builds_fetch = {"ok": false, "cached": false, "error": "The build catalog was not found."}

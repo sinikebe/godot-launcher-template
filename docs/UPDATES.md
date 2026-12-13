@@ -717,10 +717,12 @@ repository works:
   tag and the file, escaped as the pipeline escapes them (`+` as `%2B`). An entry
   pointing anywhere else is left out. The manifest and the content pack are then
   fetched and checked against their `sha256` exactly as an update is.
-- **The app's own builds** are under its branch's name for a branch build, and
-  under `build_catalog_default_branch` (`main` by default) for a release app.
-  They are listed first, and listed even when the catalog has no such key:
-  following them is how a tester gets back.
+- **The default branch** is `build_catalog_default_branch` (`main` by default),
+  on every app, a branch build's too. It is listed first and marked *default*,
+  and **Return to default build** follows it. A release app's own builds are
+  filed under it.
+- **Only what the catalog lists is shown.** A branch build's own branch is a
+  branch like any other there, and is not shown once the catalog drops it.
 
 The launcher fetches the catalog each time the dialog opens, adding a query to
 get past caches, and keeps the last copy in `user://launcher_catalog.json` for
@@ -767,12 +769,17 @@ answers whether `res://` has the file.
 
 A chosen build must ship the main scene and every autoload script, and its pack
 must still match the size and checksum it was downloaded with. When it cannot be
-started, the default build runs instead and the launcher says why, once.
+started, the app's own build runs instead and the launcher says why, once.
 
 ### The way back
 
-- **Return to default build**, in the dialog, ends the choice. Following the
-  app's own branch is the same thing.
+- **Return to default build**, in the dialog, follows the default branch. On a
+  release app that ends the choice, and needs neither the catalog nor a
+  download: following the default branch is the same thing. On a branch build it
+  switches to the default branch's newest build, following it, as **Follow the
+  latest** there does. When the catalog has no build of that branch, the dialog
+  says so instead and the build running stays. Either way, it is not offered
+  where the default branch is followed already.
 - **An ordinary update ends it too.** A choice is dropped once the app stages an
   update from its own stream, or is updated to a newer app build. That is the way
   back from a build older than this feature, which has no **Builds** button: its

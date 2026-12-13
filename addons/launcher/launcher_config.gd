@@ -115,8 +115,9 @@ var background_stretch: int = 3
 ## ignores it.
 @export var build_catalog_url: String = ""
 
-## The catalog's name for this app's own release stream, when this app follows the
-## latest release rather than a branch: the branch its releases are built from.
+## The branch the Builds dialog calls default, and Return to default build follows, on
+## every app, a branch build's too: the branch the game's releases are built from. A
+## release app's own builds are filed under it in the catalog.
 @export var build_catalog_default_branch: String = "main"
 
 # ---------------------------------------------------------------------------

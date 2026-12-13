@@ -196,7 +196,7 @@ The catalog lists it, but its `manifest_url` is not a release download of
 
 ### The launcher says "Chosen build not started"
 
-The build chosen in **Builds** could not be mounted, so the default build runs,
+The build chosen in **Builds** could not be mounted, so the app's own build runs,
 and the record of the choice is gone. The reason follows the message:
 
 - "The chosen build's content pack is missing.", "… is truncated or
