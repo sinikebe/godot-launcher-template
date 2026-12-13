@@ -944,9 +944,6 @@ func _mount_chosen_from_clean(installed: int) -> bool:
 	_bi.selected_tag = ""
 	_bi.selection_follows_latest = false
 	_bi._chosen_files = {}
-	# As after a launch that started. This process is not in a running tree, so it cannot run
-	# _on_chosen_build_first_frame() itself; the exported-game runs in the PR cover that.
-	DirAccess.remove_absolute(_bi.SELECTION_STARTING_PATH)
 	return _bi._mount_selected_build()
 
 
@@ -1201,37 +1198,6 @@ func _test_chosen_build() -> void:
 		check(not _mount_chosen_from_clean(5), "a record reading %s: not mounted" % text)
 		check("could not be read" in _bi.selection_error, "a record reading %s: says why" % text)
 		check(not FileAccess.file_exists(_bi.SELECTION_PATH), "a record reading %s: dropped" % text)
-
-	# A launch that never got the chosen build to its first frame ends the choice at the next.
-	var stuck := _make_chosen("e")
-	_bi.write_selection(stuck)
-	_reset_build(5)
-	_bi.selection_error = ""
-	check(_bi._mount_selected_build(), "(setup) chosen build e mounted, and never started")
-	_bi.selection_error = ""
-	check(not _bi._mount_selected_build(), "a chosen build that did not start last time: not mounted")
-	check("did not start" in _bi.selection_error, "a chosen build that did not start last time: says why")
-	check(_bi.read_selection().is_empty() and not FileAccess.file_exists(_bi.SELECTION_STARTING_PATH),
-			"a chosen build that did not start last time: dropped")
-	_bi.write_selection(stuck)
-	check(_mount_chosen_from_clean(5), "a chosen build that started: mounted again")
-
-	# What clears the marker: a frame with a scene in the tree, however many frames that takes.
-	check(FileAccess.file_exists(_bi.SELECTION_STARTING_PATH), "(setup) a mounted choice is marked as starting")
-	process_frame.connect(_bi._on_chosen_build_frame)
-	_bi._on_chosen_build_frame()
-	check(FileAccess.file_exists(_bi.SELECTION_STARTING_PATH), "a frame with no scene yet: still starting")
-	check(process_frame.is_connected(_bi._on_chosen_build_frame), "a frame with no scene yet: still watching")
-	var scene := Node.new()
-	root.add_child(scene)
-	current_scene = scene
-	_bi._on_chosen_build_frame()
-	check(not FileAccess.file_exists(_bi.SELECTION_STARTING_PATH), "a frame with a scene: started, the marker is gone")
-	check(not process_frame.is_connected(_bi._on_chosen_build_frame), "a frame with a scene: no longer watching")
-	current_scene = null
-	scene.free()
-	check(_mount_chosen_from_clean(5), "a chosen build that started: mounted at the next launch")
-	_wipe_chosen()
 
 	# An app update since the choice is the way back, like an ordinary update: quiet.
 	var before := _make_chosen("d")
