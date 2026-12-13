@@ -26,7 +26,8 @@ for file in "$SRC_SCENE" "$SRC_SCRIPT"; do
 	fi
 done
 for file in "$SCENE" "$SCRIPT"; do
-	if [[ -e "$file" ]]; then
+	# -L too: a dangling link would be written through, creating its target.
+	if [[ -e "$file" || -L "$file" ]]; then
 		echo "::error::${file} exists already. Not overwriting it: move it away first to start again." >&2
 		exit 1
 	fi

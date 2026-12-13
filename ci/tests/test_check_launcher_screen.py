@@ -137,3 +137,11 @@ class NewLauncherScreen(Sandbox):
                 self.assertEqual(result.returncode, 1)
                 self.assertIn("exists already", result.stderr)
                 self.assertEqual(self.read(existing), "mine\n")
+
+    def test_it_never_writes_through_a_link_to_a_file_that_does_not_exist(self):
+        target = self.root / "elsewhere.tscn"
+        (self.root / "launcher_screen.tscn").symlink_to(target)
+        result = self.run_script("new_launcher_screen.sh")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("exists already", result.stderr)
+        self.assertFalse(target.exists())
