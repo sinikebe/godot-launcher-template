@@ -23,9 +23,16 @@ The surface is small and worth knowing by heart:
 
 ## The constraint that shapes everything
 
-A game reskins by editing `LauncherConfig` and nothing else. So a design that
+A game reskins by editing `LauncherConfig`, or replaces the default screen with
+a scene of its own (`res://launcher_screen.tscn`, docs/SCREEN.md). The default
+screen is what every game starts from and most ship, so a design of it that
 only works with the bundled dark-green palette is broken, even if it looks
 good in the demo.
+
+What the launcher does to a screen it did not draw is yours too. That includes
+the dialog's width and text cap, focus, and what it shows and hides. It must hold on a
+game's screen laid out nothing like the default. Judge it against docs/SCREEN.md,
+which promises what a screen's author can rely on.
 
 Every judgement you make gets asked twice: does it hold with the default
 theme, and does it hold when `theme_override` replaces the theme wholesale and
@@ -111,8 +118,9 @@ mistake.
   dialog (`_notification()` handles `NOTIFICATION_WM_GO_BACK_REQUEST`).
   `ui_cancel` does the same (`_unhandled_input()`). Godot binds only Escape to
   it, so a gamepad's B goes back only in a game that binds it too.
-- **Focus.** `_grab_home_focus()` gives focus to the screen's first control that
-  takes it, in scene order (the menu's first button on the default screen), and
+- **Focus.** `_grab_home_focus()` gives focus to `%PlayButton` when it is shown
+  and takes focus, else to the screen's first control that takes it, in scene
+  order (the menu's first button on the default screen), and
   `_hide_overlay()` returns it to what had it before the dialog, or there.
   Check that every new control joins that order rather than
   stranding gamepad and keyboard users, and that focus is visible against

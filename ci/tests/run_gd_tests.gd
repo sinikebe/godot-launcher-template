@@ -76,6 +76,7 @@ func _initialize() -> void:
 	# returned: nothing added to it before then is made ready.
 	await process_frame
 	_test_screen()
+	await _test_game_screen()
 	await _test_builds_dialog()
 	# Last: it hides files from this process's res://, which nothing after it may need.
 	_test_removal_pack()
@@ -2045,6 +2046,553 @@ func _test_screen() -> void:
 	config.show_quit = saved[2]
 	config.extra_buttons = saved[3]
 	config.tagline = saved[4]
+
+
+# ---------------------------------------------------------------------------
+# A game's own screen
+# ---------------------------------------------------------------------------
+
+const SCREEN_SCRIPT := """extends Control
+var calls: Array = []
+var stall := false
+var closed_frame := -1
+func _launcher_ready(_launcher: Node) -> void:
+	calls.append("ready")
+func _launcher_refreshed() -> void:
+	calls.append("refreshed")
+	%StatusLabel.text += " (screen)"
+func _launcher_dialog_opening(_dialog: Control) -> void:
+	calls.append("opening")
+func _launcher_dialog_closing(_dialog: Control) -> void:
+	calls.append("closing")
+	await get_tree().create_timer(100.0 if stall else 0.2, true, false, true).timeout
+	calls.append("closed")
+	closed_frame = Engine.get_process_frames()
+func _launcher_leaving() -> void:
+	calls.append("leaving")
+	await get_tree().create_timer(0.1, true, false, true).timeout
+	calls.append("left")
+func _on_row_pressed() -> void:
+	calls.append("row pressed")
+"""
+
+# Hooks that cannot take what the launcher passes them -- one too few arguments, one
+# too many, one of a class the dialog is not -- beside one typed as it may be, and a
+# screen that frees two
+# of its parts as it starts: one itself, one with what holds it.
+const ODD_SCREEN_SCRIPT := """extends Control
+func _ready() -> void:
+	%StatusLabel.queue_free()
+	%QuitButton.get_parent().queue_free()
+func _launcher_ready(_launcher: Control) -> void:
+	pass
+func _launcher_dialog_opening() -> void:
+	pass
+func _launcher_dialog_closing(_dialog: PanelContainer) -> void:
+	pass
+func _launcher_leaving(_why: String) -> void:
+	pass
+"""
+
+# Hooks that take more than the launcher passes, as default or variadic arguments,
+# which it can call all the same.
+const SPARE_ARGS_SCREEN_SCRIPT := """extends Control
+var calls := []
+func _launcher_ready(...args: Array) -> void:
+	calls.append("ready with %d" % args.size())
+func _launcher_refreshed(_extra := 0) -> void:
+	calls.append("refreshed")
+func _launcher_dialog_opening(_dialog: Control, _extra := 1) -> void:
+	calls.append("opening")
+func _launcher_dialog_closing(_dialog: Control, ..._rest: Array) -> void:
+	calls.append("closing")
+"""
+
+const ROW_SCRIPT := """extends Button
+func made_from_template() -> bool:
+	return true
+"""
+
+# A menu of the game's own, instanced by its screen: Play is a part inside it.
+const MENU_SCENE := """[gd_scene format=3]
+[node name="Menu" type="PanelContainer"]
+[node name="PlayButton" type="TextureButton" parent="."]
+unique_name_in_owner = true
+"""
+
+const OTHER_MENU_SCENE := """[gd_scene format=3]
+[node name="Menu" type="PanelContainer"]
+[node name="UpdateButton" type="Button" parent="."]
+unique_name_in_owner = true
+"""
+
+# A panel of the game's own with a %Dialog in it, beside the screen's.
+const PANEL_SCENE := """[gd_scene format=3]
+[node name="Panel" type="Control"]
+[node name="Dialog" type="Control" parent="."]
+unique_name_in_owner = true
+"""
+
+# Everything a screen can have, except What's new, the progress bar and the update
+# bar, which it leaves out; Builds and Update are TextureButtons, with no text to set.
+# Quit comes before the menu that holds Play.
+const FULL_SCREEN := """[gd_scene load_steps=4 format=3]
+[ext_resource type="Script" path="user://ci_screen.gd" id="1"]
+[ext_resource type="PackedScene" path="user://ci_menu.tscn" id="2"]
+[ext_resource type="Script" path="user://ci_row.gd" id="3"]
+[node name="Screen" type="Control"]
+script = ExtResource("1")
+metadata/launcher_screen_version = VERSION
+[node name="QuitButton" type="Button" parent="."]
+unique_name_in_owner = true
+text = "Leave"
+[node name="Menu" parent="." instance=ExtResource("2")]
+[node name="StatusLabel" type="Label" parent="."]
+unique_name_in_owner = true
+[node name="UpdateButton" type="TextureButton" parent="."]
+unique_name_in_owner = true
+[node name="BuildsButton" type="TextureButton" parent="."]
+unique_name_in_owner = true
+[node name="VersionLabel" type="Label" parent="."]
+unique_name_in_owner = true
+[node name="Dialog" type="Control" parent="."]
+unique_name_in_owner = true
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+[node name="DialogFrame" type="PanelContainer" parent="Dialog"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(300, 0)
+[node name="Box" type="VBoxContainer" parent="Dialog/DialogFrame"]
+[node name="DialogTitle" type="Label" parent="Dialog/DialogFrame/Box"]
+unique_name_in_owner = true
+[node name="DialogScroll" type="ScrollContainer" parent="Dialog/DialogFrame/Box"]
+unique_name_in_owner = true
+[node name="Content" type="VBoxContainer" parent="Dialog/DialogFrame/Box/DialogScroll"]
+[node name="DialogBody" type="Label" parent="Dialog/DialogFrame/Box/DialogScroll/Content"]
+unique_name_in_owner = true
+[node name="DialogList" type="VBoxContainer" parent="Dialog/DialogFrame/Box/DialogScroll/Content"]
+unique_name_in_owner = true
+[node name="DialogRow" type="Button" parent="Dialog/DialogFrame/Box/DialogScroll/Content/DialogList"]
+unique_name_in_owner = true
+script = ExtResource("3")
+text = "row"
+[node name="DialogSecondary" type="Button" parent="Dialog/DialogFrame/Box"]
+unique_name_in_owner = true
+[node name="DialogPrimary" type="Button" parent="Dialog/DialogFrame/Box"]
+unique_name_in_owner = true
+[connection signal="pressed" from="Dialog/DialogFrame/Box/DialogScroll/Content/DialogList/DialogRow" to="." method="_on_row_pressed"]
+"""
+
+# What can go wrong: no version, a part of the wrong class, a part named twice, and a
+# dialog without its secondary button. Its root is a container, which would lay out
+# whatever were added to it, and has a theme of its own, which sets one size for
+# every button's text.
+const BAD_SCREEN := """[gd_scene load_steps=3 format=3]
+[ext_resource type="PackedScene" path="user://ci_other_menu.tscn" id="1"]
+[sub_resource type="Theme" id="2"]
+Button/font_sizes/font_size = 30
+[node name="Screen" type="VBoxContainer"]
+theme = SubResource("2")
+[node name="Menu" parent="." instance=ExtResource("1")]
+[node name="StatusLabel" type="Button" parent="."]
+unique_name_in_owner = true
+[node name="UpdateButton" type="Button" parent="."]
+unique_name_in_owner = true
+[node name="Dialog" type="Control" parent="."]
+unique_name_in_owner = true
+[node name="DialogTitle" type="Label" parent="Dialog"]
+unique_name_in_owner = true
+[node name="DialogBody" type="Label" parent="Dialog"]
+unique_name_in_owner = true
+[node name="DialogList" type="VBoxContainer" parent="Dialog"]
+unique_name_in_owner = true
+[node name="DialogPrimary" type="Button" parent="Dialog"]
+unique_name_in_owner = true
+"""
+
+# A script that cannot be loaded, as one that fails to parse cannot: Godot loads the
+# scene without it. Missing rather than broken, which would log a SCRIPT ERROR.
+const SCRIPTLESS_SCREEN := """[gd_scene load_steps=2 format=3]
+[ext_resource type="Script" path="user://ci_no_such_screen.gd" id="1"]
+[node name="Screen" type="Control"]
+script = ExtResource("1")
+metadata/launcher_screen_version = 1
+"""
+
+# Two %Dialogs, its own and one in a panel; a version that is not an int.
+const TWO_DIALOGS_SCREEN := """[gd_scene load_steps=2 format=3]
+[ext_resource type="PackedScene" path="user://ci_panel.tscn" id="1"]
+[node name="Screen" type="Control"]
+metadata/launcher_screen_version = "1"
+[node name="Dialog" type="Control" parent="."]
+unique_name_in_owner = true
+[node name="Panel" parent="." instance=ExtResource("1")]
+"""
+
+const ODD_SCREEN := """[gd_scene load_steps=2 format=3]
+[ext_resource type="Script" path="user://ci_odd_screen.gd" id="1"]
+[node name="Screen" type="Control"]
+script = ExtResource("1")
+metadata/launcher_screen_version = VERSION
+[node name="StatusLabel" type="Label" parent="."]
+unique_name_in_owner = true
+[node name="Box" type="VBoxContainer" parent="."]
+[node name="QuitButton" type="Button" parent="Box"]
+unique_name_in_owner = true
+[node name="PlayButton" type="Button" parent="."]
+unique_name_in_owner = true
+"""
+
+const SPARE_ARGS_SCREEN := """[gd_scene load_steps=2 format=3]
+[ext_resource type="Script" path="user://ci_spare_args_screen.gd" id="1"]
+[node name="Screen" type="Control"]
+script = ExtResource("1")
+metadata/launcher_screen_version = VERSION
+"""
+
+const NODE2D_SCREEN := """[gd_scene format=3]
+[node name="Screen" type="Node2D"]
+metadata/launcher_screen_version = 1
+"""
+
+
+func _write(path: String, text: String) -> void:
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_string(text)
+	file.close()
+
+
+func _open_screen(path: String) -> Node:
+	var launcher: Node = (load("res://addons/launcher/launcher.tscn") as PackedScene).instantiate()
+	launcher._screen_path = path
+	root.add_child(launcher)
+	return launcher
+
+
+func _wait_msec(msec: int) -> void:
+	await create_timer(msec / 1000.0, true, false, true).timeout
+
+
+## Waits until [param condition] holds, a frame at a time, for [param msec] at the
+## most, in real time. Whether it held.
+func _wait_until(condition: Callable, msec: int) -> bool:
+	var deadline := Time.get_ticks_msec() + msec
+	while not condition.call():
+		if Time.get_ticks_msec() > deadline:
+			return false
+		await process_frame
+	return true
+
+
+func _has_problem(launcher: Node, fragment: String) -> bool:
+	for problem: String in launcher._screen_problems:
+		if problem.contains(fragment):
+			return true
+	return false
+
+
+func _test_game_screen() -> void:
+	var config: LauncherConfig = _bi.config
+	var saved := [config.check_on_launch, config.play_scene, config.get("play_fade_seconds"), quit_on_go_back]
+	config.check_on_launch = false
+	# A Back sent to the launcher below must not end the run.
+	quit_on_go_back = false
+	var version: int = load("res://addons/launcher/launcher.gd").SCREEN_VERSION
+	_write("user://ci_screen.gd", SCREEN_SCRIPT)
+	_write("user://ci_odd_screen.gd", ODD_SCREEN_SCRIPT)
+	_write("user://ci_spare_args_screen.gd", SPARE_ARGS_SCREEN_SCRIPT)
+	_write("user://ci_row.gd", ROW_SCRIPT)
+	_write("user://ci_menu.tscn", MENU_SCENE)
+	_write("user://ci_other_menu.tscn", OTHER_MENU_SCENE)
+	_write("user://ci_panel.tscn", PANEL_SCENE)
+	_write("user://ci_screen_full.tscn", FULL_SCREEN.replace("VERSION", str(version)))
+	_write("user://ci_screen_old.tscn", FULL_SCREEN.replace("VERSION", str(version + 1)))
+	_write("user://ci_screen_bad.tscn", BAD_SCREEN)
+	_write("user://ci_screen_two_dialogs.tscn", TWO_DIALOGS_SCREEN)
+	_write("user://ci_screen_odd.tscn", ODD_SCREEN.replace("VERSION", str(version)))
+	_write("user://ci_screen_scriptless.tscn", SCRIPTLESS_SCREEN)
+	_write("user://ci_screen_node2d.tscn", NODE2D_SCREEN)
+	_write("user://ci_screen_spare_args.tscn", SPARE_ARGS_SCREEN.replace("VERSION", str(version)))
+
+	# No file: the default screen.
+	var launcher := _open_screen("user://ci_no_such_screen.tscn")
+	eq(launcher._screen.scene_file_path, launcher.DEFAULT_SCREEN, "game screen: none, so the default")
+	eq(launcher._screen_problems, PackedStringArray(), "game screen: and nothing to report")
+	# A window narrower than the dialog, as a game's own window settings can make it.
+	var wide: float = launcher._overlay_width
+	launcher.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	launcher.size = Vector2(360, 640)
+	launcher._show_overlay("Title", "Body", "OK", Callable(launcher, "_hide_overlay"), "Later", Callable())
+	await process_frame
+	var frame: Rect2 = launcher._overlay_dialog.get_global_rect()
+	check(launcher.get_global_rect().grow(0.5 - launcher.OVERLAY_MARGIN).encloses(frame),
+		"dialog: no wider than a narrow window, less its margins (%s in %s)" % [frame, launcher.get_global_rect()])
+	# The widest buttons it has, the Builds dialog's, with more text than fits.
+	var lines := "\n".join(range(60).map(func(i: int) -> String: return "Line %d" % i))
+	launcher._show_overlay("Builds", lines, "Close", Callable(launcher, "_hide_overlay"), "Return to default build", Callable())
+	await process_frame
+	await process_frame
+	var parts := [launcher._overlay_dialog.get_global_rect(), launcher._overlay_primary.get_global_rect(),
+		launcher._overlay_secondary.get_global_rect()]
+	check(parts.all(func(part: Rect2) -> bool: return launcher.get_global_rect().grow(0.5).encloses(part)),
+		"dialog: and its buttons stay in it, too wide to sit side by side there (%s)" % [parts])
+	launcher.size = Vector2(1280, 720)
+	await process_frame
+	eq(launcher._overlay_dialog.size.x, wide, "dialog: and as wide as it was made once the window has the room")
+	# As a screen's opening animation may set it: the title wrapping anew must not undo it.
+	launcher._overlay_dialog.custom_minimum_size.x = 300.0
+	await process_frame
+	await process_frame
+	eq(launcher._overlay_dialog.custom_minimum_size.x, 300.0, "dialog: a width the screen gives it stays until the window or the page changes")
+	launcher._hide_overlay()
+	_close_launcher(launcher)
+
+	launcher = _open_screen("user://ci_screen_full.tscn")
+	var screen: Node = launcher._screen
+	eq(screen.scene_file_path, "user://ci_screen_full.tscn", "game screen: shown when the game has one")
+	eq(launcher._screen_problems, PackedStringArray(), "game screen: one that fits reports nothing")
+	eq(screen.size, launcher.size, "game screen: its root fills the launcher")
+	check(launcher._play_button is TextureButton and screen.get_node("Menu").is_ancestor_of(launcher._play_button),
+		"game screen: a part inside a scene of the game's own, of any button class")
+	eq(launcher.get_viewport().gui_get_focus_owner(), launcher._play_button, "game screen: focus starts on Play, though Quit comes first")
+	check(not launcher._notes_button.is_inside_tree() and not launcher._progress.is_inside_tree() and not launcher._update_bar.is_inside_tree(),
+		"game screen: a part left out is a stand-in no one sees")
+	eq(screen.calls.slice(0, 2), ["ready", "refreshed"], "game screen: told it is ready, then that its parts are filled")
+	check(launcher._status_label.text.ends_with(" (screen)"), "game screen: and has the last word on them")
+	var refreshed: int = screen.calls.count("refreshed")
+	launcher._refresh_update_ui()
+	eq(screen.calls.count("refreshed"), refreshed + 1, "game screen: told again after every refresh")
+	launcher._on_progress_changed(10, 100)
+	eq(screen.calls.count("refreshed"), refreshed + 2, "game screen: and after every download step")
+	check(not launcher._builds_button.visible, "game screen: a TextureButton part is shown and hidden like any other")
+	check(launcher._update_button is TextureButton and launcher._update_button.is_inside_tree(), "game screen: the update button can be one too")
+	eq(launcher._overlay, screen.get_node("%Dialog"), "game screen: its own dialog, when it has all it needs")
+	eq(launcher._quit_button.get_theme_stylebox("normal"),
+		(load("res://addons/launcher/theme/launcher_theme.tres") as Theme).get_stylebox("normal", "Button"),
+		"game screen: one that sets no theme has the launcher's")
+	eq(launcher._overlay_scroll.vertical_scroll_mode, ScrollContainer.SCROLL_MODE_MAXIMIZE_FIRST,
+		"game screen: its dialog's text grows up to the cap the launcher sets, whatever mode it was left in")
+
+	# The rows of a list are made from %DialogRow, which is taken out of the list.
+	check(launcher._row_template != null and not launcher._row_template.is_inside_tree(), "game screen: the row template is taken out of the tree")
+	launcher._fill_overlay_list([{"id": "a", "text": "A"}, {"id": "b", "text": "B", "disabled": true}])
+	var rows: Array = launcher._overlay_list.get_children()
+	eq(rows.map(func(row: Button) -> String: return row.text), ["A", "B"], "game screen: one row per item, and no template among them")
+	check(rows.all(func(row: Button) -> bool: return row.has_method("made_from_template") and row.visible), "game screen: each a copy of the template, script and all")
+	check(rows[1].disabled and rows[0].mouse_filter == Control.MOUSE_FILTER_PASS, "game screen: filled in as any row is")
+	check(rows.all(func(row: Button) -> bool: return row.is_connected("pressed", Callable(screen, "_on_row_pressed"))),
+		"game screen: each connected as the template was in the editor, to the screen outside it")
+	launcher._fill_overlay_list([])
+
+	# A dialog opens with the screen's animation, and stays on screen, closed, while
+	# its closing one plays.
+	launcher._show_overlay("Title", "Body", "OK", Callable(launcher, "_hide_overlay"), "", Callable())
+	check(screen.calls.has("opening") and launcher._overlay_open and launcher._overlay.visible, "game screen: told when a dialog opens")
+	launcher._show_overlay("Again", "Body", "OK", Callable(launcher, "_hide_overlay"), "", Callable())
+	eq(screen.calls.count("opening"), 1, "game screen: and not when an open one says something else")
+	var played := [0]
+	var count_play := func() -> void: played[0] += 1
+	launcher.play_requested.connect(count_play)
+	launcher._play_button.pressed.emit()
+	eq(played[0], 0, "game screen: a part pressed while a dialog is open does nothing")
+	var builds_serial: int = launcher._builds_serial
+	var update_state: int = _us.state
+	# Update would ask to restart.
+	_us.state = _us.State.RESTART_REQUIRED
+	for part: BaseButton in [launcher._notes_button, launcher._builds_button, launcher._update_button]:
+		part.pressed.emit()
+	_us.state = update_state
+	check(launcher._overlay_title.text == "Again" and launcher._builds_serial == builds_serial,
+		"game screen: nor Notes, Builds or Update, which would each open a dialog over it")
+	launcher._hide_overlay()
+	check(screen.calls.has("closing") and not launcher._overlay_open and launcher._overlay.visible,
+		"game screen: a closing dialog stays up while its animation plays")
+	eq(launcher.get_viewport().gui_get_focus_owner(), launcher._play_button, "game screen: focus goes back at once")
+	launcher._play_button.pressed.emit()
+	eq(played[0], 1, "game screen: and the screen answers again")
+	launcher.play_requested.disconnect(count_play)
+	var cancel := InputEventAction.new()
+	cancel.action = &"ui_cancel"
+	cancel.pressed = true
+	launcher._unhandled_input(cancel)
+	check(not launcher.get_viewport().is_input_handled(), "game screen: a closing dialog does not take ui_cancel")
+	var backs := [0]
+	var count_back := func() -> void: backs[0] += 1
+	launcher.back_requested.connect(count_back)
+	launcher.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+	check(backs[0] == 1 and launcher._overlay.visible, "game screen: nor Back, which goes to the game, leaving the animation to play")
+	launcher.back_requested.disconnect(count_back)
+	launcher._on_overlay_primary()
+	launcher._on_overlay_secondary()
+	eq(screen.calls.count("closing"), 1, "game screen: a closing dialog's buttons do nothing")
+	var hidden_on := [-1]
+	var note_hidden := func() -> void:
+		if not launcher._overlay.visible:
+			hidden_on[0] = Engine.get_process_frames()
+	launcher._overlay.visibility_changed.connect(note_hidden)
+	check(await _wait_until(func() -> bool: return not launcher._overlay.visible, 2000) and screen.calls.has("closed"),
+		"game screen: hidden once the animation has played")
+	eq(hidden_on[0], screen.closed_frame, "game screen: in the frame it ends, not the one after")
+	launcher._overlay.visibility_changed.disconnect(note_hidden)
+
+	# OK closes the dialog once: with its animation, and focus back where it was.
+	launcher._quit_button.grab_focus()
+	launcher._show_overlay("Title", "Body", "OK", Callable(launcher, "_hide_overlay"), "", Callable())
+	launcher._overlay_primary.pressed.emit()
+	check(not launcher._overlay_open and launcher._overlay.visible, "game screen: OK closes a dialog with its animation too")
+	eq(launcher.get_viewport().gui_get_focus_owner(), launcher._quit_button, "game screen: and focus goes back to what had it")
+	await _wait_until(func() -> bool: return not launcher._overlay.visible, 2000)
+
+	# Opened again while closing, it stays open.
+	launcher._show_overlay("One", "Body", "OK", Callable(launcher, "_hide_overlay"), "", Callable())
+	launcher._hide_overlay()
+	launcher._show_overlay("Two", "Body", "OK", Callable(launcher, "_hide_overlay"), "", Callable())
+	await _wait_msec(400)
+	check(launcher._overlay_open and launcher._overlay.visible, "game screen: a dialog opened again during its closing animation stays open")
+	launcher._hide_overlay()
+
+	# An animation that never ends does not keep the dialog up.
+	await _wait_until(func() -> bool: return not launcher._overlay.visible, 2000)
+	screen.stall = true
+	launcher._show_overlay("Stuck", "Body", "OK", Callable(launcher, "_hide_overlay"), "", Callable())
+	launcher._hide_overlay()
+	await _wait_msec(launcher.DIALOG_CLOSING_WAIT_MSEC + 300)
+	check(not launcher._overlay.visible, "game screen: a closing animation is waited for a second at the most")
+	screen.stall = false
+
+	# Play waits for the screen's way out before it fades, and nothing on the screen
+	# answers meanwhile.
+	config.play_scene = "res://ci_no_such_play_scene.tscn"
+	config.set("play_fade_seconds", 0.0)
+	launcher._on_play_pressed()
+	var veil: Control = launcher.get_viewport().gui_get_focus_owner()
+	check(veil != null and veil.get_script() == launcher.LauncherVeil and veil.get_parent() is CanvasLayer and veil.mouse_filter == Control.MOUSE_FILTER_STOP
+		and veil.color.a == 0.0, "game screen: while it leaves, a clear veil takes the mouse and the keyboard")
+	launcher._notes_button.pressed.emit()
+	check(not launcher._overlay_open, "game screen: and a part pressed meanwhile, as by its shortcut, does nothing")
+	launcher._prompt_restart()
+	check(not launcher._overlay_open and launcher.get_viewport().gui_get_focus_owner() == veil,
+		"game screen: nor does a dialog open, as a download finishing would, to take the focus from the veil")
+	check(await _wait_until(func() -> bool: return not launcher._leaving, 3000), "(premise) the scene change failed, leaving the launcher usable")
+	var leaving: int = screen.calls.find("leaving")
+	check(leaving >= 0 and screen.calls.find("left") > leaving, "game screen: Play waits for _launcher_leaving()")
+	check(not is_instance_valid(veil) and launcher.get_viewport().gui_get_focus_owner() == launcher._play_button,
+		"game screen: and once the game could not be loaded, the veil is gone and focus is back")
+	var detached: Array = launcher._detached.map(func(node: Node) -> int: return node.get_instance_id())
+	_close_launcher(launcher)
+	check(not detached.is_empty() and detached.all(func(id: int) -> bool: return not is_instance_id_valid(id)),
+		"game screen: the stand-ins and row template are freed with the launcher")
+
+	# Made for another version: reported, and shown all the same.
+	launcher = _open_screen("user://ci_screen_old.tscn")
+	eq(launcher._screen.scene_file_path, "user://ci_screen_old.tscn", "game screen: made for another version, still shown")
+	check(_has_problem(launcher, "made for version %d" % (version + 1)), "game screen: and reported")
+	_close_launcher(launcher)
+
+	launcher = _open_screen("user://ci_screen_bad.tscn")
+	screen = launcher._screen
+	eq(screen.scene_file_path, "user://ci_screen_bad.tscn", "game screen: one with problems is still shown")
+	check(_has_problem(launcher, "does not say which version"), "game screen: one that does not say its version is reported")
+	check(_has_problem(launcher, "%StatusLabel is a Button, and must be a Label"), "game screen: a part of the wrong class is reported")
+	check(not launcher._status_label.is_inside_tree(), "game screen: and not driven")
+	check(_has_problem(launcher, "2 nodes are called %UpdateButton"), "game screen: a part named twice is reported")
+	check(not launcher._update_button.is_inside_tree(), "game screen: and neither is driven")
+	check(_has_problem(launcher, "%Dialog has no %DialogSecondary"), "game screen: a dialog missing a part is reported")
+	var layer: Node = launcher._overlay.get_parent().get_parent()
+	check(launcher._overlay.scene_file_path == launcher.DEFAULT_DIALOG and layer is CanvasLayer
+		and layer.get_parent() == launcher and layer.layer == launcher.DIALOG_LAYER,
+		"game screen: and the launcher's own dialog shown on a layer above the screen instead")
+	check(not screen.get_node("Dialog").visible, "game screen: its own, left over, is hidden")
+	launcher._show_overlay("Title", "Body", "OK", Callable(launcher, "_hide_overlay"), "Later", Callable())
+	await process_frame
+	check(launcher._overlay.is_visible_in_tree() and launcher._overlay_secondary.visible, "game screen: which works")
+	eq(launcher._overlay.get_global_rect(), launcher.get_viewport().get_visible_rect(),
+		"game screen: covering the window, though the screen's root is a container")
+	eq(launcher._overlay_primary.get_theme_stylebox("normal"),
+		(load("res://addons/launcher/theme/launcher_theme.tres") as Theme).get_stylebox("normal", "Button"),
+		"game screen: in the launcher's theme")
+	launcher._fill_overlay_list([{"id": "a", "text": "A"}])
+	eq([launcher._overlay_primary.get_theme_font_size("font_size"),
+		launcher._overlay_list.get_child(0).get_theme_font_size("font_size")], [30, 30],
+		"game screen: under the screen's own, asked first, as it would be inside the screen")
+	launcher.hide()
+	check(not launcher._overlay.is_visible_in_tree(), "game screen: and hidden with the launcher")
+	launcher.show()
+	launcher._hide_overlay()
+	_close_launcher(launcher)
+
+	# A launcher kept hidden from the start, beside the game.
+	var hidden_parent := Control.new()
+	hidden_parent.hide()
+	root.add_child(hidden_parent)
+	launcher = (load("res://addons/launcher/launcher.tscn") as PackedScene).instantiate()
+	launcher._screen_path = "user://ci_screen_bad.tscn"
+	hidden_parent.add_child(launcher)
+	launcher._show_overlay("Title", "Body", "OK", Callable(launcher, "_hide_overlay"), "", Callable())
+	check(not launcher._overlay.is_visible_in_tree(), "game screen: the launcher's own dialog is hidden with a launcher that starts hidden")
+	hidden_parent.show()
+	check(launcher._overlay.is_visible_in_tree(), "game screen: and shown with it")
+	launcher._hide_overlay()
+	hidden_parent.free()
+
+	launcher = _open_screen("user://ci_screen_two_dialogs.tscn")
+	screen = launcher._screen
+	check(_has_problem(launcher, "2 nodes are called %Dialog"), "game screen: two dialogs are reported")
+	check(not screen.get_node("Dialog").visible and not screen.get_node("Panel/Dialog").visible, "game screen: and both hidden")
+	check(_has_problem(launcher, "launcher_screen_version that is a String, and must be an int"), "game screen: a version that is not an int is reported")
+	_close_launcher(launcher)
+
+	launcher = _open_screen("user://ci_screen_odd.tscn")
+	screen = launcher._screen
+	await process_frame
+	check(not launcher._status_label.is_inside_tree() and launcher._quit_button == null,
+		"game screen: parts it frees as it starts are left alone")
+	launcher._refresh_update_ui()
+	check(_has_problem(launcher, "_launcher_dialog_opening() on the screen does not take what the launcher passes it")
+		and _has_problem(launcher, "_launcher_leaving() on the screen"), "game screen: methods it cannot call are reported")
+	check(_has_problem(launcher, "_launcher_dialog_closing() on the screen"), "game screen: one typed as a class the dialog is not, too")
+	check(launcher._screen_has("_launcher_ready") and not _has_problem(launcher, "_launcher_ready()"),
+		"game screen: one typed as a class the launcher is, called")
+	launcher._show_overlay("Title", "Body", "OK", Callable(launcher, "_hide_overlay"), "", Callable())
+	launcher._hide_overlay()
+	check(not launcher._screen_has("_launcher_dialog_opening") and not launcher._screen_has("_launcher_leaving")
+		and not launcher._screen_has("_launcher_dialog_closing"), "game screen: and not called, which would only log an error")
+	_close_launcher(launcher)
+
+	launcher = _open_screen("user://ci_screen_spare_args.tscn")
+	screen = launcher._screen
+	launcher._show_overlay("Title", "Body", "OK", Callable(launcher, "_hide_overlay"), "", Callable())
+	launcher._hide_overlay()
+	check(not _has_problem(launcher, "on the screen does not take"), "game screen: hooks with default or variadic arguments are not reported")
+	eq(screen.calls.filter(func(entry: String) -> bool: return entry != "refreshed"), ["ready with 1", "opening", "closing"],
+		"game screen: and are called, with what the launcher passes")
+	check(screen.calls.has("refreshed"), "game screen: each of them")
+	_close_launcher(launcher)
+
+	for path: String in ["user://ci_screen_scriptless.tscn", "user://ci_screen_node2d.tscn"]:
+		launcher = _open_screen(path)
+		eq(launcher._screen.scene_file_path, launcher.DEFAULT_SCREEN, "game screen: %s cannot be used, so the default" % path.get_file())
+		check(not launcher._screen_problems.is_empty() and launcher._screen_problems[0].begins_with(path),
+			"game screen: and why is reported")
+		_close_launcher(launcher)
+
+	# A build chosen in the launcher that does not ship the file does not get the app's.
+	_bi._chosen_files = {"addons/launcher/launcher.tscn": true}
+	launcher = _open_screen("user://ci_screen_full.tscn")
+	eq(launcher._screen.scene_file_path, launcher.DEFAULT_SCREEN, "game screen: not the app's, under a chosen build without one")
+	_close_launcher(launcher)
+	_bi._chosen_files = {}
+
+	config.check_on_launch = saved[0]
+	config.play_scene = saved[1]
+	config.set("play_fade_seconds", saved[2])
+	quit_on_go_back = saved[3]
+	for file in ["ci_screen.gd", "ci_odd_screen.gd", "ci_row.gd", "ci_menu.tscn", "ci_other_menu.tscn", "ci_panel.tscn",
+			"ci_screen_full.tscn", "ci_screen_old.tscn", "ci_screen_bad.tscn", "ci_screen_two_dialogs.tscn",
+			"ci_screen_odd.tscn", "ci_screen_scriptless.tscn", "ci_screen_node2d.tscn",
+			"ci_spare_args_screen.gd", "ci_screen_spare_args.tscn"]:
+		DirAccess.remove_absolute("user://" + file)
 
 
 func _test_builds_dialog() -> void:

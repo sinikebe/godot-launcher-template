@@ -310,6 +310,41 @@ If your `ci.yml` has no such step, copy it from the template's. The sync keeps
 `ci.yml` as having drifted until you do
 ([The sync says my workflows have drifted](#the-sync-says-my-workflows-have-drifted)).
 
+### The CI check on the launcher's screen fails
+
+The **Check the launcher's screen** step in `ci.yml` opens the launcher headless
+and fails on what does not fit in your `res://launcher_screen.tscn`. Each
+problem is a line of its own, starting `FAIL`:
+
+```
+FAIL  res://launcher_screen.tscn was made for version 1 of the launcher's screen parts, and this launcher drives version 2. …
+```
+
+Usually it follows a launcher sync that changed the parts. Read that version's
+entry under [What changed](SCREEN.md#what-changed), adapt your screen, then set
+its `launcher_screen_version` to the new number. A part of the wrong class, a
+name used twice, a `%Dialog` missing a part, or a hook declared with the wrong
+arguments is named in its line; the [parts table](SCREEN.md#parts) says what
+each must be. So is a file the screen needs that is not there, and a dialog
+whose text or buttons would be out of sight in the window your project opens
+in. A screen that could not be used
+at all, because it fails to load, its root is not a `Control`, or its root's
+script has an error, says so. Players are shown the default screen instead
+until it is fixed.
+
+A `SCRIPT ERROR` above the red line is a script failing as the launcher opens,
+or as the check opens and closes a dialog: your screen's, or your
+`launcher_hooks.gd`'s, which runs first. Fix it as you would any other. To
+reproduce on your machine, in a project Godot has imported:
+
+```bash
+bash ci/check_launcher_screen.sh
+```
+
+A screen that never lets the launcher finish opening is stopped after two
+minutes (`LAUNCHER_SCREEN_TIMEOUT`, in seconds, under `env:` on the step, changes
+the limit).
+
 ### The Release workflow fails at "Check the release repository"
 
 `RELEASE_REPO` names a separate releases repository, and something about it

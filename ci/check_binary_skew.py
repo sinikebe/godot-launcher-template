@@ -68,6 +68,11 @@ PINNED = {
 # same binary-side objects, so it is held to the same rule when it exists.
 GAME_HOOKS = pathlib.Path("launcher_hooks.gd")
 
+# So are the scripts of a game's own launcher screen (docs/SCREEN.md): the ones its
+# scene names directly, wherever they are, outside addons/launcher/.
+GAME_SCREEN = pathlib.Path("launcher_screen.tscn")
+SCENE_SCRIPT = re.compile(r'^\[ext_resource\b[^\]\n]*\btype="Script"[^\]\n]*\bpath="res://([^"\n]+\.gd)"', re.M)
+
 
 TOP_MEMBER = re.compile(
     r"^(?:@\w+(?:\([^\n]*?\))?\s+)*(?:static\s+)?(var|const|signal|enum|func)\s+(\w+)", re.M)
@@ -130,6 +135,14 @@ def pack_side_files() -> list[pathlib.Path]:
     files = sorted(p for p in SOURCE_DIR.rglob("*.gd") if p not in pinned)
     if GAME_HOOKS.exists():
         files.append(GAME_HOOKS)
+    if GAME_SCREEN.exists():
+        for name in SCENE_SCRIPT.findall(GAME_SCREEN.read_text(encoding="utf-8")):
+            script = pathlib.Path(name)
+            # res:// cannot leave the project, and neither does this.
+            if script.is_absolute() or ".." in script.parts:
+                continue
+            if script.is_file() and SOURCE_DIR not in script.parents and script not in files:
+                files.append(script)
     return files
 
 

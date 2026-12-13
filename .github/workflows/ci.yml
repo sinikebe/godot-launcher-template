@@ -142,6 +142,16 @@ jobs:
         # this step has to be copied across by hand.
         run: bash ci/check_play_scene.sh
 
+      - name: Check the launcher's screen
+        # A game's own screen, res://launcher_screen.tscn, that no longer fits the
+        # launcher -- made for another version of its screen parts, a part of the
+        # wrong class, a dialog missing a part -- is logged and worked around at
+        # runtime, and Godot exits 0. This fails on it, after a launcher sync above
+        # all. Without a screen of the game's own it checks the default one. See
+        # ci/check_launcher_screen.sh, which a launcher sync keeps current: only
+        # this step has to be copied across by hand.
+        run: bash ci/check_launcher_screen.sh
+
       - name: Run the launcher's GDScript tests
         # The changelog formatter and the staged-pack mount guards decide what a
         # player is shown and which content they run, and the boot check above

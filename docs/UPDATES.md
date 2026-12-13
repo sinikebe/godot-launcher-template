@@ -45,9 +45,10 @@ It is monotonic, moves on every merge, and needs no bookkeeping.
    [Choosing a build](#choosing-a-build).
 3. The main scene loads, already seeing the pack's content. Before the
    launcher builds its screen it runs `_launcher_opening()` from the game's
-   `res://launcher_hooks.gd`, when there is one. That file ships in the pack
-   too, so catalogs and a language it registers are the pack's, from the first
-   frame.
+   `res://launcher_hooks.gd`, when there is one, then shows the game's own
+   `res://launcher_screen.tscn` if it has one ([docs/SCREEN.md](SCREEN.md)).
+   Both ship in the pack too, so catalogs and a language the hooks register,
+   and the screen itself, are the pack's from the first frame.
 4. With `check_on_launch` on, the menu fetches the manifest about 0.4 s after
    it opens and decides what, if anything, to offer. It skips the check when an
    update is already downloaded or waiting on the installer. A check that stops
@@ -760,7 +761,8 @@ not are hidden, with three limits:
 
 So code of your own that looks for an optional file by its path should ask
 `BuildInfo.active_build_has(path)`, which answers from the chosen build's own
-file table, as the launcher does for `launcher_hooks.gd`. With nothing chosen it
+file table, as the launcher does for `launcher_hooks.gd` and
+`launcher_screen.tscn`. With nothing chosen it
 answers whether `res://` has the file.
 
 A chosen build must ship the main scene and every autoload script, and its pack
