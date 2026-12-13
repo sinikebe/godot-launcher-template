@@ -251,6 +251,12 @@ func _notification(what: int) -> void:
 func _run_opening_hook() -> void:
 	if not ResourceLoader.exists(HOOKS_PATH):
 		return
+	# A build chosen in the launcher (#118, #119) that has no hooks file must not run the
+	# app's own copy. BuildInfo hides that copy, but on Android a path looked up directly
+	# still reaches it; BuildInfo knows which files the running build ships. By name: an
+	# older binary has no such method, and nothing chosen.
+	if BuildInfo.has_method("active_build_has") and not BuildInfo.call("active_build_has", HOOKS_PATH):
+		return
 	var script := load(HOOKS_PATH) as Script
 	if script == null or not script.can_instantiate():
 		push_warning("[Launcher] %s could not be loaded; carrying on without it." % HOOKS_PATH)

@@ -47,7 +47,7 @@ func _initialize() -> void:
 
 	# These tests write user://update_state.json, user://changelog.json and
 	# user://content/. Refuse to run over somebody's real data.
-	for path: String in [_bi.STATE_PATH, _us.CHANGELOG_CACHE_PATH]:
+	for path: String in [_bi.STATE_PATH, _us.CHANGELOG_CACHE_PATH, _bi.SELECTION_PATH]:
 		if FileAccess.file_exists(path):
 			print("REFUSING: %s exists. Run with HOME=$(mktemp -d) so user:// is scratch." % path)
 			quit(2)
@@ -64,6 +64,11 @@ func _initialize() -> void:
 	_test_too_new_manifest_is_not_cached()
 	_test_check_deadline()
 	_test_cancel()
+	_test_pack_reader()
+	_test_chosen_build()
+	_test_start_files()
+	# Last: it hides files from this process's res://, which nothing after it may need.
+	_test_removal_pack()
 	_cleanup()
 
 	print("%d checks, %d failed" % [_checks, _fails])
@@ -896,11 +901,361 @@ func _test_cancel() -> void:
 	_us._finish(_us.State.IDLE, "")
 
 
+# ---------------------------------------------------------------------------
+# BuildInfo: a build chosen in the launcher (#118, #119)
+# ---------------------------------------------------------------------------
+
+## The directory the updater gives the build tagged "tag-<label>": 16 hex digits of its SHA-256.
+func _build_dir(label: String) -> String:
+	return _bi.BUILDS_DIR.path_join(("tag-" + label).sha256_text().substr(0, 16))
+
+
+## Writes a chosen build's pack into its own directory under BUILDS_DIR, holding MARKER
+## (saying "chosen <label>") and [param extra] (path -> text), and returns its record as
+## the updater writes it.
+func _make_chosen(label: String, extra := {}) -> Dictionary:
+	var dir := _build_dir(label)
+	DirAccess.make_dir_recursive_absolute(dir)
+	var path := dir.path_join("content.pck")
+	var files := {MARKER: "chosen " + label}
+	files.merge(extra)
+	var packer := PCKPacker.new()
+	packer.pck_start(path)
+	var i := 0
+	for target: String in files:
+		var src := "user://chosen-%s-%d.txt" % [label, i]
+		_write_text(src, files[target])
+		packer.add_file(target, ProjectSettings.globalize_path(src))
+		i += 1
+	packer.flush()
+	return {"branch": "feature/" + label, "tag": "tag-" + label, "follow": "pinned",
+			"binary_version": _bi.binary_version, "content_version": 3, "pack_path": path,
+			"size": FileAccess.open(path, FileAccess.READ).get_length(),
+			"sha256": FileAccess.get_sha256(path)}
+
+
+## A launch, as far as a chosen build goes: true when one was mounted.
+func _mount_chosen_from_clean(installed: int) -> bool:
+	_reset_build(installed)
+	_bi.pack_error = ""
+	_bi.selection_error = ""
+	_bi.active_pack_path = ""
+	_bi.selected_branch = ""
+	_bi.selected_tag = ""
+	_bi.selection_follows_latest = false
+	_bi._chosen_files = {}
+	return _bi._mount_selected_build()
+
+
+func _wipe_chosen() -> void:
+	_bi.clear_selection()
+	_remove_tree(_bi.BUILDS_DIR)
+
+
+## Removes [param path] and everything under it, not following links.
+func _remove_tree(path: String) -> void:
+	var dir := DirAccess.open(path)
+	if dir == null:
+		return
+	for sub in dir.get_directories():
+		if dir.is_link(sub):
+			dir.remove(sub)
+		else:
+			_remove_tree(path.path_join(sub))
+	for file in dir.get_files():
+		dir.remove(file)
+	DirAccess.remove_absolute(path)
+
+
+## A format-4 pack's bytes, written by hand: a header, no file data, and a directory of
+## [param paths] at [param dir_offset] (where it really is, when -1).
+func _raw_pack(paths: Array, dir_offset := -1) -> PackedByteArray:
+	var out := StreamPeerBuffer.new()
+	out.put_u32(0x43504447)
+	for value: int in [4, 4, 7, 0, 2]:  # format, engine 4.7.0, PACK_REL_FILEBASE
+		out.put_u32(value)
+	out.put_u64(0)  # file base
+	out.put_u64(104 if dir_offset == -1 else dir_offset)  # just after this header
+	out.put_data(_zeros(64))  # reserved
+	out.put_u32(paths.size())
+	for path: String in paths:
+		var bytes := path.to_utf8_buffer()
+		bytes.append_array(_zeros((4 - bytes.size() % 4) % 4))
+		out.put_u32(bytes.size())
+		out.put_data(bytes)
+		out.put_u64(0)
+		out.put_u64(0)
+		out.put_data(_zeros(16))
+		out.put_u32(0)
+	return out.data_array
+
+
+func _zeros(count: int) -> PackedByteArray:
+	var bytes := PackedByteArray()
+	bytes.resize(count)
+	return bytes
+
+
+func _write_bytes(path: String, bytes: PackedByteArray) -> void:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_buffer(bytes)
+	f.close()
+
+
+func _test_pack_reader() -> void:
+	var record := _make_chosen("reader", {"res://sub/dir/b.txt": "b", "res://a.gd.remap": "r"})
+	var listed: Variant = _bi.list_pack_files(record["pack_path"])
+	var files := Array(listed) if listed != null else []
+	files.sort()
+	eq(files, ["a.gd.remap", "ci_gd_test_marker.txt", "sub/dir/b.txt"], "reader: every file a pack holds, relative to res://")
+
+	var removing := "user://removing.pck"
+	_bi._write_removal_pack(PackedStringArray(["gone.txt"]), removing)
+	eq(_bi.list_pack_files(removing), PackedStringArray(), "reader: a path the pack removes is not one it ships")
+
+	eq(_bi.list_pack_files("user://no-such.pck"), null, "reader: a missing file is unreadable")
+	_write_text("user://not-a-pack.pck", "this is not a pack, but it is longer than a header is")
+	eq(_bi.list_pack_files("user://not-a-pack.pck"), null, "reader: a file that is not a pack is unreadable")
+	var whole := FileAccess.get_file_as_bytes(record["pack_path"])
+	var cut := FileAccess.open("user://cut.pck", FileAccess.WRITE)
+	cut.store_buffer(whole.slice(0, whole.size() - 20))
+	cut.close()
+	eq(_bi.list_pack_files("user://cut.pck"), null, "reader: a truncated pack is unreadable, not empty")
+
+	# Unreadable is null, never an empty list: an empty list would have the mask hide every file.
+	_write_bytes("user://raw.pck", _raw_pack(["a.txt", "sub/b.txt"]))
+	eq(_bi.list_pack_files("user://raw.pck"), PackedStringArray(["a.txt", "sub/b.txt"]), "reader: (setup) a hand-built pack reads")
+	_write_bytes("user://raw.pck", _raw_pack(["a.txt"], 1 << 40))
+	eq(_bi.list_pack_files("user://raw.pck"), null, "reader: a directory past the end is unreadable")
+	_write_bytes("user://raw.pck", _raw_pack(["a.txt"], -16))
+	eq(_bi.list_pack_files("user://raw.pck"), null, "reader: a directory offset of 2^63 or more is unreadable")
+	var encrypted := PCKPacker.new()
+	encrypted.pck_start("user://encrypted.pck", 32, "0".repeat(64), true)
+	encrypted.add_file("res://a.txt", ProjectSettings.globalize_path("user://not-a-pack.pck"))
+	encrypted.flush()
+	eq(_bi.list_pack_files("user://encrypted.pck"), null, "reader: an encrypted directory is unreadable")
+	# Godot files a path as simplify_path() has it; the mask must name the same path.
+	_write_bytes("user://raw.pck", _raw_pack(["sub/../a.txt", "./b.txt", "c//d.txt"]))
+	eq(_bi.list_pack_files("user://raw.pck"), PackedStringArray(["a.txt", "b.txt", "c/d.txt"]), "reader: paths as Godot files them")
+	for file in ["user://removing.pck", "user://not-a-pack.pck", "user://cut.pck", "user://raw.pck", "user://encrypted.pck"]:
+		DirAccess.remove_absolute(file)
+	_wipe_chosen()
+
+
+func _test_chosen_build() -> void:
+	_wipe()
+	_wipe_chosen()
+
+	check(not _mount_chosen_from_clean(5), "nothing chosen: nothing mounted")
+	eq(_bi.selection_error, "", "nothing chosen: no error")
+
+	# Below the binary's own content (3 under 5), from another stream: choosing it is the point.
+	var a := _make_chosen("a", {"res://only_in_a.txt": "a", "res://hooked.gd.remap": "r", "res://pic.png.import": "i",
+			"res://alias.gd.remap": "[remap]\n\npath=\"res://addons/launcher/launcher_version.gd\"\n"})
+	_bi.write_selection(a)
+	check(_mount_chosen_from_clean(5), "valid choice below the built-in content: mounted")
+	eq(_bi.selection_error, "", "valid choice: no error")
+	eq(_bi.content_version, 3, "valid choice: the content version is the chosen build's")
+	eq(_bi.base_content_version, 5, "valid choice: the binary's own version is untouched")
+	eq(_bi.active_pack_path, a["pack_path"], "valid choice: its pack is the active one")
+	eq([_bi.selected_branch, _bi.selected_tag, _bi.selection_follows_latest], ["feature/a", "tag-a", false],
+			"valid choice: branch, tag and pinned are exposed")
+	eq(FileAccess.get_file_as_string(MARKER), "chosen a", "valid choice: its files win over the binary's")
+	check(_bi.display_version().begins_with("chosen feature/a  ·  tag-a (pinned)  ·  "),
+			"valid choice: the stamp leads with it")
+	check(not _bi.read_selection().is_empty(), "valid choice: kept for the next launch")
+
+	check(_bi.active_build_has(MARKER), "active_build_has: a file the chosen build ships")
+	check(_bi.active_build_has("res://only_in_a.txt"), "active_build_has: one only it ships")
+	check(_bi.active_build_has("res://hooked.gd"), "active_build_has: an exported script, listed under its .remap")
+	check(_bi.active_build_has("res://pic.png"), "active_build_has: an imported asset, listed under its .import")
+	check(FileAccess.file_exists("res://version.json"), "(setup) the project itself has version.json")
+	check(not _bi.active_build_has("res://version.json"), "active_build_has: a file only the binary ships is not the chosen build's")
+
+	# BuildInfo keeps the chosen build's directory and sweeps any other.
+	DirAccess.make_dir_recursive_absolute(_build_dir("stale"))
+	_write_text(_build_dir("stale").path_join("content.pck"), "old")
+	_bi._sweep_builds_dir()
+	check(not DirAccess.dir_exists_absolute(_build_dir("stale")), "sweep: a build that is not chosen is removed")
+	check(FileAccess.file_exists(a["pack_path"]), "sweep: the chosen build is kept")
+
+	# While a build is chosen, the staged update is left for when the choice ends.
+	var staged := _stage(9)
+	_bi.write_selection(a)
+	check(_mount_chosen_from_clean(5), "a choice made after an update was staged: still mounted")
+	check(FileAccess.file_exists(staged["path"]) and not _bi.read_state().is_empty(),
+			"a choice: the staged update and its state are left alone")
+
+	# The way back: an ordinary update staged after the choice ends it.
+	_stage(10)
+	check(not _mount_chosen_from_clean(5), "update staged after the choice: the choice is dropped")
+	check(_bi.read_selection().is_empty(), "update staged after the choice: the record is removed")
+	eq(_bi.selection_error, "", "update staged after the choice: the way back, not an error")
+	_bi._mount_staged_content()
+	eq(_bi.content_version, 10, "update staged after the choice: it mounts as it always did")
+	_bi._chosen_files = {}
+	check(_bi.active_build_has("res://version.json"), "active_build_has with nothing chosen: whether res:// has it")
+	# In an exported game a script is only its .remap: FileAccess cannot see it, ResourceLoader can.
+	check(not FileAccess.file_exists("res://alias.gd") and ResourceLoader.exists("res://alias.gd"), "(setup) res://alias.gd is only a .remap")
+	check(_bi.active_build_has("res://alias.gd"), "active_build_has with nothing chosen: a script reached through its .remap")
+	check(not _bi.active_build_has("res://no_such_file.gd"), "active_build_has with nothing chosen: a file res:// lacks")
+	_bi._sweep_builds_dir()
+	check(not DirAccess.dir_exists_absolute(_build_dir("a")), "sweep with nothing chosen: every build is removed")
+	DirAccess.make_dir_recursive_absolute(_bi.BUILDS_DIR.path_join("warrior"))
+	# Sixteen characters, but a sign and fifteen hex digits: not a name the updater gives.
+	var signed: String = _bi.BUILDS_DIR.path_join("-" + "1".repeat(15))
+	DirAccess.make_dir_recursive_absolute(signed)
+	_write_text(signed.path_join("content.pck"), "game's")
+	var nested: String = _bi.BUILDS_DIR.path_join("2".repeat(16))
+	DirAccess.make_dir_recursive_absolute(nested.path_join("sub"))
+	_write_text(nested.path_join("sub/keep.txt"), "keep")
+	_write_text(_bi.BUILDS_DIR.path_join("warrior/build.json"), "{}")
+	DirAccess.make_dir_recursive_absolute("user://outside")
+	_write_text("user://outside/keep.txt", "keep")
+	DirAccess.open("user://").create_link(ProjectSettings.globalize_path("user://outside"), ProjectSettings.globalize_path(_build_dir("link")))
+	check(DirAccess.dir_exists_absolute(_build_dir("link")), "(setup) a linked directory named like a build")
+	_bi._sweep_builds_dir()
+	check(FileAccess.file_exists(_bi.BUILDS_DIR.path_join("warrior/build.json")), "sweep: a directory the updater does not name is the game's, and kept")
+	check(FileAccess.file_exists(signed.path_join("content.pck")), "sweep: a sign and fifteen hex digits is not a build's name, and kept")
+	check(FileAccess.file_exists(nested.path_join("sub/keep.txt")), "sweep: not recursive, so a subdirectory is left")
+	check(FileAccess.file_exists("user://outside/keep.txt"), "sweep: a link is not followed")
+	DirAccess.open(_bi.BUILDS_DIR).remove(_build_dir("link").get_file())
+	_remove_tree("user://outside")
+	# BUILDS_DIR itself a link: not followed either.
+	_wipe_chosen()
+	DirAccess.make_dir_recursive_absolute("user://outside".path_join("3".repeat(16)))
+	_write_text("user://outside".path_join("3".repeat(16)).path_join("keep.txt"), "keep")
+	DirAccess.open("user://").create_link(ProjectSettings.globalize_path("user://outside"), ProjectSettings.globalize_path(_bi.BUILDS_DIR))
+	check(DirAccess.open("user://").is_link(_bi.BUILDS_DIR.get_file()), "(setup) BUILDS_DIR is a link")
+	_bi._sweep_builds_dir()
+	check(FileAccess.file_exists("user://outside".path_join("3".repeat(16)).path_join("keep.txt")), "sweep: BUILDS_DIR that is a link is not followed")
+	DirAccess.open("user://").remove(_bi.BUILDS_DIR.get_file())
+	_remove_tree("user://outside")
+	_wipe_chosen()
+	_wipe()
+
+	# Each reason a choice cannot be used: refused, dropped, and said why.
+	var cases := [
+		# Another app build than this one, on a record this app build wrote: not something an
+		# app update explains. (A record an older app build wrote is the way back; tested below.)
+		["made for another app build", func(r: Dictionary) -> void: r["binary_version"] = _bi.binary_version + 1, "app build"],
+		["made for an older app build", func(r: Dictionary) -> void: r["binary_version"] = _bi.binary_version - 1, "app build"],
+		["a wrong checksum", func(r: Dictionary) -> void: r["sha256"] = "0".repeat(64), "checksum"],
+		["no checksum", func(r: Dictionary) -> void: r["sha256"] = "", "checksum"],
+		["a wrong size", func(r: Dictionary) -> void: r["size"] = int(r["size"]) + 1, "truncated"],
+		["a missing pack", func(r: Dictionary) -> void: r["pack_path"] = _build_dir("gone").path_join("content.pck"), "missing"],
+		["a pack outside BUILDS_DIR", func(r: Dictionary) -> void: r["pack_path"] = "user://elsewhere.pck", "does not point"],
+		["a path that climbs out", func(r: Dictionary) -> void: r["pack_path"] = _bi.BUILDS_DIR + "/../update_state.json", "does not point"],
+		["no tag", func(r: Dictionary) -> void: r["tag"] = "", "names no build"],
+		# JSON can hold any type. A debug build stops at the script error int() raises, so these
+		# reached the mount with the checksum never compared.
+		["a wrong checksum and a null size", func(r: Dictionary) -> void:
+			r["sha256"] = "0".repeat(64)
+			r["size"] = null, "not one this launcher wrote"],
+		["a size that is an array", func(r: Dictionary) -> void: r["size"] = [1], "not one this launcher wrote"],
+		["a null binary_version", func(r: Dictionary) -> void: r["binary_version"] = null, "not one this launcher wrote"],
+		["a null content_version", func(r: Dictionary) -> void: r["content_version"] = null, "not one this launcher wrote"],
+		["a null tag", func(r: Dictionary) -> void: r["tag"] = null, "not one this launcher wrote"],
+		["a pack_path that is a number", func(r: Dictionary) -> void: r["pack_path"] = 5, "not one this launcher wrote"],
+		["a sha256 that is an array", func(r: Dictionary) -> void: r["sha256"] = [], "not one this launcher wrote"],
+		# Where the updater puts a chosen build, exactly: the sweep or the mask would remove any other.
+		["a pack one level deeper", func(r: Dictionary) -> void: r["pack_path"] = _build_dir("b").path_join("x/content.pck"), "does not point"],
+		["a pack named like the mask", func(r: Dictionary) -> void: r["pack_path"] = _build_dir("b").path_join("mask.pck"), "does not point"],
+		["a directory the updater would not name", func(r: Dictionary) -> void: r["pack_path"] = _bi.BUILDS_DIR.path_join("b/content.pck"), "does not point"],
+		["a directory named with a sign", func(r: Dictionary) -> void:
+			var dir: String = _bi.BUILDS_DIR.path_join("-" + _build_dir("b").get_file().substr(1))
+			DirAccess.make_dir_recursive_absolute(dir)
+			DirAccess.copy_absolute(r["pack_path"], dir.path_join("content.pck"))
+			r["pack_path"] = dir.path_join("content.pck"), "does not point"],
+		["an uppercase directory", func(r: Dictionary) -> void: r["pack_path"] = _bi.BUILDS_DIR.path_join(_build_dir("b").get_file().to_upper() + "/content.pck"), "does not point"],
+		["a 16-letter directory that is not hex", func(r: Dictionary) -> void: r["pack_path"] = _bi.BUILDS_DIR.path_join("ghijklmnopqrstuv/content.pck"), "does not point"],
+		["a relative path", func(r: Dictionary) -> void: r["pack_path"] = _build_dir("b").get_file().path_join("content.pck"), "does not point"],
+	]
+	for case: Array in cases:
+		var record := _make_chosen("b")
+		(case[1] as Callable).call(record)
+		_bi.write_selection(record)
+		check(not _mount_chosen_from_clean(5), "a choice with %s: not mounted" % case[0])
+		check((case[2] as String) in _bi.selection_error, "a choice with %s: says why (%s)" % [case[0], _bi.selection_error])
+		check(_bi.read_selection().is_empty(), "a choice with %s: dropped" % case[0])
+		eq(_bi.content_version, 5, "a choice with %s: the content version stays the binary's" % case[0])
+		_wipe_chosen()
+
+	# A file that is not a pack, at the right size and checksum, fails to mount and is dropped.
+	DirAccess.make_dir_recursive_absolute(_build_dir("junk"))
+	var junk := _build_dir("junk").path_join("content.pck")
+	_write_text(junk, "this is not a pack")
+	_bi.write_selection({"branch": "x", "tag": "t", "follow": "latest", "binary_version": _bi.binary_version,
+			"content_version": 4, "pack_path": junk, "size": 18, "sha256": FileAccess.get_sha256(junk)})
+	check(not _mount_chosen_from_clean(5), "a choice that is not a pack: not mounted")
+	check("failed to mount" in _bi.selection_error, "a choice that is not a pack: says why")
+	check(_bi.read_selection().is_empty(), "a choice that is not a pack: dropped")
+	_wipe_chosen()
+
+	# A record that is not a record at all: dropped, and said, rather than left to be read again.
+	for text: String in ["not json", "[1, 2]", "{}"]:
+		_write_text(_bi.SELECTION_PATH, text)
+		check(not _mount_chosen_from_clean(5), "a record reading %s: not mounted" % text)
+		check("could not be read" in _bi.selection_error, "a record reading %s: says why" % text)
+		check(not FileAccess.file_exists(_bi.SELECTION_PATH), "a record reading %s: dropped" % text)
+
+	# An app update since the choice is the way back, like an ordinary update: quiet.
+	var before := _make_chosen("d")
+	var app: int = _bi.binary_version
+	_bi.binary_version = app - 1
+	before["binary_version"] = app - 1
+	_bi.write_selection(before)
+	_bi.binary_version = app
+	check(not _mount_chosen_from_clean(5), "a choice made before an app update: not mounted")
+	eq(_bi.selection_error, "", "a choice made before an app update: the way back, not an error")
+	check(_bi.read_selection().is_empty(), "a choice made before an app update: dropped")
+	_wipe_chosen()
+
+
+func _test_start_files() -> void:
+	var all := {"addons/launcher/launcher.tscn.remap": true, "addons/launcher/build_info.gd.remap": true,
+			"addons/launcher/update_service.gd.remap": true}
+	eq(_bi._first_missing_start_file(all), "", "start files: a build that ships the main scene and every autoload")
+	eq(_bi._first_missing_start_file({}), "res://addons/launcher/launcher.tscn", "start files: one without the main scene")
+	all.erase("addons/launcher/update_service.gd.remap")
+	eq(_bi._first_missing_start_file(all), "res://addons/launcher/update_service.gd", "start files: one without an autoload")
+	var main_scene: Variant = ProjectSettings.get_setting("application/run/main_scene")
+	var uid := ResourceUID.id_to_text(ResourceLoader.get_resource_uid("res://addons/launcher/launcher.gd"))
+	check(uid.begins_with("uid://"), "(setup) launcher.gd has a uid")
+	ProjectSettings.set_setting("application/run/main_scene", uid)
+	var with_uid := {"addons/launcher/launcher.gd.remap": true, "addons/launcher/build_info.gd.remap": true,
+			"addons/launcher/update_service.gd.remap": true}
+	eq(_bi._first_missing_start_file(with_uid), "", "start files: a main scene given as uid:// is the file it names")
+	with_uid.erase("addons/launcher/launcher.gd.remap")
+	eq(_bi._first_missing_start_file(with_uid), "res://addons/launcher/launcher.gd", "start files: one without the uid:// main scene")
+	ProjectSettings.set_setting("application/run/main_scene", main_scene)
+
+
+func _test_removal_pack() -> void:
+	# The editor's res:// is the project folder, which no pack can hide, so this only runs
+	# in an exported game; here the hiding is shown on files a mounted pack provides.
+	eq(_bi._can_hide_built_in_files(), false, "hiding built-in files: not attempted from the editor")
+	var c := _make_chosen("c", {"res://kept.txt": "kept"})
+	_bi.write_selection(c)
+	check(_mount_chosen_from_clean(5), "(setup) chosen build c mounted")
+	check(FileAccess.file_exists(MARKER) and FileAccess.file_exists("res://kept.txt"), "(setup) its files are visible")
+	# As if the binary shipped MARKER and kept.txt, and the chosen build only kept.txt.
+	_bi._chosen_files = {"kept.txt": true}
+	_bi._hide_files_not_in_chosen_build(PackedStringArray(["ci_gd_test_marker.txt", "kept.txt"]),
+			_build_dir("c").path_join("mask.pck"))
+	check(not FileAccess.file_exists(MARKER), "removal pack: a file the chosen build lacks is gone from FileAccess")
+	check(not ResourceLoader.exists(MARKER), "removal pack: and from ResourceLoader")
+	check(not ("ci_gd_test_marker.txt" in DirAccess.get_files_at("res://")), "removal pack: and from folder listings")
+	eq(FileAccess.get_file_as_string("res://kept.txt"), "kept", "removal pack: a file the chosen build ships stays")
+	_wipe_chosen()
+
+
 func _cleanup() -> void:
 	_wipe_staging()
 	_wipe()
+	_wipe_chosen()
 	var dir := DirAccess.open("user://")
 	if dir != null:
 		for file in dir.get_files():
-			if file.begins_with("marker-") or file.begins_with("override-") or file == "changelog.json":
+			if file.begins_with("marker-") or file.begins_with("override-") or file.begins_with("chosen-") or file == "changelog.json":
 				dir.remove(file)

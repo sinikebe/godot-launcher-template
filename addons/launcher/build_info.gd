@@ -24,6 +24,14 @@ const CONTENT_DIR := "user://content"
 const STAGING_DIR := "user://staging"
 ## How long a file this launcher left in staging may sit untouched before a launch removes it.
 const STAGING_MAX_AGE_SECONDS := 86400
+## The build a tester chose in the launcher (#118, #119). UpdateService writes it, through
+## write_selection(), once the chosen pack is downloaded and verified. No file means the
+## app follows its own release stream exactly as it always has.
+const SELECTION_PATH := "user://build_selection.json"
+## Chosen builds, one directory each. The updater names the directories, never after a
+## branch or a tag, so nothing a catalog says ever becomes part of a path. Not "builds":
+## that is a name a game may well use for its own saves.
+const BUILDS_DIR := "user://launcher_builds"
 
 ## Version of the APK/EXE. A manifest advertising a higher one cannot be
 ## satisfied by a content pack -- it needs a new binary.
@@ -49,6 +57,19 @@ var active_pack_path: String = ""
 ## Non-empty when a staged pack was found but could not be mounted.
 var pack_error: String = ""
 
+## The build chosen in the launcher, when one is mounted: the branch the catalog files it
+## under ("" for the app's own stream), its tag, and whether the choice follows that
+## branch's latest build or pins this one. Empty when nothing is chosen.
+var selected_branch: String = ""
+var selected_tag: String = ""
+var selection_follows_latest: bool = false
+## Non-empty when a chosen build was found but could not be used. The choice is dropped,
+## and the app runs what it would have run without one.
+var selection_error: String = ""
+## The chosen build's own files, relative to res://, as a set. Empty when nothing is
+## chosen or its pack's file table could not be read; see active_build_has().
+var _chosen_files: Dictionary = {}
+
 ## This game's launcher configuration. Never null -- falls back to defaults so a
 ## missing or broken config file degrades to a plain launcher instead of a crash.
 var config: LauncherConfig = null
@@ -65,8 +86,12 @@ func _init() -> void:
 	release_branch = BuildVersion.RELEASE_BRANCH
 	own_changes = BuildVersion.CHANGES.duplicate()
 
-	_mount_staged_content()
+	# A build chosen in the launcher replaces the staged update for this launch. With no
+	# choice, or one that cannot be used, the app does exactly what it always did.
+	if not _mount_selected_build():
+		_mount_staged_content()
 	_sweep_staging_dir()
+	_sweep_builds_dir()
 	# After mounting, so a content update can ship a new title or background.
 	_load_config()
 
@@ -162,6 +187,324 @@ func _mount_staged_content() -> void:
 		_sweep_content_dir("")
 
 
+## Mounts the build chosen in the launcher, if there is one and it can be trusted.
+## Returns false, having dropped the choice, when there is none or it cannot be used.
+##
+## Two of _mount_staged_content()'s rules do not apply to a build the tester chose by
+## hand: a pack from another stream is the point of choosing, and so is one older than
+## this binary's own content. What keeps a pack trustworthy still applies: it must be
+## where the updater put it, at the size and checksum the updater verified. And one rule
+## is new: it must have been built for this binary. A pack carries no project settings
+## (a settings change is a binary_version bump, see docs/UPDATES.md), so a pack from
+## another binary_version would run against settings and autoloads it was not built for.
+func _mount_selected_build() -> bool:
+	var selection := read_selection()
+	if selection.is_empty():
+		if FileAccess.file_exists(SELECTION_PATH):
+			selection_error = "The chosen build's record could not be read."
+			push_warning("[BuildInfo] " + selection_error)
+			clear_selection()
+		return false
+
+	# The player took an ordinary update after choosing: one was staged since the choice
+	# was recorded, so the choice is over. This way back works from any chosen build, even
+	# one from before choosing existed, whose own update offer knows only the app's stream
+	# -- once that stream has a build newer than the chosen one, which is when it offers it.
+	if str(selection.get("default_state_sha256", "")) != _default_state_digest():
+		print("[BuildInfo] An update was staged after a build was chosen; following the app's own stream again.")
+		clear_selection()
+		return false
+	# So did installing a newer app build, which a choice made on the old one cannot follow.
+	# Told by the app build that wrote the record, not by the chosen build's binary_version:
+	# a choice written on this app build for a build of another one is an error to report,
+	# not a way back to hide.
+	var chosen_on: Variant = selection.get("app_binary_version")
+	if (chosen_on is int or chosen_on is float) and int(chosen_on) < binary_version:
+		print("[BuildInfo] The app was updated after a build was chosen; following its own stream again.")
+		clear_selection()
+		return false
+
+	var problem := _selection_problem(selection)
+	if not problem.is_empty():
+		selection_error = problem
+		push_warning("[BuildInfo] " + problem)
+		clear_selection()
+		return false
+
+	var pack_path: String = selection["pack_path"]
+	var chosen: Variant = list_pack_files(pack_path)
+	var chosen_files := {}
+	if chosen != null:
+		for file: String in chosen:
+			chosen_files[file] = true
+	# The mask below hides every built-in file the chosen build lacks, so one that lacks what
+	# the app starts from would leave it unable to open the launcher, at every launch, with the
+	# choice still recorded and nothing on screen to undo it. Only the start files themselves:
+	# a pack CI exports holds every resource its own preset does, so it cannot list a scene and
+	# lack what the scene loads, and a hand-broken pack is not something a tester can choose.
+	var missing := _first_missing_start_file(chosen_files) if chosen != null and _can_hide_built_in_files() else ""
+	if not missing.is_empty():
+		selection_error = "The chosen build does not ship %s, which this app starts from." % missing
+		push_warning("[BuildInfo] " + selection_error)
+		clear_selection()
+		return false
+	# Listed before mounting, while res:// still holds only this binary's own content.
+	var built_in := _list_res_files("res://") if _can_hide_built_in_files() else PackedStringArray()
+	if not ProjectSettings.load_resource_pack(pack_path, true):
+		selection_error = "The chosen build's content pack failed to mount."
+		push_warning("[BuildInfo] " + selection_error)
+		clear_selection()
+		return false
+
+	if chosen != null:
+		_chosen_files = chosen_files
+		_hide_files_not_in_chosen_build(built_in, pack_path.get_base_dir().path_join("mask.pck"))
+	else:
+		push_warning("[BuildInfo] The chosen build's file table could not be read; files it does not ship stay visible.")
+	content_version = int(selection["content_version"])
+	active_pack_path = pack_path
+	selected_branch = str(selection.get("branch", ""))
+	selected_tag = selection["tag"]
+	selection_follows_latest = str(selection.get("follow", "")) == "latest"
+	print("[BuildInfo] Mounted chosen build %s (content v%d) from %s" % [selected_tag, content_version, pack_path])
+	return true
+
+
+## Why [param selection] cannot be mounted, or "" when it can.
+func _selection_problem(selection: Dictionary) -> String:
+	# The record is JSON from user://, so a field can hold any type. int() of an array, an
+	# object or null is a script error, and in a debug build that ends this function early,
+	# returning "" -- a pass -- before the size and checksum are compared.
+	for key: String in ["pack_path", "tag", "sha256"]:
+		if not selection.get(key) is String:
+			return "The chosen build's record is not one this launcher wrote."
+	for key: String in ["binary_version", "content_version", "size"]:
+		if not (selection.get(key) is int or selection.get(key) is float):
+			return "The chosen build's record is not one this launcher wrote."
+	var pack_path: String = selection["pack_path"]
+	# The record is data in user://: a path anywhere but where the updater keeps chosen
+	# builds is not one this launcher wrote. Exactly there, too: the launch-time sweep removes
+	# any other directory, and the mask is written beside the pack, as mask.pck.
+	var parts := pack_path.trim_prefix(BUILDS_DIR + "/").split("/")
+	if not pack_path.begins_with(BUILDS_DIR + "/") or pack_path.contains("..") or parts.size() != 2 \
+			or not _is_build_dir_name(parts[0]) or parts[1] != "content.pck":
+		return "The chosen build's record does not point into %s." % BUILDS_DIR
+	if not FileAccess.file_exists(pack_path):
+		return "The chosen build's content pack is missing."
+	# A build is its tag (#118, #119); a choice without one names no build.
+	if (selection["tag"] as String).is_empty():
+		return "The chosen build's record names no build."
+	var chosen_binary := int(selection["binary_version"])
+	if chosen_binary != binary_version:
+		return "The chosen build was made for app build %d, and this is app build %d." % [chosen_binary, binary_version]
+	var probe := FileAccess.open(pack_path, FileAccess.READ)
+	if probe == null or probe.get_length() != int(selection.get("size", -1)):
+		return "The chosen build's content pack is truncated or unreadable."
+	probe.close()
+	# update_state.json predates its checksum key and still mounts without one. A choice
+	# has always recorded one, so a choice without one is refused.
+	var expected_sha := str(selection.get("sha256", "")).strip_edges().to_lower()
+	if expected_sha.is_empty() or FileAccess.get_sha256(pack_path).to_lower() != expected_sha:
+		return "The chosen build's content pack does not match its checksum."
+	return ""
+
+
+## Whether [param name] is a directory name the updater gives a chosen build: the first 16
+## hex digits of the SHA-256 of its tag (#118, #119). Nothing else under BUILDS_DIR is the
+## launcher's, so nothing else is mounted from it or swept: a game may keep its own files there.
+static func _is_build_dir_name(name: String) -> bool:
+	# Not is_valid_hex_number(): that takes a leading + or -, so "-" and 15 hex digits passed.
+	return name.length() == 16 and name.lstrip("0123456789abcdef").is_empty()
+
+
+## The first file in [param files] (relative to res://, as a set) that this app cannot start
+## without, or "" when it ships them all: the main scene, and every autoload's script.
+func _first_missing_start_file(files: Dictionary) -> String:
+	var needed := PackedStringArray([str(ProjectSettings.get_setting("application/run/main_scene", ""))])
+	for property: Dictionary in ProjectSettings.get_property_list():
+		var key: String = property["name"]
+		if key.begins_with("autoload/"):
+			needed.append(str(ProjectSettings.get_setting(key)).trim_prefix("*"))
+	for entry: String in needed:
+		var path := entry
+		if path.begins_with("uid://") and ResourceUID.has_id(ResourceUID.text_to_id(path)):
+			path = ResourceUID.get_id_path(ResourceUID.text_to_id(path))
+		if path.is_empty():
+			continue
+		var file := path.simplify_path().trim_prefix("res://")
+		if not (files.has(file) or files.has(file + ".remap") or files.has(file + ".import")):
+			return path
+	return ""
+
+
+## A fingerprint of update_state.json as it stands, or "" when there is none. Recorded
+## with a choice, so that a launch can tell whether an ordinary update was staged since.
+func _default_state_digest() -> String:
+	return FileAccess.get_sha256(STATE_PATH) if FileAccess.file_exists(STATE_PATH) else ""
+
+
+## Whether a pack mounted now can hide a file this binary ships. In an exported game every
+## file under res:// comes from a pack, and a removal entry drops it from the pack table.
+## Running from the editor, res:// is the project folder, which no pack can hide.
+func _can_hide_built_in_files() -> bool:
+	return OS.has_feature("template")
+
+
+## Every file under [param dir], relative to res://, hidden ones included: .godot/ holds
+## the exported scenes and imported files.
+func _list_res_files(dir: String) -> PackedStringArray:
+	var files := PackedStringArray()
+	var access := DirAccess.open(dir)
+	if access == null:
+		return files
+	access.include_hidden = true
+	for file in access.get_files():
+		files.append(dir.path_join(file).trim_prefix("res://"))
+	for sub in access.get_directories():
+		files.append_array(_list_res_files(dir.path_join(sub)))
+	return files
+
+
+## Mounts a pack that hides every file in [param built_in] the chosen build does not ship.
+##
+## Godot mounts a pack over the binary's own content and cannot unmount that content, so
+## a build older than the binary would otherwise run beside every file added after it: a
+## newer launcher_hooks.gd, a newer translation, a level a folder scan picks up (#120).
+## PCKPacker.add_file_removal() (Godot 4.4+) writes an entry that drops a path from the
+## pack table, and mounting a pack of them hides those files from FileAccess, from
+## ResourceLoader and from folder listings. On Android only the listings: a path looked up
+## directly falls back to the APK's raw asset, which is why code that probes for an
+## optional file asks active_build_has().
+##
+## Rebuilt at every launch that mounts a chosen build. It is a few kilobytes of paths, and
+## the list it is built from is this binary's, which an app update changes.
+func _hide_files_not_in_chosen_build(built_in: PackedStringArray, mask_path: String) -> void:
+	var removals := PackedStringArray()
+	for file in built_in:
+		if not _chosen_files.has(file):
+			removals.append(file)
+	if removals.is_empty():
+		return
+	if not _write_removal_pack(removals, mask_path) or not ProjectSettings.load_resource_pack(mask_path, true):
+		push_warning("[BuildInfo] Could not hide the %d files the chosen build does not ship; they stay visible." % removals.size())
+		return
+	print("[BuildInfo] Hid %d files the chosen build does not ship." % removals.size())
+
+
+## Writes a pack holding nothing but removal entries for [param paths] to [param out_path].
+func _write_removal_pack(paths: PackedStringArray, out_path: String) -> bool:
+	var packer := PCKPacker.new()
+	if packer.pck_start(out_path) != OK:
+		return false
+	for path in paths:
+		if packer.add_file_removal("res://" + path) != OK:
+			return false
+	return packer.flush() == OK
+
+
+## Whether the build running now ships [param path] itself.
+##
+## With a chosen build mounted, the answer comes from that build's own file table rather
+## than from res://. On Android a file this binary ships stays reachable by path after the
+## chosen build hides it (see _hide_files_not_in_chosen_build()), so code that probes for
+## an optional file, as the launcher does for launcher_hooks.gd, asks here. An exported
+## script or scene is listed under its .remap and an imported asset under its .import, so
+## those count too. With nothing chosen, or a table that could not be read, it is whether
+## res:// has the file.
+func active_build_has(path: String) -> bool:
+	if _chosen_files.is_empty():
+		return FileAccess.file_exists(path) or ResourceLoader.exists(path)
+	var file := path.simplify_path().trim_prefix("res://")
+	return _chosen_files.has(file) or _chosen_files.has(file + ".remap") or _chosen_files.has(file + ".import")
+
+
+## The files a Godot .pck says it holds, relative to res://, read from its directory
+## without mounting it. null when the directory cannot be read: an encrypted one, a format
+## this reader does not know, or a file that is short or not a pack. Paths the pack itself
+## removes are left out, since it does not ship them.
+##
+## The layout is core/io/file_access_pack.cpp's: a header, then the directory, which
+## formats 3 and 4 place at an offset the header gives.
+static func list_pack_files(pack_path: String) -> Variant:
+	var file := FileAccess.open(pack_path, FileAccess.READ)
+	if file == null or file.get_length() < 32:
+		return null
+	if file.get_32() != 0x43504447:  # "GDPC"
+		return null
+	var format := file.get_32()
+	if format < 2 or format > 4:
+		return null
+	file.get_32()  # engine major
+	file.get_32()  # engine minor
+	file.get_32()  # engine patch
+	var flags := file.get_32()
+	if flags & 1:  # PACK_DIR_ENCRYPTED
+		return null
+	file.get_64()  # file base
+	if format >= 3:
+		# get_64() is signed here: an offset of 2^63 or more reads as negative.
+		var directory := file.get_64()
+		if directory < 0 or directory + 4 > file.get_length():
+			return null
+		file.seek(directory)
+	else:
+		for i in 16:
+			file.get_32()  # reserved
+	var count := file.get_32()
+	var files := PackedStringArray()
+	for i in count:
+		# Each entry is a path length and a path, then offset, size, md5 and flags: 36 bytes.
+		if file.get_position() + 4 > file.get_length():
+			return null
+		var length := file.get_32()
+		if file.get_position() + length + 36 > file.get_length():
+			return null
+		var path := file.get_buffer(length).get_string_from_utf8()
+		file.get_64()  # offset
+		file.get_64()  # size
+		file.get_buffer(16)  # md5
+		if file.get_32() & 2:  # PACK_FILE_REMOVAL: the pack hides this path, not ships it
+			continue
+		# As PackedData::add_path() files it. A path listed any other way would not match the
+		# built-in one, and the mask would hide the chosen build's own copy.
+		files.append(path.simplify_path().trim_prefix("res://"))
+	return files
+
+
+## Removes every chosen build but the one mounted now. A launch mounts one, and a
+## download for a new choice waits in STAGING_DIR until it is verified, so nothing else
+## in BUILDS_DIR will be read again.
+##
+## Only directories named as the updater names them (_is_build_dir_name()), and never
+## through a link: this runs at every launch, chosen build or not, and a game's own
+## files in this directory, or a linked folder's, are not this launcher's to delete.
+func _sweep_builds_dir() -> void:
+	# Nor through BUILDS_DIR itself, if that is a link.
+	var parent := DirAccess.open(BUILDS_DIR.get_base_dir())
+	if parent == null or parent.is_link(BUILDS_DIR.get_file()):
+		return
+	var dir := DirAccess.open(BUILDS_DIR)
+	if dir == null:
+		return
+	# selected_tag is set only once a chosen build is mounted.
+	var keep := active_pack_path.get_base_dir() if not selected_tag.is_empty() else ""
+	for sub in dir.get_directories():
+		var path := BUILDS_DIR.path_join(sub)
+		if path != keep and _is_build_dir_name(sub) and not dir.is_link(sub):
+			_remove_build_dir(path)
+
+
+## Removes [param path]'s files, then the directory. Not recursive: the updater writes no
+## subdirectories, so one found there is left, and with it the directory.
+func _remove_build_dir(path: String) -> void:
+	var dir := DirAccess.open(path)
+	if dir == null:
+		return
+	for file in dir.get_files():
+		dir.remove(file)
+	DirAccess.remove_absolute(path)
+
+
 ## Deletes every pack in the content dir except [param keep_path]. Packs are
 ## named per-version so a freshly downloaded one never has to overwrite the one
 ## currently mounted -- which would fail outright on Windows, where a mounted
@@ -238,6 +581,42 @@ func clear_state() -> void:
 		DirAccess.remove_absolute(STATE_PATH)
 
 
+func read_selection() -> Dictionary:
+	if not FileAccess.file_exists(SELECTION_PATH):
+		return {}
+	var file := FileAccess.open(SELECTION_PATH, FileAccess.READ)
+	if file == null:
+		return {}
+	var parsed: Variant = JSON.parse_string(file.get_as_text())
+	return parsed if parsed is Dictionary else {}
+
+
+## Records [param selection] as the build to mount from the next launch on: branch, tag,
+## follow ("latest" or "pinned"), binary_version, content_version, pack_path (under
+## BUILDS_DIR), size and sha256. For the updater, once the chosen pack is downloaded and
+## verified. Adds a fingerprint of update_state.json, which is how a launch tells that an
+## ordinary update has been staged since and the choice is over, and this app's own
+## binary_version, which is how it tells that the app has been updated since. The
+## fingerprint is taken now, so this is the last thing a choice writes: touching
+## update_state.json after it ends the choice at the next launch.
+func write_selection(selection: Dictionary) -> bool:
+	var record := selection.duplicate()
+	record["default_state_sha256"] = _default_state_digest()
+	record["app_binary_version"] = binary_version
+	var file := FileAccess.open(SELECTION_PATH, FileAccess.WRITE)
+	if file == null:
+		push_warning("[BuildInfo] Could not write %s" % SELECTION_PATH)
+		return false
+	file.store_string(JSON.stringify(record, "\t"))
+	return true
+
+
+## Ends the choice: from the next launch the app follows its own release stream again.
+func clear_selection() -> void:
+	if FileAccess.file_exists(SELECTION_PATH):
+		DirAccess.remove_absolute(SELECTION_PATH)
+
+
 ## "android", "windows", "linux", "macos", "web" or the lowercased OS name.
 func platform_key() -> String:
 	match OS.get_name():
@@ -263,6 +642,10 @@ func display_version() -> String:
 	# the app the player has -- and the whole point is that it is not that app.
 	if not release_branch.is_empty():
 		text = "branch %s  ·  " % release_branch + text
+	# Before that: a chosen build is what is running, and possibly not what was released.
+	if not selected_tag.is_empty():
+		var chosen := selected_tag if selected_branch.is_empty() else "%s  ·  %s" % [selected_branch, selected_tag]
+		text = "chosen %s%s  ·  " % [chosen, "" if selection_follows_latest else " (pinned)"] + text
 	return text + "\n" + launcher_version()
 
 
