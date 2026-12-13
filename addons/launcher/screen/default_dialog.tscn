@@ -1,0 +1,93 @@
+[gd_scene format=3]
+
+[node name="Dialog" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Dim" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(0.004, 0.016, 0.014, 0.784)
+
+[node name="Center" type="CenterContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="DialogFrame" type="PanelContainer" parent="Center"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(440, 0)
+layout_mode = 2
+
+[node name="Box" type="VBoxContainer" parent="Center/DialogFrame"]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="DialogTitle" type="Label" parent="Center/DialogFrame/Box"]
+auto_translate_mode = 2
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.827, 1, 0.937, 1)
+theme_override_font_sizes/font_size = 26
+text = "Update ready"
+autowrap_mode = 3
+
+[node name="DialogScroll" type="ScrollContainer" parent="Center/DialogFrame/Box"]
+unique_name_in_owner = true
+layout_mode = 2
+horizontal_scroll_mode = 0
+follow_focus = true
+scroll_deadzone = 10
+vertical_scroll_mode = 5
+scroll_hint_mode = 1
+
+[node name="Content" type="VBoxContainer" parent="Center/DialogFrame/Box/DialogScroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 14
+
+[node name="DialogBody" type="Label" parent="Center/DialogFrame/Box/DialogScroll/Content"]
+auto_translate_mode = 2
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.663, 0.812, 0.78, 1)
+theme_override_font_sizes/font_size = 17
+text = "…"
+autowrap_mode = 3
+
+[node name="DialogList" type="VBoxContainer" parent="Center/DialogFrame/Box/DialogScroll/Content"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Actions" type="HBoxContainer" parent="Center/DialogFrame/Box"]
+layout_mode = 2
+theme_override_constants/separation = 10
+alignment = 2
+
+[node name="DialogSecondary" type="Button" parent="Center/DialogFrame/Box/Actions"]
+auto_translate_mode = 2
+unique_name_in_owner = true
+layout_mode = 2
+text = "Later"
+
+[node name="DialogPrimary" type="Button" parent="Center/DialogFrame/Box/Actions"]
+auto_translate_mode = 2
+unique_name_in_owner = true
+layout_mode = 2
+text = "Restart now"

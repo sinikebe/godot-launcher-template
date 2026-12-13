@@ -75,6 +75,7 @@ func _initialize() -> void:
 	# The launcher scene needs the tree, which root enters only once _initialize() has
 	# returned: nothing added to it before then is made ready.
 	await process_frame
+	_test_screen()
 	await _test_builds_dialog()
 	# Last: it hides files from this process's res://, which nothing after it may need.
 	_test_removal_pack()
@@ -1923,6 +1924,85 @@ func _test_catalog_answers() -> void:
 ## The texts of the Builds dialog's list, and which can be pressed.
 func _list_of(launcher: Node) -> Array:
 	return launcher._overlay_list.get_children().map(func(b: Button) -> Array: return [b.text, not b.disabled])
+
+
+# ---------------------------------------------------------------------------
+# The launcher's screen and the parts it drives
+# ---------------------------------------------------------------------------
+
+func _open_launcher() -> Node:
+	var launcher: Node = (load("res://addons/launcher/launcher.tscn") as PackedScene).instantiate()
+	root.add_child(launcher)
+	return launcher
+
+
+func _close_launcher(launcher: Node) -> void:
+	root.remove_child(launcher)
+	launcher.free()
+
+
+func _test_screen() -> void:
+	var config: LauncherConfig = _bi.config
+	var saved := [config.check_on_launch, config.show_play, config.show_quit, config.extra_buttons, config.tagline]
+	config.check_on_launch = false
+	config.show_play = true
+	config.show_quit = true
+	config.extra_buttons = PackedStringArray(["Extra"])
+
+	var launcher := _open_launcher()
+	var screen: Node = launcher._screen
+	eq(screen.scene_file_path, launcher.DEFAULT_SCREEN, "screen: the default one")
+	eq(screen.get("_launcher"), launcher, "screen: told the launcher once its parts are connected")
+	check(launcher._play_button != null and launcher._play_button.get("text") == config.play_text,
+		"screen: Play is a part the default screen builds from the config")
+	check(launcher._quit_button != null and launcher._quit_button.get("text") == config.quit_text, "screen: and Quit")
+	check(launcher._overlay_title != null and launcher._overlay.is_ancestor_of(launcher._overlay_title),
+		"screen: a part is found inside a scene the screen instances")
+	check(screen.get_node_or_null("%DialogTitle") == null, "(premise) a % path alone does not reach it")
+	eq(launcher.get_viewport().gui_get_focus_owner(), launcher._play_button, "screen: focus starts on the menu's first button")
+
+	# The extra buttons are the screen's own, and say they were pressed through the launcher.
+	var pressed := []
+	launcher.custom_button_pressed.connect(func(label: String) -> void: pressed.append(label))
+	for button: Button in screen.find_children("*", "Button", true, false):
+		if button.text == "Extra":
+			button.pressed.emit()
+	eq(pressed, ["Extra"], "screen: an extra button emits custom_button_pressed with its label")
+
+	# The tagline is refilled on a language change, by the screen.
+	config.tagline = "changed {build}"
+	screen.propagate_notification(NOTIFICATION_TRANSLATION_CHANGED)
+	eq(screen.get("_tagline").text, "changed %d" % _bi.content_version, "screen: the tagline follows a language change")
+
+	# Long text scrolls inside the dialog, which fits whatever the screen's height: the
+	# frame around the text is measured, not added up from the default dialog's nodes.
+	launcher._show_overlay("Long", "A line of text.\n".repeat(200), "OK", Callable(launcher, "_hide_overlay"), "Later", Callable())
+	var caps := []
+	for height: float in [720.0, 400.0, 1000.0]:
+		launcher.size = Vector2(1280, height)
+		var frame: Control = launcher._overlay_dialog
+		check(frame.get_combined_minimum_size().y <= height - 2.0 * launcher.OVERLAY_MARGIN + 0.5,
+			"screen: a long dialog fits a screen %d tall" % height)
+		caps.append(launcher._overlay_scroll.custom_maximum_size.y)
+	check(caps[1] < caps[0] and caps[2] > caps[0], "screen: its text gets less room on a shorter screen and more on a taller one")
+	launcher._hide_overlay()
+	eq(launcher.get_viewport().gui_get_focus_owner(), launcher._play_button, "screen: closing it gives focus back")
+	_close_launcher(launcher)
+
+	# With no menu at all, focus starts on the first thing that takes it.
+	config.show_play = false
+	config.show_quit = false
+	config.extra_buttons = PackedStringArray()
+	launcher = _open_launcher()
+	check(launcher._play_button == null and launcher._quit_button == null, "screen: no Play or Quit when the config hides them")
+	eq(launcher.get_viewport().gui_get_focus_owner(), launcher._update_button, "screen: with no menu, focus starts on the update bar")
+	_close_launcher(launcher)
+
+	config.check_on_launch = saved[0]
+	config.show_play = saved[1]
+	config.show_quit = saved[2]
+	config.extra_buttons = saved[3]
+	config.tagline = saved[4]
 
 
 func _test_builds_dialog() -> void:

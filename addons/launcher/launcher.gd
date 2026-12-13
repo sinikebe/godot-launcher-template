@@ -1,6 +1,8 @@
 extends Control
-## The launcher screen. Everything it shows comes from [LauncherConfig]; nothing
-## in this file should need editing to reskin a game's launcher.
+## The launcher. It shows a screen -- a scene of its own, [constant DEFAULT_SCREEN],
+## whose look comes from [LauncherConfig] -- and drives the parts of it that it finds
+## by name: see _take_parts(). Nothing in this file should need editing to reskin a
+## game's launcher.
 ##
 ## Update logic lives in UpdateService; this file only drives the UI.
 ##
@@ -30,6 +32,9 @@ signal back_requested()
 ## The game's own script for the launcher's screen, run before it builds
 ## anything when the file exists. See _run_opening_hook().
 const HOOKS_PATH := "res://launcher_hooks.gd"
+
+## The screen the launcher shows. See _take_parts().
+const DEFAULT_SCREEN := "res://addons/launcher/screen/default_screen.tscn"
 
 ## Height the patch-note history is capped at before it starts scrolling.
 const HISTORY_VIEW_HEIGHT := 300.0
@@ -61,36 +66,28 @@ const CATALOG_EXTENSIONS: PackedStringArray = ["po", "mo", "translation"]
 ## time the launcher reopens would only repeat work.
 static var _registered_catalogs: Dictionary = {}
 
-@onready var _bg_color: ColorRect = %BackgroundColor
-@onready var _bg_texture: TextureRect = %BackgroundTexture
-@onready var _bg_shader: ColorRect = %BackgroundShader
-@onready var _bg_dim: ColorRect = %BackgroundDim
-
-@onready var _title_block: VBoxContainer = %TitleBlock
-@onready var _title: Label = %Title
-@onready var _tagline: Label = %Tagline
-
-@onready var _menu_block: VBoxContainer = %MenuBlock
-@onready var _version_label: Label = %VersionLabel
-
-@onready var _bottom_stack: VBoxContainer = %BottomStack
-@onready var _update_bar: PanelContainer = %UpdateBar
-@onready var _status_label: Label = %StatusLabel
-@onready var _update_button: Button = %UpdateButton
-@onready var _notes_button: Button = %NotesButton
-@onready var _builds_button: Button = %BuildsButton
-@onready var _progress: ProgressBar = %UpdateProgress
-
-@onready var _overlay: Control = %UpdateOverlay
-@onready var _overlay_dialog: PanelContainer = %Dialog
-@onready var _overlay_box: VBoxContainer = %Box
-@onready var _overlay_actions: HBoxContainer = %Actions
-@onready var _overlay_title: Label = %OverlayTitle
-@onready var _overlay_scroll: ScrollContainer = %OverlayScroll
-@onready var _overlay_body: Label = %OverlayBody
-@onready var _overlay_list: VBoxContainer = %OverlayList
-@onready var _overlay_primary: Button = %OverlayPrimary
-@onready var _overlay_secondary: Button = %OverlaySecondary
+## The screen shown, and the parts of it the launcher drives; see _take_parts().
+var _screen: Control
+var _play_button: BaseButton
+var _quit_button: BaseButton
+var _update_bar: CanvasItem
+var _status_label: Label
+var _update_button: Button
+var _notes_button: Button
+var _builds_button: Button
+var _progress: Range
+var _version_label: Label
+## %Dialog, shown and hidden around every dialog: everything a dialog shows is
+## inside it, and so is whatever takes the taps outside its frame.
+var _overlay: Control
+## %DialogFrame, the dialog's box, which the Builds dialog widens for its list.
+var _overlay_dialog: Control
+var _overlay_title: Label
+var _overlay_scroll: ScrollContainer
+var _overlay_body: Label
+var _overlay_list: Container
+var _overlay_primary: Button
+var _overlay_secondary: Button
 
 ## LauncherConfig.play_fade_seconds on an app build whose config predates it.
 ## Keep it the same as that field's default.
@@ -98,13 +95,9 @@ const DEFAULT_PLAY_FADE_SECONDS := 0.3
 const LauncherVeil := preload("res://addons/launcher/launcher_veil.gd")
 
 var _config: LauncherConfig
-var _menu_box: BoxContainer
 ## Set once Play has started to leave for the game, so a second press, from the
 ## keyboard or a gamepad during the fade, does not start it again.
 var _leaving := false
-var _first_button: Button = null
-## Guards the re-entrancy between _apply_layout() and minimum_size_changed.
-var _laying_out := false
 ## What the overlay's primary button should do when pressed.
 var _overlay_action: Callable = Callable()
 ## Shows the open overlay again from scratch, so a language change can re-say it.
@@ -172,13 +165,10 @@ func _ready() -> void:
 	# chose -- is already in force when the screen below is built.
 	_run_opening_hook()
 
-	if _config.theme_override != null:
-		theme = _config.theme_override
-
-	_apply_identity()
-	_apply_background()
-	_build_menu()
-	_apply_layout()
+	# The screen builds itself as it enters the tree, after the hooks.
+	_screen = (load(DEFAULT_SCREEN) as PackedScene).instantiate()
+	add_child(_screen)
+	_take_parts()
 
 	_overlay.hide()
 	_progress.hide()
@@ -186,12 +176,17 @@ func _ready() -> void:
 	_inspector = UpdateService.inspect_build
 	_version_label.text = BuildInfo.display_version()
 
+	if _play_button != null:
+		_play_button.pressed.connect(_on_play_pressed)
+	if _quit_button != null:
+		_quit_button.pressed.connect(_on_quit_pressed)
 	_notes_button.pressed.connect(_show_history)
 	_builds_button.pressed.connect(_show_builds)
 	_update_button.pressed.connect(_on_update_pressed)
 	_overlay_primary.pressed.connect(_on_overlay_primary)
 	_overlay_secondary.pressed.connect(_on_overlay_secondary)
-	_overlay.resized.connect(_fit_overlay)
+	# The launcher's own size is the screen's: _fit_overlay() measures against it.
+	resized.connect(_fit_overlay)
 	# A title that wraps, as a long branch name does, is only as tall as its width makes
 	# it once the dialog has laid it out.
 	_overlay_title.resized.connect(_fit_overlay)
@@ -214,9 +209,10 @@ func _ready() -> void:
 	_refresh_update_ui()
 	_screen_built = true
 
-	if _first_button != null:
-		_first_button.grab_focus()
-	_apply_layout.call_deferred()
+	# Before the screen's own _launcher_ready(), which may move it.
+	_grab_home_focus()
+	if _screen.has_method("_launcher_ready"):
+		_screen.call("_launcher_ready", self)
 
 	# Said once per run: a tester who chose a build must not take the default build
 	# they are looking at for the one they chose. After the menu's focus, which the
@@ -242,9 +238,9 @@ func _ready() -> void:
 
 
 ## Handles Back, and follows a language change made while the launcher is
-## showing. The menu and the title translate themselves; the nodes refilled here
-## are filled with tr() instead -- so a placeholder can be filled after
-## translating -- and nothing else would ever refill them.
+## showing. A screen's own nodes translate themselves, or are refilled by the
+## screen; the parts refilled here are filled with tr() instead -- so a placeholder
+## can be filled after translating -- and nothing else would ever refill them.
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		# Before _ready() there is no dialog to close, and _overlay is not set yet.
@@ -282,7 +278,6 @@ func _notification(what: int) -> void:
 		return
 	if what != NOTIFICATION_TRANSLATION_CHANGED or not _screen_built:
 		return
-	_apply_identity()
 	_refresh_update_ui()
 	if _overlay.visible and _overlay_resay.is_valid():
 		_resaying = true
@@ -387,141 +382,65 @@ static func _catalog_files(paths: PackedStringArray) -> PackedStringArray:
 
 
 # ---------------------------------------------------------------------------
-# Appearance
+# The screen
 # ---------------------------------------------------------------------------
 
-func _apply_identity() -> void:
-	_title.text = _config.game_title
-	var tagline := _resolved_tagline()
-	_tagline.text = tagline
-	_tagline.visible = not tagline.is_empty()
-
-
-## The tagline translated as written, then its placeholders filled -- the same
-## result as LauncherConfig.resolved_tagline() on a current binary. Done here
-## because that method runs at the installed binary's version, and one built
-## before launcher 2.3.0 fills the placeholders without translating at all.
-func _resolved_tagline() -> String:
-	if _config.tagline.is_empty():
-		return ""
-	return tr(_config.tagline) \
-		.replace("{build}", str(BuildInfo.content_version)) \
-		.replace("{version}", BuildInfo.version_name)
-
-
-func _apply_background() -> void:
-	_bg_color.color = _config.background_color
-
-	# A texture wins over the shader: an explicit image is always the more
-	# deliberate choice than the bundled default.
-	if _config.background_texture != null:
-		_bg_texture.texture = _config.background_texture
-		_bg_texture.stretch_mode = _stretch_mode_for(_config.background_stretch)
-		_bg_texture.show()
-		_bg_shader.hide()
-	elif _config.background_shader != null:
-		var material := ShaderMaterial.new()
-		material.shader = _config.background_shader
-		_bg_shader.material = material
-		_bg_shader.show()
-		_bg_texture.hide()
-	else:
-		_bg_texture.hide()
-		_bg_shader.hide()
-
-	_bg_dim.color = Color(0, 0, 0, _config.background_dim)
-	_bg_dim.visible = _config.background_dim > 0.0
-
-
-func _stretch_mode_for(index: int) -> int:
-	match index:
-		0: return TextureRect.STRETCH_SCALE
-		1: return TextureRect.STRETCH_TILE
-		2: return TextureRect.STRETCH_KEEP_CENTERED
-		4: return TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		_: return TextureRect.STRETCH_KEEP_ASPECT_COVERED
-
-
-# ---------------------------------------------------------------------------
-# Menu
-# ---------------------------------------------------------------------------
-
-func _build_menu() -> void:
-	_menu_box = VBoxContainer.new() if _config.menu_orientation == 0 else HBoxContainer.new()
-	_menu_box.add_theme_constant_override("separation", _config.menu_separation)
-	if _config.menu_orientation == 0:
-		_menu_box.custom_minimum_size.x = _config.menu_width
-	# MenuBlock is a container so it reports the button box's minimum size and
-	# lays it out; anchoring it with PRESET_MODE_MINSIZE then has a real size to
-	# work from, which a bare Control would not have provided.
-	_menu_block.add_child(_menu_box)
-	_menu_block.minimum_size_changed.connect(_apply_layout)
-
-	if _config.show_play:
-		_add_button(_config.play_text, _on_play_pressed)
-	for label in _config.extra_buttons:
-		var text := str(label)
-		if text.is_empty():
-			continue
-		_add_button(text, func() -> void: custom_button_pressed.emit(text))
-	if _config.show_quit:
-		_add_button(_config.quit_text, _on_quit_pressed)
-
-
-func _add_button(text: String, action: Callable) -> void:
-	var button := Button.new()
-	button.text = text
-	button.pressed.connect(action)
-	_menu_box.add_child(button)
-	if _first_button == null:
-		_first_button = button
-
-
-## Positions the title and menu blocks from the config's alignment settings.
+## Finds the parts of the screen the launcher drives. A part is a node with the
+## part's name marked Access as Unique Name (%), anywhere in the screen: in a scene
+## the screen instances too, as the default screen's dialog is.
 ##
-## Anchors rather than containers, so the two blocks can be placed independently
-## anywhere on screen and still follow a resize.
-func _apply_layout() -> void:
-	if _laying_out:
-		return
-	_laying_out = true
-
-	var margin := float(_config.edge_margin)
-	_title_block.set_anchors_and_offsets_preset(
-		_preset_for(_config.title_h_align, _config.title_v_align),
-		Control.PRESET_MODE_MINSIZE, int(margin))
-	_menu_block.set_anchors_and_offsets_preset(
-		_preset_for(_config.menu_h_align, _config.menu_v_align),
-		Control.PRESET_MODE_MINSIZE, int(margin))
-
-	_title.horizontal_alignment = _text_align_for(_config.title_h_align)
-	_tagline.horizontal_alignment = _text_align_for(_config.title_h_align)
-
-	_bottom_stack.offset_left = margin
-	_bottom_stack.offset_right = -margin
-	_bottom_stack.offset_bottom = -margin
-
-	_laying_out = false
+## Everything else on the screen is the screen's own business.
+func _take_parts() -> void:
+	_play_button = _part("PlayButton")
+	_quit_button = _part("QuitButton")
+	_update_bar = _part("UpdateBar")
+	_status_label = _part("StatusLabel")
+	_update_button = _part("UpdateButton")
+	_notes_button = _part("NotesButton")
+	_builds_button = _part("BuildsButton")
+	_progress = _part("UpdateProgress")
+	_version_label = _part("VersionLabel")
+	_overlay = _part("Dialog")
+	_overlay_dialog = _part("DialogFrame")
+	_overlay_title = _part("DialogTitle")
+	_overlay_scroll = _part("DialogScroll")
+	_overlay_body = _part("DialogBody")
+	_overlay_list = _part("DialogList")
+	_overlay_primary = _part("DialogPrimary")
+	_overlay_secondary = _part("DialogSecondary")
 
 
-func _preset_for(h_align: int, v_align: int) -> Control.LayoutPreset:
-	match [h_align, v_align]:
-		[0, 0]: return Control.PRESET_TOP_LEFT
-		[1, 0]: return Control.PRESET_CENTER_TOP
-		[2, 0]: return Control.PRESET_TOP_RIGHT
-		[0, 1]: return Control.PRESET_CENTER_LEFT
-		[2, 1]: return Control.PRESET_CENTER_RIGHT
-		[0, 2]: return Control.PRESET_BOTTOM_LEFT
-		[1, 2]: return Control.PRESET_CENTER_BOTTOM
-		[2, 2]: return Control.PRESET_BOTTOM_RIGHT
-		_: return Control.PRESET_CENTER
+## The screen's node named [param part_name] and marked Access as Unique Name, or
+## null. find_children() rather than %: a % path reaches only the unique names of
+## the scene it is asked from, not those of the scenes inside it.
+func _part(part_name: String) -> Node:
+	for node in _screen.find_children(part_name, "", true, false):
+		if node.is_unique_name_in_owner():
+			return node
+	return null
 
 
-func _text_align_for(h_align: int) -> HorizontalAlignment:
-	match h_align:
-		1: return HORIZONTAL_ALIGNMENT_CENTER
-		2: return HORIZONTAL_ALIGNMENT_RIGHT
-		_: return HORIZONTAL_ALIGNMENT_LEFT
+## Gives the keyboard's and gamepad's focus to where the screen starts: its first
+## control that takes focus, in the scene's order, outside the dialog. On the default
+## screen that is the menu's first button.
+func _grab_home_focus() -> void:
+	var home := _home_focus(_screen)
+	if home != null:
+		home.grab_focus()
+
+
+func _home_focus(node: Node) -> Control:
+	for child in node.get_children():
+		if child == _overlay or (child is CanvasItem and not (child as CanvasItem).visible) \
+				or (child is CanvasLayer and not (child as CanvasLayer).visible):
+			continue
+		if child is Control and (child as Control).focus_mode == Control.FOCUS_ALL \
+				and not (child is BaseButton and (child as BaseButton).disabled):
+			return child
+		var inside := _home_focus(child)
+		if inside != null:
+			return inside
+	return null
 
 
 # ---------------------------------------------------------------------------
@@ -611,8 +530,7 @@ func _change_to(scene: String) -> void:
 	if get_tree().change_scene_to_file(scene) != OK:
 		_leaving = false
 		# Focus left with the veil; a keyboard or gamepad needs somewhere to start.
-		if _first_button != null:
-			_first_button.grab_focus()
+		_grab_home_focus()
 
 
 func _explain_play() -> void:
@@ -829,7 +747,7 @@ func _say_builds() -> void:
 	_builds_showing = true
 	# One width for every page, so Back stays where it was from one page to the next.
 	_overlay_dialog.custom_minimum_size.x = maxf(_overlay_width,
-		minf(OVERLAY_LIST_WIDTH, _overlay.size.x - 2.0 * OVERLAY_MARGIN))
+		minf(OVERLAY_LIST_WIDTH, size.x - 2.0 * OVERLAY_MARGIN))
 
 
 ## Moves the Builds dialog to [param view]. A confirmation of a switch starts reading
@@ -1194,20 +1112,29 @@ func _show_overlay(title: String, body: String, primary_text: String,
 ## dialog's buttons always stay on screen. Nothing else could reach them: the
 ## overlay takes every tap outside the dialog, and a phone has no Enter key.
 ##
-## OverlayScroll is in SCROLL_MODE_MAXIMIZE_FIRST, which grows with its text up
-## to custom_maximum_size and scrolls only past it, so short text still gets a
-## dialog that fits around it. Its scroll hints fade the text out at an edge
+## The rest of the dialog is measured, not added up from what the default dialog
+## holds: the most that any container between %DialogScroll and %Dialog needs
+## beyond the scroll's own height. That is the dialog's frame -- its panel's
+## margins, the title and the buttons -- however a screen arranges them.
+##
+## The default dialog's scroll is in SCROLL_MODE_MAXIMIZE_FIRST, which grows with
+## its text up to custom_maximum_size and scrolls only past it, so short text still
+## gets a dialog that fits around it. Its scroll hints fade the text out at an edge
 ## with more beyond it. Otherwise the cap, which falls between two lines, would
 ## make a cut-off list look finished.
 ##
 ## Runs again whenever the screen changes size: a desktop window resized, or a
 ## phone turning in a game that allows both orientations.
 func _fit_overlay() -> void:
-	var rest_of_dialog := _overlay_dialog.get_theme_stylebox("panel").get_minimum_size().y \
-		+ _overlay_title.get_combined_minimum_size().y \
-		+ _overlay_actions.get_combined_minimum_size().y \
-		+ 2 * _overlay_box.get_theme_constant("separation")
-	var room := _overlay.size.y - 2.0 * OVERLAY_MARGIN - rest_of_dialog
+	var text_height := _overlay_scroll.get_combined_minimum_size().y
+	var rest_of_dialog := 0.0
+	var outer := _overlay_scroll.get_parent()
+	while outer is Control:
+		rest_of_dialog = maxf(rest_of_dialog, (outer as Control).get_combined_minimum_size().y - text_height)
+		if outer == _overlay:
+			break
+		outer = outer.get_parent()
+	var room := size.y - 2.0 * OVERLAY_MARGIN - rest_of_dialog
 	if _overlay_text_cap > 0.0:
 		room = minf(room, _overlay_text_cap)
 	_overlay_scroll.custom_maximum_size.y = maxf(room, 0.0)
@@ -1250,8 +1177,8 @@ func _hide_overlay() -> void:
 	if is_instance_valid(_focus_before_overlay) and _focus_before_overlay.is_visible_in_tree() \
 			and _focus_before_overlay.focus_mode != Control.FOCUS_NONE:
 		_focus_before_overlay.grab_focus()
-	elif _first_button != null:
-		_first_button.grab_focus()
+	else:
+		_grab_home_focus()
 	_focus_before_overlay = null
 
 
@@ -1292,7 +1219,7 @@ func _fill_overlay_list(items: Array, focus := "") -> void:
 		# Its look is the theme's: a game's own theme without the variation styles it
 		# as its other buttons.
 		button.theme_type_variation = &"OverlayListButton"
-		# A swipe that starts on a row must reach OverlayScroll, or a touch screen could
+		# A swipe that starts on a row must reach the dialog's scroll, or a touch screen could
 		# not scroll a list made of rows. Past its deadzone the scroll cancels the press.
 		button.mouse_filter = Control.MOUSE_FILTER_PASS
 		button.focus_entered.connect(_reveal_list_item.bind(button))
