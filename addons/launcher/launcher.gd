@@ -352,7 +352,7 @@ func _ready() -> void:
 	_screen_told = true
 	_tell_screen_refreshed()
 
-	# Said once per run: a tester who chose a build must not take the default build
+	# Said once per run: a tester who chose a build must not take the app's own build
 	# they are looking at for the one they chose. After the menu's focus, which the
 	# dialog takes for itself.
 	_selection_error = UpdateService.take_selection_error()
@@ -1157,8 +1157,13 @@ func _prompt_restart() -> void:
 			title = tr("Build ready")
 			body = tr("%s is downloaded. The game needs to restart to run it.") % UpdateService.next_launch_label()
 		"return":
-			title = tr("Default build ready")
-			body = tr("The game runs its default build again once it restarts.")
+			if UpdateService.default_is_own_stream():
+				title = tr("Default build ready")
+				body = tr("The game runs its default build again once it restarts.")
+			else:
+				# A branch build that followed its own branch: its own build, not the default.
+				title = tr("Build ready")
+				body = tr("The game runs this app's own build again once it restarts.")
 	if OS.has_feature("editor"):
 		# The separator stays out of the msgid: a translator should not have to
 		# carry leading newlines through their file to keep the layout.
@@ -1287,7 +1292,7 @@ func _resay_builds(view: Dictionary) -> void:
 	_resaying = false
 
 
-## The catalog's branches, the app's own first, and what is running now.
+## The catalog's branches, the default first, and what is running now.
 func _say_branches() -> void:
 	var lines := PackedStringArray()
 	var listed := bool(_builds_fetch.get("ok", false))
@@ -1297,12 +1302,17 @@ func _say_branches() -> void:
 	elif bool(_builds_fetch.get("cached", false)):
 		lines.append(tr("Showing the list from the last time it loaded. It could not be refreshed: %s") % error)
 	lines.append(_running_text(listed))
+	# Not offered where it changes nothing; where it cannot be done, said instead (#132).
+	var can_return := UpdateService.can_return_to_default()
+	if can_return and not UpdateService.default_unavailable_reason().is_empty():
+		can_return = false
+		lines.append(UpdateService.default_unavailable_reason())
 	var items: Array = []
 	if listed:
 		for branch: Dictionary in UpdateService.catalog_branches:
 			var branch_name := str(branch["name"])
 			var marks := PackedStringArray()
-			if bool(branch.get("own", false)):
+			if bool(branch.get("default", false)):
 				marks.append(tr("default"))
 			if UpdateService.is_running_branch(branch):
 				marks.append(tr("running"))
@@ -1311,34 +1321,46 @@ func _say_branches() -> void:
 				"text": _with_marks(branch_name, marks),
 				"action": _go_builds.bind({"page": "builds", "branch": branch_name}),
 			})
-	var can_return := UpdateService.has_choice()
 	_show_overlay(tr("Builds"), "\n\n".join(lines), tr("Close"), Callable(self, "_hide_overlay"),
 		tr("Return to default build") if can_return else "", _say_builds)
 	if can_return:
-		_overlay_secondary_action = _go_builds.bind({"page": "confirm", "kind": "return", "from": "branches"})
+		_overlay_secondary_action = _go_builds.bind(_return_view("branches"))
 	var focus := str(_builds_view.get("focus", ""))
 	_fill_overlay_list(items, focus)
 	if focus == FOCUS_RETURN and can_return and not _resaying:
 		_overlay_secondary.grab_focus()
 
 
+## The confirmation of a return to the default branch, opened from the page [param from]:
+## on an app whose own stream that branch is, ending the choice; on a branch build,
+## following the branch's newest build, which is read and downloaded as any is (#132).
+func _return_view(from: String) -> Dictionary:
+	if UpdateService.default_is_own_stream():
+		return {"page": "confirm", "kind": "return", "from": from}
+	return {"page": "confirm", "kind": "follow", "return": true, "from": from, "row": "follow",
+		"branch": UpdateService.default_branch(), "build": UpdateService.default_build()}
+
+
 ## What runs now, and what a restart that is due will change.
 func _running_text(listed: bool) -> String:
 	var running := UpdateService.running_build_label()
+	var branch := UpdateService.running_branch()
 	var text := ""
-	if UpdateService.chosen_tag().is_empty():
-		text = tr("Running %s, the default build.") % running
-	elif UpdateService.chosen_follows_latest():
-		text = tr("Running %s from %s, following its latest build.") % [running, UpdateService.chosen_branch()]
+	# With nothing chosen, the app follows its own stream.
+	if UpdateService.chosen_tag().is_empty() or UpdateService.chosen_follows_latest():
+		text = tr("Running %s from %s, following its latest build.") % [running, branch]
 	else:
-		text = tr("Running %s from %s, pinned to it.") % [running, UpdateService.chosen_branch()]
-	if listed and not UpdateService.running_branch_listed():
-		text += " " + tr("%s is no longer in the build catalog.") % UpdateService.chosen_branch()
+		text = tr("Running %s from %s, pinned to it.") % [running, branch]
+	# Not of a release app's own stream, which updates without the catalog.
+	if listed and not UpdateService.running_branch_listed() \
+			and not (UpdateService.chosen_tag().is_empty() and UpdateService.default_is_own_stream()):
+		text += " " + tr("%s is not in the build catalog.") % branch
 	match UpdateService.pending_switch():
 		"switch":
 			text += "\n" + tr("After a restart: %s.") % UpdateService.next_launch_label()
 		"return":
-			text += "\n" + tr("After a restart: the default build.")
+			text += "\n" + (tr("After a restart: the default build.") if UpdateService.default_is_own_stream()
+				else tr("After a restart: this app's own build."))
 	return text
 
 
@@ -1347,18 +1369,19 @@ func _say_branch_builds() -> void:
 	var branch_name := str(_builds_view.get("branch", ""))
 	var branch := _listed_branch(branch_name)
 	var builds: Array = branch.get("builds", [])
-	var own := bool(branch.get("own", false))
+	# Following the app's own stream, the default branch on a release app and its own branch
+	# on a branch build, is returning to that stream, not a choice of build.
+	var own := branch_name == UpdateService.own_stream_branch()
 	var lines := PackedStringArray()
 	if own:
 		lines.append(tr("The builds this app updates to by itself."))
 	if builds.is_empty():
-		# The app's own stream is listed whether or not the catalog has it, and following
-		# it still takes the app's own updates.
-		lines.append(tr("The catalog lists no builds here.") if own else tr("Nothing is published here yet."))
+		# A page opened from a list read since.
+		lines.append(tr("Nothing is published here yet."))
 	else:
 		lines.append(tr("Following the latest takes each new build as an update. Choosing a build pins the game to it."))
 	var items: Array = []
-	if own or not builds.is_empty():
+	if not builds.is_empty():
 		var state := UpdateService.follow_state(branch)
 		var text := tr("Follow the latest on %s") % branch_name
 		if state == "current":
@@ -1400,18 +1423,26 @@ func _say_confirm() -> void:
 	var action := Callable()
 	# Back to the row this came from.
 	var back := {"page": "builds", "branch": branch_name, "focus": str(_builds_view.get("row", "follow"))}
+	if str(_builds_view.get("from", "")) == "branches":
+		back = {"page": "branches", "focus": FOCUS_RETURN}
 	if kind == "return":
-		if str(_builds_view.get("from", "")) != "builds":
-			back = {"page": "branches", "focus": FOCUS_RETURN}
-		title = tr("Return to the default build?")
+		# Ending the choice: on a release app that is the default build; on a branch build,
+		# reached by following its own branch, the app's own build, which is not (#132).
+		var to_default := UpdateService.default_is_own_stream()
+		title = tr("Return to the default build?") if to_default \
+			else tr("Follow %s?") % UpdateService.own_stream_branch()
 		lines.append(tr("The game goes back to the builds this app updates to by itself, and takes their updates again."))
 		if not UpdateService.chosen_tag().is_empty():
 			if UpdateService.is_default_older_than_running():
-				lines.append(tr("It restarts to finish. The default build is older than the one running now. Your saves are not touched, but it may not read saves that a newer build made."))
+				lines.append(tr("It restarts to finish. The default build is older than the one running now. Your saves are not touched, but it may not read saves that a newer build made.") if to_default
+					else tr("It restarts to finish. This app's own build is older than the one running now. Your saves are not touched, but it may not read saves that a newer build made."))
 			else:
 				lines.append(tr("It restarts to finish. Your saves are not touched."))
-		primary = tr("Return")
-		action = Callable(self, "_do_return")
+		primary = tr("Return") if to_default else tr("Follow")
+		# Not _do_return() on a branch build: its Return to default build is a switch to the
+		# default branch. Following its own branch is what choose_build() makes a return.
+		action = Callable(self, "_do_return") if to_default \
+			else _do_choose.bind(UpdateService.own_stream_branch(), {}, true)
 	else:
 		var build: Dictionary = _builds_view.get("build", {})
 		var build_name := UpdateService.build_name(build, _listed_branch(branch_name).get("builds", []))
@@ -1433,7 +1464,11 @@ func _say_confirm() -> void:
 			_overlay_back = _overlay_secondary_action
 			_overlay_primary.disabled = not bool(_builds_view.get("armed", true))
 			return
-		if kind == "follow":
+		if kind == "follow" and bool(_builds_view.get("return", false)):
+			title = tr("Return to the default build?")
+			lines.append(tr("The game follows %s, the default branch: it runs %s, the latest build there, and each update check offers the newest one there.") % [branch_name, build_name])
+			primary = tr("Return")
+		elif kind == "follow":
 			title = tr("Follow %s?") % branch_name
 			lines.append(tr("The game runs %s, the latest build on %s, and each update check offers the newest one there.") % [build_name, branch_name])
 			primary = tr("Follow")
@@ -1493,7 +1528,7 @@ func _say_other_app_build() -> void:
 
 func _explain_selection_error() -> void:
 	_show_overlay(tr("Chosen build not started"),
-		tr("The build chosen in Builds could not be started, so the default build runs instead.")
+		tr("The build chosen in Builds could not be started, so the app runs its own build instead.")
 			+ "\n\n" + _selection_error,
 		tr("OK"), Callable(self, "_hide_overlay"), "", _explain_selection_error)
 

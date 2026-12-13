@@ -152,7 +152,21 @@ only says what is newer on its branch. To move, open **Builds** and pick
 
 The branch of the running chosen build was removed from the catalog. It keeps
 running, offline too, but nothing on that branch can be offered. Open **Builds**
-and choose **Return to default build**, or another branch.
+and choose **Return to default build**, or another branch. On a branch build
+whose catalog no longer lists the default branch either, there is no **Return to
+default build**, and the bar says to choose another build instead.
+
+### The Builds dialog says "The build catalog has no build of …, the default branch, to return to."
+
+On a branch build, **Return to default build** switches to the newest build of
+the default branch, and the catalog lists none. The default branch is
+`build_catalog_default_branch` (`main` when unset): if the game releases from
+another branch, set it to that branch's name. Otherwise publish a build of the
+default branch to the catalog; a catalog whose every build was left out (see
+[A build is missing from the Builds dialog](#a-build-is-missing-from-the-builds-dialog))
+has none either. "Returning to …, the default branch, needs the list of builds."
+means the dialog could not load the catalog and has no copy from before, offline
+for instance: it tries again each time it opens.
 
 ### The bar says "… needs app build N, and this is app build M."
 
@@ -196,7 +210,7 @@ The catalog lists it, but its `manifest_url` is not a release download of
 
 ### The launcher says "Chosen build not started"
 
-The build chosen in **Builds** could not be mounted, so the default build runs,
+The build chosen in **Builds** could not be mounted, so the app's own build runs,
 and the record of the choice is gone. The reason follows the message:
 
 - "The chosen build's content pack is missing.", "… is truncated or
