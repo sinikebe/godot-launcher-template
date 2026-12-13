@@ -180,6 +180,7 @@ var _screen_told := false
 ## Keep it the same as that field's default.
 const DEFAULT_PLAY_FADE_SECONDS := 0.3
 const LauncherVeil := preload("res://addons/launcher/launcher_veil.gd")
+const DefaultScreenScript := preload("res://addons/launcher/screen/default_screen.gd")
 
 ## The CanvasLayer Play's veil is drawn on, over everything of the launcher's and,
 ## once the scene changes, over the game's first frames.
@@ -266,7 +267,9 @@ func _ready() -> void:
 	# from the hooks or later, is in the launcher's theme, and so is a screen of the
 	# game's own that sets none. After the hooks, as a config's theme always was.
 	if _config.theme_override != null:
-		theme = _config.theme_override
+		# With the launcher's text styles kept where the game's theme has none: its
+		# own dialog, on a screen of the game's that has none, is styled from here.
+		theme = DefaultScreenScript.with_look_variations(_config.theme_override)
 
 	# The screen builds itself as it enters the tree, after the hooks. Beneath what
 	# they added -- a panel of the game's own -- which would otherwise be under it,

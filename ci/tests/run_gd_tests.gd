@@ -2600,8 +2600,13 @@ func _test_game_screen() -> void:
 ## theme can define (#125), and its menu stays clear of the update bar (#126).
 func _test_default_look() -> void:
 	var config: LauncherConfig = _bi.config
-	var saved := [config.check_on_launch, config.theme_override, config.show_play, config.show_quit, config.extra_buttons]
+	var saved := [config.check_on_launch, config.theme_override, config.show_play, config.show_quit, config.extra_buttons,
+		config.update_repo, config.show_update_bar, config.title_h_align, config.title_v_align, config.menu_h_align,
+		config.menu_v_align]
 	config.check_on_launch = false
+	config.update_repo = REPO
+	config.show_update_bar = true
+	var looks: GDScript = load("res://addons/launcher/screen/default_screen.gd")
 	var own := load("res://addons/launcher/theme/launcher_theme.tres") as Theme
 
 	var launcher := _open_launcher()
@@ -2634,6 +2639,50 @@ func _test_default_look() -> void:
 	eq(launcher._screen.get("_title").get_theme_color("font_color"), own.get_color("font_color", "LauncherTitle"),
 		"look: while what it does not define keeps the launcher's")
 	_close_launcher(launcher)
+
+	# Items given under a variation's name, without saying what it varies, still style it.
+	var bare := Theme.new()
+	bare.set_color("font_color", "OverlayTitle", Color.DARK_RED)
+	config.theme_override = bare
+	launcher = _open_launcher()
+	eq(launcher._overlay_title.get_theme_color("font_color"), Color.DARK_RED, "look: a variation's items without its base type still apply")
+	eq(launcher._overlay_title.get_theme_font_size("font_size"), ThemeDB.fallback_font_size,
+		"look: the rest of it from Label, which that theme leaves to Godot")
+	eq(bare.get_type_variation_base("OverlayTitle"), &"", "look: and the game's theme is left as it was")
+	_close_launcher(launcher)
+
+	# A screen's root theme of the game's own, with no override, keeps the look too.
+	var kept: Theme = looks.with_look_variations(game.duplicate())
+	eq([kept.get_font_size("font_size", "LauncherTitle"), kept.get_color("font_color", "Label")], [62, Color.BLACK],
+		"look: any theme given to the screen keeps the launcher's variations, and its own Label")
+	check(looks.with_look_variations(own) == own and looks.with_look_variations(null) == null, "look: the launcher's own theme is used as it is")
+	ResourceSaver.save(game.duplicate(), "user://ci_game_theme.tres")
+	_write("user://ci_themed_screen.tscn", """[gd_scene load_steps=3 format=3]
+[ext_resource type="PackedScene" path="res://addons/launcher/screen/default_screen.tscn" id="1"]
+[ext_resource type="Theme" path="user://ci_game_theme.tres" id="2"]
+[node name="DefaultScreen" instance=ExtResource("1")]
+theme = ExtResource("2")
+""")
+	config.theme_override = null
+	launcher = _open_screen("user://ci_themed_screen.tscn")
+	title = launcher._screen.get("_title")
+	eq([title.get_theme_font_size("font_size"), launcher._version_label.get_theme_font_size("font_size")], [62, 13],
+		"look: a screen whose root has a theme of the game's keeps the launcher's text styles")
+	_close_launcher(launcher)
+	for file in ["ci_game_theme.tres", "ci_themed_screen.tscn"]:
+		DirAccess.remove_absolute("user://" + file)
+
+	# The launcher's own dialog, on a screen of the game's that has none, keeps its look
+	# under an override.
+	config.theme_override = Theme.new()
+	_write("user://ci_look_screen.tscn", "[gd_scene format=3]\n[node name=\"Screen\" type=\"Control\"]\nmetadata/launcher_screen_version = 1\n")
+	launcher = _open_screen("user://ci_look_screen.tscn")
+	eq(launcher._overlay.scene_file_path, launcher.DEFAULT_DIALOG, "(premise) the launcher's own dialog")
+	eq([launcher._overlay_title.get_theme_font_size("font_size"), launcher._overlay_title.get_theme_color("font_color")],
+		[own.get_font_size("font_size", "OverlayTitle"), own.get_color("font_color", "OverlayTitle")],
+		"look: the launcher's own dialog on a game's screen keeps its look under an override")
+	_close_launcher(launcher)
+	DirAccess.remove_absolute("user://ci_look_screen.tscn")
 	config.theme_override = saved[1]
 
 	# The menu stays above the update bar however tall the bar grows: a small base
@@ -2664,12 +2713,60 @@ func _test_default_look() -> void:
 	for i in 4:
 		await process_frame
 	check(absf(menu.get_rect().get_center().y - centred) < 1.0, "look: and goes back once the bar is short again")
+
+	# Nothing moves for a bar that is hidden.
+	launcher.size = Vector2(960, 540)
+	launcher._status_label.text = "Downloading… 18.4 MB of 46.1 MB. " + "A status long enough to wrap onto several lines of the bar. ".repeat(4)
+	launcher._update_bar.hide()
+	for i in 4:
+		await process_frame
+	check(absf(menu.get_rect().get_center().y - 270.0) < 1.0, "look: a hidden bar moves nothing")
+	launcher._update_bar.show()
+	for i in 4:
+		await process_frame
+	check(menu.get_rect().get_center().y < 269.0, "(premise) the bar shown again moves the menu")
 	_close_launcher(launcher)
+
+	# A block moved up out of the bar's way does not land on the other.
+	config.title_h_align = 1
+	config.title_v_align = 1
+	config.menu_h_align = 1
+	config.menu_v_align = 2
+	for size: Vector2 in [Vector2(1280, 720), Vector2(960, 540)]:
+		launcher = _open_launcher()
+		launcher.size = size
+		launcher._builds_button.show()
+		launcher._status_label.text = "Downloading… 18.4 MB of 46.1 MB"
+		for i in 4:
+			await process_frame
+		var title_rect: Rect2 = (launcher._screen.get("_title_block") as Control).get_global_rect()
+		var menu_rect: Rect2 = (launcher._screen.get("_menu_block") as Control).get_global_rect()
+		check(not title_rect.intersects(menu_rect), "look: at %s, the title and a menu moved above the bar do not overlap" % size)
+		check(menu_rect.end.y <= launcher._update_bar.get_global_rect().position.y + 0.5, "look: at %s, and the menu is clear of the bar" % size)
+		_close_launcher(launcher)
+
+	# A bar that is not shown moves nothing: the menu stays at the bottom.
+	config.show_update_bar = false
+	launcher = _open_launcher()
+	launcher.size = Vector2(1280, 720)
+	for i in 4:
+		await process_frame
+	check(not launcher._update_bar.visible, "(premise) the bar is hidden")
+	eq((launcher._screen.get("_menu_block") as Control).get_global_rect().end.y, 720.0 - config.edge_margin,
+		"look: with the bar hidden, a bottom menu stays at the bottom")
+	_close_launcher(launcher)
+	config.show_update_bar = true
 
 	config.check_on_launch = saved[0]
 	config.show_play = saved[2]
 	config.show_quit = saved[3]
 	config.extra_buttons = saved[4]
+	config.update_repo = saved[5]
+	config.show_update_bar = saved[6]
+	config.title_h_align = saved[7]
+	config.title_v_align = saved[8]
+	config.menu_h_align = saved[9]
+	config.menu_v_align = saved[10]
 
 
 func _test_builds_dialog() -> void:

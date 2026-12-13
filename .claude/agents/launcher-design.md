@@ -35,7 +35,7 @@ game's screen laid out nothing like the default. Judge it against docs/SCREEN.md
 which promises what a screen's author can rely on.
 
 Every judgement you make gets asked twice: does it hold with the default
-theme, and does it hold when `theme_override` replaces the theme wholesale and
+theme, and does it hold when `theme_override` replaces the theme and
 `background_texture` is a bright photo? If a choice survives only the first,
 it needs to move into the config or the theme, not stay hardcoded.
 

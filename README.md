@@ -307,10 +307,13 @@ either can go in any of nine spots.
 | `menu_separation` | Gap between buttons |
 | `edge_margin` | Distance from the screen edge, for everything |
 
-Neither block is ever drawn over the update bar. One placed where it would reach
-into the bar, because the screen is small or the bar's status wraps onto more lines,
-is moved up until it clears the bar by `menu_separation`, though never closer than
-`edge_margin` to the top. A block clear of the bar stays where its alignment puts it.
+The title and the menu keep out of the update bar's way. One placed where it
+would reach into the bar, because the screen is small or the bar's status wraps
+onto more lines, is moved up until it clears the bar by `menu_separation`. The
+other then clears it too, where the two share any width. Neither goes closer than
+`edge_margin` to the top, so a block taller than the room above the bar still
+reaches into it. A block already clear of the bar stays where its alignment puts
+it, and nothing moves while the bar is hidden.
 
 ### Buttons
 
@@ -538,8 +541,8 @@ request `no-launcher-bump` for a change that genuinely does not warrant one.
 
 ### Look
 
-`theme_override` replaces the bundled theme wholesale. Leave it empty to keep
-the default dark-green one. One thing it cannot style is a panel around the
+`theme_override` replaces the bundled theme, all but the text styles below that
+it does not define. Leave it empty to keep the default dark-green one. One thing it cannot style is a panel around the
 update dialog's text: the dialog's own `PanelContainer` panel is its frame, so
 the text area ignores the theme's `ScrollContainer` panel.
 
@@ -557,11 +560,13 @@ define to restyle that text:
 | `OverlayBody` | `Label` | A dialog's text |
 | `OverlayListButton` | `Button` | The rows of the **Builds** dialog |
 
-Add one to your theme with its base type, or its items are ignored. A theme
-without one of the first seven gets the launcher's colour and size for that text,
-so a theme made before they existed looks as it did. One that defines a
-variation styles that text its own way, and what the variation leaves out comes
-from its base type in your theme. A theme without `OverlayListButton` styles the
+Add one to your theme with its base type; one without is given the base type in
+the table. A theme without one of the first seven gets the launcher's colour and
+size for that text, so a theme made before they existed looks as it did. One
+that defines a variation styles that text its own way, and what the variation
+leaves out comes from its base type in your theme. A light theme keeps the
+launcher's pale text until it says otherwise: define at least `OverlayTitle`,
+`OverlayBody` and `LauncherStatus` with a dark `font_color`. A theme without `OverlayListButton` styles the
 rows as its other buttons. The colour of the veil behind a dialog is fixed: pick
 a background the screen's text reads against, raise `background_dim`, or make
 the screen [your own](#your-own-screen).
