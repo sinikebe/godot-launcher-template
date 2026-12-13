@@ -3285,7 +3285,16 @@ func _test_builds_dialog() -> void:
 		"dialog: following it goes back to that stream")
 	check(launcher._overlay_body.text.begins_with("The game goes back to the builds this app updates to by itself"),
 		"dialog: and says so")
-	_us.choose_build("feature-old", _cat_build("f2", 8), true)
+	# Pressed as the player presses it: a switch to the default branch would be the wrong way.
+	launcher._on_overlay_primary()
+	var pressed := [_us._switching, _us.pending_switch(), FileAccess.file_exists(_bi.SELECTION_PATH)]
+	if _us.is_busy():
+		_us.cancel()
+	eq(pressed, [false, "return", false], "dialog: pressing Follow on it ends the choice, with no switch")
+	launcher._prompt_restart()
+	eq([launcher._overlay_title.text, launcher._overlay_body.text.begins_with("The game runs this app's own build again")],
+		["Build ready", true], "dialog: the restart prompt names the app's own build, not the default")
+	launcher._hide_overlay()
 	launcher._go_builds({"page": "branches"})
 	check(launcher._overlay_body.text.contains("After a restart: this app's own build."),
 		"dialog: a return due is to the app's own build, not the default")

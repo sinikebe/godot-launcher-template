@@ -1157,8 +1157,13 @@ func _prompt_restart() -> void:
 			title = tr("Build ready")
 			body = tr("%s is downloaded. The game needs to restart to run it.") % UpdateService.next_launch_label()
 		"return":
-			title = tr("Default build ready")
-			body = tr("The game runs its default build again once it restarts.")
+			if UpdateService.default_is_own_stream():
+				title = tr("Default build ready")
+				body = tr("The game runs its default build again once it restarts.")
+			else:
+				# A branch build that followed its own branch: its own build, not the default.
+				title = tr("Build ready")
+				body = tr("The game runs this app's own build again once it restarts.")
 	if OS.has_feature("editor"):
 		# The separator stays out of the msgid: a translator should not have to
 		# carry leading newlines through their file to keep the layout.
@@ -1434,7 +1439,10 @@ func _say_confirm() -> void:
 			else:
 				lines.append(tr("It restarts to finish. Your saves are not touched."))
 		primary = tr("Return") if to_default else tr("Follow")
-		action = Callable(self, "_do_return")
+		# Not _do_return() on a branch build: its Return to default build is a switch to the
+		# default branch. Following its own branch is what choose_build() makes a return.
+		action = Callable(self, "_do_return") if to_default \
+			else _do_choose.bind(UpdateService.own_stream_branch(), {}, true)
 	else:
 		var build: Dictionary = _builds_view.get("build", {})
 		var build_name := UpdateService.build_name(build, _listed_branch(branch_name).get("builds", []))
