@@ -48,6 +48,10 @@ const OVERLAY_MARGIN := 24.0
 ## OVERLAY_MARGIN either side. A game's own window settings may leave it less.
 const OVERLAY_LIST_WIDTH := 560.0
 
+## The Builds dialog's branch list, focused on its "Return to default build" button
+## rather than on a row: where Back from that confirmation lands.
+const FOCUS_RETURN := "@return"
+
 ## What [method register_translations] accepts inside a folder: gettext catalogs,
 ## and the .translation files Godot imports from a CSV.
 const CATALOG_EXTENSIONS: PackedStringArray = ["po", "mo", "translation"]
@@ -131,8 +135,13 @@ var _builds_fetch: Dictionary = {}
 var _builds_serial := 0
 ## True while the overlay shows the Builds dialog.
 var _builds_showing := false
-## The dialog's width from the scene, which a list widens.
+## The dialog's width from the scene, which the Builds dialog widens.
 var _overlay_width := 0.0
+## What had focus when the overlay opened, to have it back when it closes.
+var _focus_before_overlay: Control = null
+## Reads a build's manifest for the Builds dialog's confirmation; UpdateService's, unless
+## a test stands in for the network.
+var _inspector: Callable = Callable()
 ## Why the build chosen for this launch could not be started, kept to say it again in
 ## another language.
 var _selection_error := ""
@@ -169,6 +178,7 @@ func _ready() -> void:
 	_overlay.hide()
 	_progress.hide()
 	_overlay_width = _overlay_dialog.custom_minimum_size.x
+	_inspector = UpdateService.inspect_build
 	_version_label.text = BuildInfo.display_version()
 
 	_notes_button.pressed.connect(_show_history)
@@ -177,6 +187,9 @@ func _ready() -> void:
 	_overlay_primary.pressed.connect(_on_overlay_primary)
 	_overlay_secondary.pressed.connect(_on_overlay_secondary)
 	_overlay.resized.connect(_fit_overlay)
+	# A title that wraps, as a long branch name does, is only as tall as its width makes
+	# it once the dialog has laid it out.
+	_overlay_title.resized.connect(_fit_overlay)
 	# The dialog's own panel is its frame, so the text area draws none of its
 	# own, whatever a game's theme gives ScrollContainer. Margins there would also
 	# undo _fit_overlay(): Godot 4.7 holds the scroll to its cap but reports the
@@ -239,11 +252,7 @@ func _notification(what: int) -> void:
 		# In the tree, not just visible: a launcher kept hidden beside the game
 		# can hold a dialog the player cannot see, which must not eat their Back.
 		if _overlay.is_visible_in_tree():
-			# A page of the Builds dialog goes back to the one before; any other closes.
-			if _overlay_back.is_valid():
-				_overlay_back.call()
-			else:
-				_hide_overlay()
+			_go_back_in_overlay()
 			_hold_quit_for_this_back()
 		elif get_tree().quit_on_go_back and _update_button.is_visible_in_tree() and UpdateService.is_busy():
 			# Back would quit: a check or download under way is stopped first, as the
@@ -752,7 +761,7 @@ func _prompt_restart() -> void:
 			title = tr("Build ready")
 			body = tr("%s is downloaded. The game needs to restart to run it.") % UpdateService.next_launch_label()
 		"return":
-			title = tr("Back to the default build")
+			title = tr("Default build ready")
 			body = tr("The game runs its default build again once it restarts.")
 	if OS.has_feature("editor"):
 		# The separator stays out of the msgid: a translator should not have to
@@ -811,11 +820,33 @@ func _say_builds() -> void:
 		"confirm":
 			_say_confirm()
 	_builds_showing = true
+	# One width for every page, so Back stays where it was from one page to the next.
+	_overlay_dialog.custom_minimum_size.x = maxf(_overlay_width,
+		minf(OVERLAY_LIST_WIDTH, _overlay.size.x - 2.0 * OVERLAY_MARGIN))
 
 
+## Moves the Builds dialog to [param view]. A confirmation of a switch starts reading
+## the build's manifest, to say what it downloads, and whether it can run here at all.
 func _go_builds(view: Dictionary) -> void:
 	_builds_view = view
+	var kind := str(view.get("kind", ""))
+	if view.get("page") == "confirm" and kind in ["follow", "pin"] and not view.has("inspect") \
+			and str((view["build"] as Dictionary).get("tag", "")) != UpdateService.chosen_tag():
+		view["inspect"] = {}
+		_inspect_build(view)
 	_say_builds()
+
+
+func _inspect_build(view: Dictionary) -> void:
+	var result: Dictionary = await _inspector.call(view["build"])
+	# Left, closed, or opened again since.
+	if not is_same(view, _builds_view) or not _builds_showing:
+		return
+	view["inspect"] = result
+	# Said again as for a language change: the player keeps their place.
+	_resaying = true
+	_say_builds()
+	_resaying = false
 
 
 ## The catalog's branches, the app's own first, and what is running now.
@@ -831,21 +862,26 @@ func _say_branches() -> void:
 	var items: Array = []
 	if listed:
 		for branch: Dictionary in UpdateService.catalog_branches:
+			var branch_name := str(branch["name"])
 			var marks := PackedStringArray()
 			if bool(branch.get("own", false)):
 				marks.append(tr("default"))
 			if UpdateService.is_running_branch(branch):
 				marks.append(tr("running"))
 			items.append({
-				"text": _with_marks(str(branch["name"]), marks),
-				"action": _go_builds.bind({"page": "builds", "branch": str(branch["name"])}),
+				"id": branch_name,
+				"text": _with_marks(branch_name, marks),
+				"action": _go_builds.bind({"page": "builds", "branch": branch_name}),
 			})
 	var can_return := UpdateService.has_choice()
 	_show_overlay(tr("Builds"), "\n\n".join(lines), tr("Close"), Callable(self, "_hide_overlay"),
 		tr("Return to default build") if can_return else "", _say_builds)
 	if can_return:
-		_overlay_secondary_action = _go_builds.bind({"page": "confirm", "kind": "return"})
-	_fill_overlay_list(items)
+		_overlay_secondary_action = _go_builds.bind({"page": "confirm", "kind": "return", "from": "branches"})
+	var focus := str(_builds_view.get("focus", ""))
+	_fill_overlay_list(items, focus)
+	if focus == FOCUS_RETURN and can_return and not _resaying:
+		_overlay_secondary.grab_focus()
 
 
 ## What runs now, and what a restart that is due will change.
@@ -886,71 +922,99 @@ func _say_branch_builds() -> void:
 	var items: Array = []
 	if own or not builds.is_empty():
 		var state := UpdateService.follow_state(branch)
-		var marks := PackedStringArray()
+		var text := tr("Follow the latest on %s") % branch_name
 		if state == "current":
-			marks.append(tr("current"))
+			text = tr("Following the latest on %s") % branch_name
 		elif state == "next":
-			marks.append(tr("after restart"))
+			text = _with_marks(text, PackedStringArray([tr("after restart")]))
 		items.append({
-			"text": _with_marks(tr("Follow the latest on %s") % branch_name, marks),
+			"id": "follow",
+			"text": text,
 			"disabled": not state.is_empty(),
 			"action": _go_builds.bind(
-				{"page": "confirm", "kind": "return"} if own
-				else {"page": "confirm", "kind": "follow", "branch": branch_name, "build": builds[0]}),
+				{"page": "confirm", "kind": "return", "from": "builds", "branch": branch_name} if own
+				else {"page": "confirm", "kind": "follow", "branch": branch_name, "build": builds[0], "row": "follow"}),
 		})
 	for index in builds.size():
 		var build: Dictionary = builds[index]
+		var tag := str(build["tag"])
 		items.append({
+			"id": tag,
 			"text": _with_marks(UpdateService.build_label(build, builds),
 				UpdateService.build_markers(branch, build, index)),
 			"disabled": not UpdateService.pinned_state(branch, build).is_empty(),
-			"action": _go_builds.bind({"page": "confirm", "kind": "pin", "branch": branch_name, "build": build}),
+			"action": _go_builds.bind({"page": "confirm", "kind": "pin", "branch": branch_name, "build": build, "row": tag}),
 		})
 	_show_overlay(branch_name, "\n\n".join(lines), tr("Close"), Callable(self, "_hide_overlay"),
 		tr("Back"), _say_builds)
-	_overlay_secondary_action = _go_builds.bind({"page": "branches"})
+	_overlay_secondary_action = _go_builds.bind({"page": "branches", "focus": branch_name})
 	_overlay_back = _overlay_secondary_action
-	_fill_overlay_list(items)
+	_fill_overlay_list(items, str(_builds_view.get("focus", "")))
 
 
 ## What a switch, or a return to the default build, will do, before it does it.
 func _say_confirm() -> void:
 	var kind := str(_builds_view.get("kind", ""))
+	var branch_name := str(_builds_view.get("branch", ""))
 	var lines := PackedStringArray()
 	var title := ""
+	var primary := ""
 	var action := Callable()
-	var back := {"page": "branches"}
+	# Back to the row this came from.
+	var back := {"page": "builds", "branch": branch_name, "focus": str(_builds_view.get("row", "follow"))}
 	if kind == "return":
+		if str(_builds_view.get("from", "")) != "builds":
+			back = {"page": "branches", "focus": FOCUS_RETURN}
 		title = tr("Return to the default build?")
 		lines.append(tr("The game goes back to the builds this app updates to by itself, and takes their updates again."))
 		if not UpdateService.chosen_tag().is_empty():
 			lines.append(tr("It restarts to finish. Your saves are not touched."))
+		primary = tr("Return")
 		action = Callable(self, "_do_return")
 	else:
-		var branch_name := str(_builds_view.get("branch", ""))
 		var build: Dictionary = _builds_view.get("build", {})
-		var build_name := UpdateService.build_name(build)
-		back = {"page": "builds", "branch": branch_name}
+		var build_name := UpdateService.build_name(build, _listed_branch(branch_name).get("builds", []))
+		var running := str(build.get("tag", "")) == UpdateService.chosen_tag()
+		var inspect: Dictionary = _builds_view.get("inspect", {})
+		if bool(inspect.get("ok", false)) and int(inspect.get("app_build", 0)) != BuildInfo.binary_version:
+			# Nothing to confirm: it cannot run on this app build. Its release page has it.
+			_show_overlay(tr("Another app build needed"),
+				tr("%s needs app build %d, and this is app build %d. Open its release page to get it.") % [
+					build_name, int(inspect["app_build"]), BuildInfo.binary_version],
+				tr("Open release page"), UpdateService.open_build_release_page.bind(build), tr("Back"), _say_builds)
+			_overlay_secondary_action = _go_builds.bind(back)
+			_overlay_back = _overlay_secondary_action
+			return
 		if kind == "follow":
 			title = tr("Follow %s?") % branch_name
 			lines.append(tr("The game runs %s, the latest build on %s, and each update check offers the newest one there.") % [build_name, branch_name])
+			primary = tr("Follow")
 		else:
 			title = tr("Switch to %s?") % build_name
 			lines.append(tr("The game runs this build until you choose another. Update checks only say when a newer one is out."))
-		if str(build.get("tag", "")) == UpdateService.chosen_tag():
+			primary = tr("Pin") if running else tr("Switch")
+		if running:
 			lines.append(tr("It is running already, so nothing is downloaded."))
+		elif inspect.is_empty():
+			lines.append(tr("Checking this build…"))
+		elif bool(inspect.get("ok", false)) and int(inspect.get("size", 0)) > 0:
+			lines.append(tr("Its content, %s, is downloaded and checked, then the game restarts to run it.") % _format_bytes(int(inspect["size"])))
 		else:
+			if not bool(inspect.get("ok", false)):
+				lines.append(tr("This build could not be checked: %s") % str(inspect.get("error", "")))
 			lines.append(tr("Its content is downloaded and checked, then the game restarts to run it."))
-		if UpdateService.is_older_than_app(build):
+		if UpdateService.is_older_than_running(build):
+			lines.append(tr("This build is older than the one running now. Your saves are not touched, but it may not read saves that a newer build made."))
+		elif UpdateService.is_older_than_app(build):
 			lines.append(tr("This build is older than the one this app was installed with. Your saves are not touched, but it may not read saves that a newer build made."))
-			lines.append(tr("A build that old may have no Builds button. Then the way back is the update it offers."))
 		else:
 			lines.append(tr("Your saves are not touched."))
+		if UpdateService.is_older_than_app(build):
+			lines.append(tr("A build older than the one this app was installed with may have no Builds button. Then the way back is the update it offers."))
 		action = _do_choose.bind(branch_name, build, kind == "follow")
 	if UpdateService.is_busy():
 		lines.append(tr("The update check or download under way stops first."))
-	_show_overlay(title, "\n\n".join(lines),
-		tr("Return") if kind == "return" else tr("Switch"), action, tr("Back"), _say_builds)
+	_show_overlay(title, "\n\n".join(lines), primary, action, tr("Back"), _say_builds)
 	_overlay_secondary_action = _go_builds.bind(back)
 	_overlay_back = _overlay_secondary_action
 
@@ -993,7 +1057,10 @@ func _listed_branch(branch_name: String) -> Dictionary:
 
 
 func _with_marks(text: String, marks: PackedStringArray) -> String:
-	return text if marks.is_empty() else "%s  —  %s" % [text, ", ".join(marks)]
+	if marks.is_empty():
+		return text
+	# TRANSLATORS: a row of the Builds dialog, then what marks it, e.g. "running, latest".
+	return tr("%s  —  %s") % [text, tr(", ").join(marks)]
 
 
 # ---------------------------------------------------------------------------
@@ -1023,6 +1090,9 @@ func _show_history() -> void:
 func _show_overlay(title: String, body: String, primary_text: String,
 		primary_action: Callable, secondary_text: String, resay: Callable,
 		scroll_height: float = 0.0) -> void:
+	var focused := get_viewport().gui_get_focus_owner()
+	if not _overlay.visible:
+		_focus_before_overlay = focused if focused != null and not _overlay.is_ancestor_of(focused) else null
 	_overlay_resay = resay
 	_overlay_title.text = title
 	_overlay_body.text = body
@@ -1039,10 +1109,10 @@ func _show_overlay(title: String, body: String, primary_text: String,
 	_overlay_back = Callable()
 	_builds_showing = false
 	_kept_list_focus = -1
-	var focused := get_viewport().gui_get_focus_owner()
 	if _resaying and focused != null and focused.get_parent() == _overlay_list:
 		_kept_list_focus = focused.get_index()
 	_fill_overlay_list([])
+	_overlay_dialog.custom_minimum_size.x = _overlay_width
 	_overlay_text_cap = scroll_height
 	_fit_overlay()
 	_overlay.show()
@@ -1107,8 +1177,13 @@ func _hide_overlay() -> void:
 	_overlay_back = Callable()
 	_builds_showing = false
 	_fill_overlay_list([])
-	if _first_button != null:
+	# Back where the player was: the Builds button, What's new, or the menu.
+	if is_instance_valid(_focus_before_overlay) and _focus_before_overlay.is_visible_in_tree() \
+			and _focus_before_overlay.focus_mode != Control.FOCUS_NONE:
+		_focus_before_overlay.grab_focus()
+	elif _first_button != null:
 		_first_button.grab_focus()
+	_focus_before_overlay = null
 
 
 func _on_overlay_primary() -> void:
@@ -1128,10 +1203,10 @@ func _on_overlay_secondary() -> void:
 
 
 ## Fills the overlay's list, under its text, with a button for each of [param items]:
-## {text, action, disabled}. Empty hides the list. Focus goes to the first button that
-## can be pressed -- or, saying the same page again in another language, stays on the
-## one it was on.
-func _fill_overlay_list(items: Array) -> void:
+## {id, text, action, disabled}. Empty hides the list. Focus goes to the item whose id
+## is [param focus], else to the first button that can be pressed -- or, saying the same
+## page again in another language, stays on the one it was on.
+func _fill_overlay_list(items: Array, focus := "") -> void:
 	for child in _overlay_list.get_children():
 		# Out of the tree at once, so the dialog is measured without it this frame.
 		_overlay_list.remove_child(child)
@@ -1143,16 +1218,19 @@ func _fill_overlay_list(items: Array) -> void:
 		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		button.disabled = bool(item.get("disabled", false))
-		button.add_theme_font_size_override("font_size", 17)
+		# Its look is the theme's: a game's own theme without the variation styles it
+		# as its other buttons.
+		button.theme_type_variation = &"OverlayListButton"
+		# A swipe that starts on a row must reach OverlayScroll, or a touch screen could
+		# not scroll a list made of rows. Past its deadzone the scroll cancels the press.
+		button.mouse_filter = Control.MOUSE_FILTER_PASS
+		button.focus_entered.connect(_reveal_list_item.bind(button))
+		button.set_meta(&"overlay_item", str(item.get("id", "")))
 		var action: Callable = item.get("action", Callable())
 		if action.is_valid():
 			button.pressed.connect(action)
 		_overlay_list.add_child(button)
 	_overlay_list.visible = not items.is_empty()
-	var width := _overlay_width
-	if not items.is_empty():
-		width = maxf(width, minf(OVERLAY_LIST_WIDTH, _overlay.size.x - 2.0 * OVERLAY_MARGIN))
-	_overlay_dialog.custom_minimum_size.x = width
 	if items.is_empty():
 		return
 	if _kept_list_focus >= 0 and _kept_list_focus < _overlay_list.get_child_count():
@@ -1160,10 +1238,50 @@ func _fill_overlay_list(items: Array) -> void:
 		return
 	if _resaying:
 		return
+	if not focus.is_empty():
+		for button: Button in _overlay_list.get_children():
+			if str(button.get_meta(&"overlay_item")) == focus:
+				button.grab_focus()
+				return
 	for button: Button in _overlay_list.get_children():
 		if not button.disabled:
 			button.grab_focus()
 			return
+
+
+## Scrolls [param button], a row of the overlay's list that has just taken focus, clear of
+## the fade at the scroll's edges. follow_focus stops as soon as the row touches the edge,
+## under the fade, where a focused row can hardly be seen.
+func _reveal_list_item(button: Control) -> void:
+	# After follow_focus, which scrolls on the same focus change.
+	await get_tree().process_frame
+	if not is_instance_valid(button) or not button.has_focus():
+		return
+	var hint := _overlay_scroll.get_theme_icon("scroll_hint_vertical")
+	var pad := float(hint.get_height()) if hint != null else 0.0
+	var top := button.global_position.y - _overlay_scroll.global_position.y
+	var bottom := top + button.size.y
+	var view := _overlay_scroll.size.y
+	if bottom > view - pad:
+		_overlay_scroll.scroll_vertical += ceili(bottom - (view - pad))
+	elif top < pad:
+		_overlay_scroll.scroll_vertical -= ceili(pad - top)
+
+
+## Back in a dialog: a page of the Builds dialog goes to the one before, any other
+## dialog closes.
+func _go_back_in_overlay() -> void:
+	if _overlay_back.is_valid():
+		_overlay_back.call()
+	else:
+		_hide_overlay()
+
+
+## Escape, or a gamepad's B, does in a dialog what Back does on Android.
+func _unhandled_input(event: InputEvent) -> void:
+	if _screen_built and _overlay.is_visible_in_tree() and event.is_action_pressed("ui_cancel"):
+		get_viewport().set_input_as_handled()
+		_go_back_in_overlay()
 
 
 func _format_bytes(count: int) -> String:

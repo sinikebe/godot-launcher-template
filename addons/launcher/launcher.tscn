@@ -220,6 +220,7 @@ layout_mode = 2
 theme_override_colors/font_color = Color(0.827, 1, 0.937, 1)
 theme_override_font_sizes/font_size = 26
 text = "Update ready"
+autowrap_mode = 3
 
 [node name="OverlayScroll" type="ScrollContainer" parent="UpdateOverlay/Center/Dialog/Box"]
 unique_name_in_owner = true

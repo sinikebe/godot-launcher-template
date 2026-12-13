@@ -112,6 +112,11 @@ var _launch_record: Dictionary = {}
 ## Where open_releases_page() goes instead of this app's own stream, when the last check
 ## or switch found a build that needs another app build.
 var _manual_download_url := ""
+## Numbers each request for the catalog, fetch_catalog()'s and a chosen build's check's.
+## An answer is kept, in catalog_branches and its cached copy, only when no answer to a
+## later request has been kept already, so a slow one never undoes a newer list.
+var _catalog_serial := 0
+var _catalog_kept_serial := 0
 ## True once take_selection_error() has handed over BuildInfo's reason, so the launcher,
 ## which opens again each time the game returns to it, says it only once.
 var _selection_error_taken := false
@@ -373,8 +378,10 @@ func check_for_updates() -> State:
 	# A chosen build (#118, #119) is checked against its branch in the catalog, not
 	# against the app's own stream, which it has left.
 	if not chosen_tag().is_empty() and can_choose_builds():
+		_catalog_serial += 1
+		var catalog_serial := _catalog_serial
 		var catalog_response := await _request(_fresh_url(_catalog_url()), "")
-		var newer := _settle_chosen_check(serial, catalog_response)
+		var newer := _settle_chosen_check(serial, catalog_response, catalog_serial)
 		if newer.is_empty():
 			return state
 		var build: Dictionary = newer["build"]
@@ -811,10 +818,15 @@ static func _is_number(value: Variant) -> bool:
 func fetch_catalog() -> Dictionary:
 	if not can_choose_builds():
 		return {"ok": false, "cached": false, "error": tr("This app cannot switch builds.")}
+	_catalog_serial += 1
+	var mine := _catalog_serial
 	var response := await _request(_fresh_url(_catalog_url()), "", false)
+	if mine < _catalog_kept_serial:
+		# An answer to a later request is kept already, and is the list to show.
+		return {"ok": not catalog_branches.is_empty(), "cached": false, "error": ""}
 	var error := ""
 	if response.ok:
-		var problem := _take_catalog(JSON.parse_string(response.body.get_string_from_utf8()), true)
+		var problem := str(_read_catalog(JSON.parse_string(response.body.get_string_from_utf8()), true, mine)["error"])
 		if problem.is_empty():
 			return {"ok": true, "cached": false, "error": ""}
 		error = _catalog_problem_text(problem)
@@ -829,9 +841,21 @@ func fetch_catalog() -> Dictionary:
 ## Reads [param data] into [member catalog_branches], and with [param cache] stores it
 ## for offline use. Returns "" or what parse_catalog() found wrong with it.
 func _take_catalog(data: Variant, cache: bool) -> String:
+	return str(_read_catalog(data, cache, -1)["error"])
+
+
+## Reads [param data] as the catalog: parse_catalog()'s {error, branches}. Keeps it, in
+## [member catalog_branches] and with [param cache] on disk, unless it answers request
+## [param request_serial] and an answer to a later request is kept already; -1 is no
+## request, and always kept.
+func _read_catalog(data: Variant, cache: bool, request_serial: int) -> Dictionary:
 	var catalog := parse_catalog(data, BuildInfo.config.update_repo, _own_catalog_branch())
 	if not str(catalog["error"]).is_empty():
-		return str(catalog["error"])
+		return catalog
+	if request_serial >= 0:
+		if request_serial < _catalog_kept_serial:
+			return catalog
+		_catalog_kept_serial = request_serial
 	catalog_branches = catalog["branches"]
 	if cache:
 		_write_json(CATALOG_CACHE_PATH, {
@@ -839,7 +863,7 @@ func _take_catalog(data: Variant, cache: bool) -> String:
 			"url": _catalog_url(),
 			"catalog": data,
 		})
-	return ""
+	return catalog
 
 
 func _catalog_problem_text(problem: String) -> String:
@@ -856,6 +880,40 @@ func _read_cached_catalog() -> Variant:
 	if not parsed is Dictionary or str(parsed.get("url", "")) != _catalog_url():
 		return null
 	return parsed.get("catalog")
+
+
+## What switching to [param build] would fetch, read from its manifest with nothing
+## changed, for the launcher to say before the player confirms: {ok, size, app_build,
+## error}. ok when the manifest was read; size is then the content pack's for this
+## platform, 0 when unknown, and app_build the app build the build needs, which may not
+## be this one. Otherwise error says why. The switch reads the manifest again itself.
+func inspect_build(build: Dictionary) -> Dictionary:
+	var clean := _catalog_build(build, _downloads_prefix())
+	if clean.is_empty():
+		return {"ok": false, "size": 0, "app_build": 0, "error": tr("That build is not one of this game's releases.")}
+	var response := await _request(_fresh_url(str(clean["manifest_url"])), "", false)
+	return _inspected(clean, response)
+
+
+func _inspected(build: Dictionary, response: Dictionary) -> Dictionary:
+	var read := _read_chosen_manifest(build, response)
+	if read.has("app_build"):
+		return {"ok": true, "size": 0, "app_build": int(read["app_build"]), "error": ""}
+	if read.has("state"):
+		return {"ok": false, "size": 0, "app_build": 0, "error": str(read["error"])}
+	var size: Variant = (read["artifact"] as Dictionary).get("size")
+	return {"ok": true, "size": int(size) if _is_number(size) else 0,
+			"app_build": BuildInfo.binary_version, "error": ""}
+
+
+## Opens the release page of [param build], a catalog entry: where a build made for
+## another app build is had. False when it is not one of update_repo's releases.
+func open_build_release_page(build: Dictionary) -> bool:
+	var clean := _catalog_build(build, _downloads_prefix())
+	if clean.is_empty():
+		return false
+	OS.shell_open(_release_page(str(clean["tag"])))
+	return true
 
 
 ## Switches to [param build], one of [member catalog_branches]' builds of the branch
@@ -1022,14 +1080,16 @@ func _settle_choice(serial: int, generation: int, choice: Dictionary, response: 
 ## What check [param serial] makes of the catalog, for the chosen build running now.
 ## Returns the newer build to offer on the branch it follows, as a choice whose
 ## manifest the check fetches next; or {} once the check is settled.
-func _settle_chosen_check(serial: int, response: Dictionary) -> Dictionary:
+func _settle_chosen_check(serial: int, response: Dictionary, catalog_serial := -1) -> Dictionary:
 	if serial != _check_serial or _settled_serial == serial:
 		return {}
 	chosen_branch_gone = false
 	if not response.ok:
 		_fail(tr("The build catalog was not found.") if response.code == 404 else str(response.error))
 		return {}
-	var problem := _take_catalog(JSON.parse_string(response.body.get_string_from_utf8()), true)
+	# Decided on this answer, whether or not a later one is kept already.
+	var catalog := _read_catalog(JSON.parse_string(response.body.get_string_from_utf8()), true, catalog_serial)
+	var problem := str(catalog["error"])
 	if not problem.is_empty():
 		if problem == "schema":
 			_finish(State.UNAVAILABLE, _catalog_problem_text(problem))
@@ -1039,7 +1099,7 @@ func _settle_chosen_check(serial: int, response: Dictionary) -> Dictionary:
 
 	var tag := chosen_tag()
 	var name := chosen_branch()
-	var branch := _catalog_branch(name)
+	var branch := _branch_named(catalog["branches"], name)
 	var builds: Array = branch.get("builds", [])
 	_clear_pending()
 	# The app's own stream is always listed, with or without builds.
@@ -1093,8 +1153,8 @@ func _settle_chosen_offer(serial: int, choice: Dictionary, response: Dictionary)
 
 ## Reads the manifest of [param build] from [param response]: {manifest, artifact,
 ## content_version} when this app can switch to it, or {state, error} saying why not.
-## A build made for another app build sets manual_download_needed, with its release
-## page for open_releases_page().
+## A build made for another app build adds app_build and release_page, which
+## _settle_problem() hands to open_releases_page().
 func _read_chosen_manifest(build: Dictionary, response: Dictionary) -> Dictionary:
 	var tag := str(build.get("tag", ""))
 	var label := _describe_build(build, tag)
@@ -1118,9 +1178,7 @@ func _read_chosen_manifest(build: Dictionary, response: Dictionary) -> Dictionar
 	# the app: on Android a branch's app is another app, and an older one never installs
 	# over a newer one.
 	if int(binary) != BuildInfo.binary_version:
-		manual_download_needed = true
-		_manual_download_url = _release_page(tag)
-		return {"state": State.UNAVAILABLE,
+		return {"state": State.UNAVAILABLE, "app_build": int(binary), "release_page": _release_page(tag),
 			"error": tr("%s needs app build %d, and this is app build %d. Open its release page to get it.") % [
 				label, int(binary), BuildInfo.binary_version]}
 	var platform := BuildInfo.platform_key()
@@ -1136,6 +1194,9 @@ func _read_chosen_manifest(build: Dictionary, response: Dictionary) -> Dictionar
 
 
 func _settle_problem(read: Dictionary) -> State:
+	if read.has("release_page"):
+		manual_download_needed = true
+		_manual_download_url = str(read["release_page"])
 	if read["state"] == State.FAILED:
 		return _fail(str(read["error"]))
 	return _finish(read["state"], str(read["error"]))
@@ -1199,18 +1260,19 @@ func is_older_than_app(build: Dictionary) -> bool:
 	return int(build.get("content_version", 0)) < base
 
 
+## Whether [param build] is older than the content running now, so it may not read saves
+## that the running build, or another newer one, made.
+func is_older_than_running(build: Dictionary) -> bool:
+	return int(build.get("content_version", 0)) < BuildInfo.content_version
+
+
 ## [param build] as the Builds dialog lists it: "v<name> (build <n>)  ·  <date>", with its
 ## tag when another of [param builds] would read the same.
 func build_label(build: Dictionary, builds: Array) -> String:
-	var label := _describe_build(build, str(build.get("tag", "")))
-	var alike := 0
-	for other: Dictionary in builds:
-		if _describe_build(other, str(other.get("tag", ""))) == label:
-			alike += 1
-	if alike > 1:
-		label += " (%s)" % str(build.get("tag", ""))
+	var label := build_name(build, builds)
 	var date := str(build.get("released_at", "")).left(10)
-	return label if date.is_empty() else "%s  ·  %s" % [label, date]
+	# TRANSLATORS: a build's name, then the day it was released.
+	return label if date.is_empty() else tr("%s  ·  %s") % [label, date]
 
 
 ## Whether following the newest build of [param branch] is how the app continues now:
@@ -1283,9 +1345,15 @@ func pending_branch() -> String:
 	return str(_pending_choice.get("branch", "")) if pending_kind == "chosen" else ""
 
 
-## [param build], a catalog entry, as the player knows it: "v<name> (build <n>)".
-func build_name(build: Dictionary) -> String:
-	return _describe_build(build, str(build.get("tag", "")))
+## [param build], a catalog entry, as the player knows it: "v<name> (build <n>)", with
+## its tag when another of [param builds] would read the same.
+func build_name(build: Dictionary, builds: Array = []) -> String:
+	var label := _describe_build(build, str(build.get("tag", "")))
+	for other: Dictionary in builds:
+		if str(other.get("tag", "")) != str(build.get("tag", "")) \
+				and _describe_build(other, str(other.get("tag", ""))) == label:
+			return "%s (%s)" % [label, str(build.get("tag", ""))]
+	return label
 
 
 ## What the Builds dialog marks [param build] with, the [param index]th of [param branch]'s
@@ -1320,7 +1388,11 @@ func running_build_label() -> String:
 
 
 func _catalog_branch(name: String) -> Dictionary:
-	for branch: Dictionary in catalog_branches:
+	return _branch_named(catalog_branches, name)
+
+
+static func _branch_named(branches: Array, name: String) -> Dictionary:
+	for branch: Dictionary in branches:
 		if str(branch["name"]) == name:
 			return branch
 	return {}

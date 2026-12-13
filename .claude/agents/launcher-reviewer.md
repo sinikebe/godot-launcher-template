@@ -107,15 +107,21 @@ never in `CHANGELOG_CACHE_PATH`, which belongs to the app's own stream.
 **Nothing switches builds without saying so first.** The Builds dialog in
 `launcher.gd` only reads the updater until the player confirms a page that says
 what will happen: then `_do_choose()` calls `choose_build()`, or `_do_return()`
-calls `return_to_default()`, and nothing else in the launcher calls either. The
-confirmation says whether anything is downloaded, and for a build older than
-`base_content_version` that saves may not read and that a build from before
-choosing has no Builds button. Its state lives in `_builds_view`, so a language
-change says the same page again without fetching; `_builds_serial` keeps a catalog
-fetched for an earlier opening from filling a later one. Back goes up one page, as
-the dialog's own Back does, and closes it from the branch list. Why a chosen build
-could not be started (`BuildInfo.selection_error`) is said once per run, through
-`take_selection_error()`, not each time the launcher opens.
+calls `return_to_default()`, and nothing else in the launcher calls either. Before
+it promises a download, the confirm page reads the build's manifest through
+`inspect_build()` (an untracked request that changes no state); a build made for
+another app build gets a page whose only action opens its release page, never a
+choose button. The page warns when the build is older than the running one (saves
+it may not read) or older than `base_content_version` (no Builds button). Its state
+lives in `_builds_view`, so a language change or the manifest's answer says the
+same page again without fetching, and an answer for a page the player has left is
+dropped; `_builds_serial` keeps a catalog fetched for an earlier opening from
+filling a later one, and the updater's `_catalog_kept_serial` keeps an older fetch
+from overwriting a newer catalog. Back, Escape or a pad's B go up one page, and
+close it from the branch list, with focus back on what had it before the dialog
+opened. Why a chosen build could not be started (`BuildInfo.selection_error`) is
+said once per run, through `take_selection_error()`, not each time the launcher
+opens.
 
 **Busy is never a dead end.** While `UpdateService.is_busy()`, the update
 button reads Cancel and calls `cancel()`, and Back on the launcher's screen does

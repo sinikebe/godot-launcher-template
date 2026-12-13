@@ -132,9 +132,9 @@ follow.
 The button shows only when all of these hold:
 
 - `build_catalog_url` is set in `launcher_config.tres`.
-- The installed app was built with launcher 2.10.0 or later. Mounting a chosen
-  build is the app's job, so a content update cannot add it: ship a
-  `binary_version` bump.
+- The installed app was built with launcher 2.11.0 or later. Mounting a chosen
+  build, and the config field itself, are the app's, so a content update cannot
+  add them: ship a `binary_version` bump.
 - The updater is on and can check: `update_repo` is set and is not the
   template's own.
 - `show_update_bar` is on. The button sits on the bar.
@@ -193,8 +193,11 @@ and the record of the choice is gone. The reason follows the message:
 - "The chosen build was made for app build N, and this is app build M.": the
   record names a build for another app build.
 - "The chosen build does not ship …, which this app starts from.": the build
-  lacks the project's main scene, which a build for the same app build should
-  never do. Check how it was exported.
+  lacks the project's main scene or one of its autoload scripts, which a build
+  for the same app build should never do. Check how it was exported.
+- "The chosen build's content pack failed to mount.": Godot refused the pack,
+  though its checksum matched. Choose the build again; if it fails again, the
+  pack itself is broken.
 - "The chosen build's record …": `user://build_selection.json` was edited or
   damaged. Choose the build again.
 

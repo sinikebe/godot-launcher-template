@@ -663,7 +663,7 @@ builds you are happy for anyone to run. The version stamp leads with
 build it came from.
 
 **It needs a new app build.** Mounting a chosen build is the installed app's
-job, so the button appears only on an app built with launcher 2.10.0 or later.
+job, so the button appears only on an app built with launcher 2.11.0 or later.
 After syncing the launcher, ship a `binary_version` bump; installations from
 before it keep working as they are, with no button.
 
@@ -744,10 +744,23 @@ choice in `user://build_selection.json` once the pack is in place, and asks to
 restart. Choosing the build that is already running only changes whether it
 follows or is pinned.
 
-A chosen build runs its own files: those the app ships and the build does not
-are hidden. It must ship the main scene, and its pack must still match the size
-and checksum it was downloaded with. When it cannot be started, the default
-build runs instead and the launcher says why, once.
+A chosen build runs its own files, nearly. Godot cannot unmount what the app
+ships, so in an exported game the files the app ships and the chosen build does
+not are hidden, with three limits:
+
+- **On Android** a hidden file can still be opened by its path.
+- **A folder** whose every file was hidden is still listed, empty.
+- **An encrypted pack** is mounted without hiding anything, since its file table
+  cannot be read.
+
+So code of your own that looks for an optional file by its path should ask
+`BuildInfo.active_build_has(path)`, which answers from the chosen build's own
+file table, as the launcher does for `launcher_hooks.gd`. With nothing chosen it
+answers whether `res://` has the file.
+
+A chosen build must ship the main scene and every autoload script, and its pack
+must still match the size and checksum it was downloaded with. When it cannot be
+started, the default build runs instead and the launcher says why, once.
 
 ### The way back
 
