@@ -23,7 +23,7 @@ from test_release_scripts import Sandbox
 
 REPO = pathlib.Path(__file__).resolve().parent.parent.parent
 
-FITS = "Godot Engine v4.7.stable\nLauncher screen: res://launcher_screen.tscn\nLauncher screen: no problems\n"
+FITS = "Godot Engine v4.7.stable\nLauncher screen: res://launcher_screen.tscn, in a 1280×720 window\nLauncher screen: no problems\n"
 
 
 class CheckLauncherScreen(Sandbox):
@@ -63,7 +63,7 @@ class CheckLauncherScreen(Sandbox):
         self.assertNotEqual(home, "home: %s" % self.home)
 
     def test_a_problem_the_launcher_found_fails_and_is_shown(self):
-        output = ("Launcher screen: res://launcher_screen.tscn\n"
+        output = ("Launcher screen: res://launcher_screen.tscn, in a 1280×720 window\n"
                   "FAIL  %StatusLabel is a Button, and must be a Label; the launcher does not drive it.\n")
         result = self.check(output, exit_code=1)
         self.assertEqual(result.returncode, 1)

@@ -83,7 +83,7 @@ else changes.
 | `UpdateProgress` | any `Range` | Shown while downloading. `max_value` and `value` follow the download | Only the status line shows progress |
 | `VersionLabel` | `Label` | Sets the version stamp | No version stamp |
 | `Dialog` | `Control` | Shows it when a dialog opens, and hides it when the dialog closes. Must hold the five parts marked **Required** below | The launcher's default dialog, on a layer above your screen, in your screen's theme and then the launcher's, as if it were inside your screen |
-| `DialogFrame` | `Control` | Reads its `custom_minimum_size.x` as the dialog's width. Widens it for the Builds dialog's list, up to 560 pixels, and narrows it for a window too narrow for it, leaving 24 pixels either side | The dialog keeps whatever width it has |
+| `DialogFrame` | `Control` | Reads its `custom_minimum_size.x` as the dialog's width. Widens it for the Builds dialog's list, up to 560 pixels, and narrows it for a window too narrow for it, leaving 24 pixels either side, as far as its contents allow | The dialog keeps whatever width it has |
 | `DialogTitle` | `Label` | The dialog's title | **Required** in `%Dialog` |
 | `DialogScroll` | `ScrollContainer` | Holds the text. Set to the vertical scroll mode **Maximize First**: it grows with its text up to a height that keeps the dialog's buttons on screen, and scrolls past it. Scrolled back to the top for each new dialog, and its `panel` style removed | Long text pushes the buttons off a short screen, and the [CI check](#check-it-in-ci) fails on it |
 | `DialogBody` | `Label` | The dialog's text | **Required** in `%Dialog` |
@@ -144,7 +144,7 @@ Your screen's root script can define any of these methods. Each one is optional.
 | `_launcher_refreshed()` | After every time the launcher fills the parts: once after `_launcher_ready()`, on each change of update state, on each step of a download, and on a change of language. Your screen has the last word |
 | `_launcher_dialog_opening(dialog: Control)` | When a dialog opens, just after `%Dialog` is shown. Not when an open dialog changes page. Start an animation here |
 | `_launcher_dialog_closing(dialog: Control)` | When a dialog closes. If it `await`s, the launcher hides `%Dialog` in the frame it returns, or after one second at most. Until then the dialog is closed and nothing in it answers, and focus is already back on the screen. A dialog that opens meanwhile stays open |
-| `_launcher_leaving()` | When Play is pressed and `play_scene` is set, before the fade into the game. If it `await`s, the launcher waits for it, for two seconds at most. In the meantime a clear veil covers the screen and takes the focus, so nothing on it answers a tap or a key, and Back does nothing. The launcher ignores its parts being pressed, by a shortcut too. A shortcut on a button of your own still fires |
+| `_launcher_leaving()` | When Play is pressed and `play_scene` is set, before the fade into the game. If it `await`s, the launcher waits for it, for two seconds at most. In the meantime a clear veil covers the screen and takes the focus, so nothing on it answers a tap or a key, and Back does nothing. The launcher ignores its parts being pressed, by a shortcut too, and opens no dialog, not even the restart prompt of a download that finishes meanwhile. A shortcut on a button of your own still fires |
 
 Declare each as the table shows: the same number of arguments, each untyped or of
 a type the launcher's value is. `dialog: Control` takes any `%Dialog`;
