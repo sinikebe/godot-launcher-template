@@ -785,7 +785,13 @@ started, the app's own build runs instead and the launcher says why, once.
   back from a build older than this feature, which has no **Builds** button: its
   own update offer, once the app's stream has a build newer than it.
 - **A branch removed from the catalog** keeps running, offline too; its bar says
-  so, and the dialog offers the way back.
+  so, and the dialog offers the way back, unless that branch was the default one,
+  or a branch build's catalog has dropped the default branch too: then the way on
+  is another build.
+- **A branch build's own branch**, while the catalog lists it, is the way back
+  to that app's own stream: following it ends the choice, as **Return to default
+  build** does on a release app, so a new app build published on that branch is
+  offered in the app again.
 
 ## Testing the update path
 

@@ -1346,13 +1346,16 @@ func _running_text(listed: bool) -> String:
 		text = tr("Running %s from %s, following its latest build.") % [running, branch]
 	else:
 		text = tr("Running %s from %s, pinned to it.") % [running, branch]
-	if listed and not UpdateService.running_branch_listed():
+	# Not of a release app's own stream, which updates without the catalog.
+	if listed and not UpdateService.running_branch_listed() \
+			and not (UpdateService.chosen_tag().is_empty() and UpdateService.default_is_own_stream()):
 		text += " " + tr("%s is not in the build catalog.") % branch
 	match UpdateService.pending_switch():
 		"switch":
 			text += "\n" + tr("After a restart: %s.") % UpdateService.next_launch_label()
 		"return":
-			text += "\n" + tr("After a restart: the default build.")
+			text += "\n" + (tr("After a restart: the default build.") if UpdateService.default_is_own_stream()
+				else tr("After a restart: this app's own build."))
 	return text
 
 
@@ -1361,9 +1364,9 @@ func _say_branch_builds() -> void:
 	var branch_name := str(_builds_view.get("branch", ""))
 	var branch := _listed_branch(branch_name)
 	var builds: Array = branch.get("builds", [])
-	# Following the default branch, on an app whose own stream it is, is returning to that
-	# stream, not a choice of build.
-	var own := branch_name == UpdateService.default_branch() and UpdateService.default_is_own_stream()
+	# Following the app's own stream, the default branch on a release app and its own branch
+	# on a branch build, is returning to that stream, not a choice of build.
+	var own := branch_name == UpdateService.own_stream_branch()
 	var lines := PackedStringArray()
 	if own:
 		lines.append(tr("The builds this app updates to by itself."))
@@ -1418,14 +1421,19 @@ func _say_confirm() -> void:
 	if str(_builds_view.get("from", "")) == "branches":
 		back = {"page": "branches", "focus": FOCUS_RETURN}
 	if kind == "return":
-		title = tr("Return to the default build?")
+		# Ending the choice: on a release app that is the default build; on a branch build,
+		# reached by following its own branch, the app's own build, which is not (#132).
+		var to_default := UpdateService.default_is_own_stream()
+		title = tr("Return to the default build?") if to_default \
+			else tr("Follow %s?") % UpdateService.own_stream_branch()
 		lines.append(tr("The game goes back to the builds this app updates to by itself, and takes their updates again."))
 		if not UpdateService.chosen_tag().is_empty():
 			if UpdateService.is_default_older_than_running():
-				lines.append(tr("It restarts to finish. The default build is older than the one running now. Your saves are not touched, but it may not read saves that a newer build made."))
+				lines.append(tr("It restarts to finish. The default build is older than the one running now. Your saves are not touched, but it may not read saves that a newer build made.") if to_default
+					else tr("It restarts to finish. This app's own build is older than the one running now. Your saves are not touched, but it may not read saves that a newer build made."))
 			else:
 				lines.append(tr("It restarts to finish. Your saves are not touched."))
-		primary = tr("Return")
+		primary = tr("Return") if to_default else tr("Follow")
 		action = Callable(self, "_do_return")
 	else:
 		var build: Dictionary = _builds_view.get("build", {})

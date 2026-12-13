@@ -152,7 +152,10 @@ only says what is newer on its branch. To move, open **Builds** and pick
 
 The branch of the running chosen build was removed from the catalog. It keeps
 running, offline too, but nothing on that branch can be offered. Open **Builds**
-and choose **Return to default build**, or another branch.
+and choose **Return to default build**, or another branch. When the branch
+removed is the default one itself, or on a branch build whose catalog no longer
+lists the default branch either, there is no **Return to default build**, and
+the bar says to choose another build instead.
 
 ### The Builds dialog says "The build catalog has no build of …, the default branch, to return to."
 

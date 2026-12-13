@@ -92,7 +92,8 @@ var manual_download_needed: bool = false
 ## has read a catalog, or found one cached. See parse_catalog().
 var catalog_branches: Array = []
 ## True when the last check found the branch of the running chosen build gone from the
-## catalog: it keeps running, and return_to_default() is the way on.
+## catalog: it keeps running, and another choice is the way on, return_to_default() where
+## the catalog still has the default branch.
 var chosen_branch_gone: bool = false
 
 var _busy := false
@@ -249,7 +250,7 @@ func default_branch() -> String:
 ## The catalog's name for the app's own stream, which runs when nothing is chosen: a
 ## branch build's branch, and for an app that follows the latest release, the default
 ## branch, which its releases are built from.
-func _own_stream_branch() -> String:
+func own_stream_branch() -> String:
 	var branch := _release_branch()
 	return branch if not branch.is_empty() else default_branch()
 
@@ -259,7 +260,7 @@ func _own_stream_branch() -> String:
 ## neither the catalog nor a download. A branch build returns by choosing the default
 ## branch's newest build instead.
 func default_is_own_stream() -> bool:
-	return _own_stream_branch() == default_branch()
+	return own_stream_branch() == default_branch()
 
 
 ## Whether this app can offer a choice of builds: the game publishes a catalog, the
@@ -957,7 +958,9 @@ func choose_build(branch: String, build: Dictionary, follow_latest: bool) -> Sta
 		return state
 	if not can_choose_builds():
 		return _finish(State.UNAVAILABLE, tr("This app cannot switch builds."))
-	if follow_latest and branch == default_branch() and default_is_own_stream():
+	# Following the app's own stream is going back to it: on a release app the default
+	# branch, on a branch build its own branch, whose app builds then update in the app.
+	if follow_latest and branch == own_stream_branch():
 		return await _return_to_own_stream()
 	# Checked again here, not only when the catalog was read: whatever calls this, the
 	# trust root is update_repo's releases.
@@ -1149,10 +1152,17 @@ func _settle_chosen_check(serial: int, response: Dictionary, catalog_serial := -
 	_clear_pending()
 	# Any branch can be gone, the default one too: the catalog lists only what it has (#132).
 	if branch.is_empty():
-		# It keeps running, offline too; the player decides when to leave it.
+		# It keeps running, offline too; the player decides when to leave it. Return to default
+		# build is the way on only where the Builds dialog offers it (#132): not when the branch
+		# gone is the default one followed, nor on a branch build whose catalog has no build of
+		# the default branch either.
 		chosen_branch_gone = true
-		_finish(State.UNAVAILABLE,
-			tr("%s is no longer in the build catalog. Return to the default build to keep getting updates.") % name)
+		if can_return_to_default() and default_unavailable_reason().is_empty():
+			_finish(State.UNAVAILABLE,
+				tr("%s is no longer in the build catalog. Return to the default build to keep getting updates.") % name)
+		else:
+			_finish(State.UNAVAILABLE,
+				tr("%s is no longer in the build catalog. Choose another build in Builds to keep getting updates.") % name)
 		return {}
 	if not chosen_follows_latest():
 		# Updates on their own never go anywhere but forward along the app's stream; a
@@ -1309,14 +1319,14 @@ func is_running_build(branch: Dictionary, build: Dictionary) -> bool:
 	var tag := chosen_tag()
 	if not tag.is_empty():
 		return str(build.get("tag", "")) == tag
-	return str(branch.get("name", "")) == _own_stream_branch() \
+	return str(branch.get("name", "")) == own_stream_branch() \
 		and int(build.get("content_version", -1)) == BuildInfo.content_version
 
 
 ## The catalog branch the app keeps to now: the chosen build's, or with nothing chosen,
 ## its own stream's.
 func running_branch() -> String:
-	return _own_stream_branch() if chosen_tag().is_empty() else chosen_branch()
+	return own_stream_branch() if chosen_tag().is_empty() else chosen_branch()
 
 
 ## Whether [param branch] is what the app keeps to now. See running_branch().
@@ -1340,11 +1350,12 @@ func is_older_than_running(build: Dictionary) -> bool:
 	return int(build.get("content_version", 0)) < BuildInfo.content_version
 
 
-## Whether the app's own stream, which a return goes back to on an app whose own stream is
-## the default branch, is older than the chosen build running now. It is the app's own
-## content, or the update it has installed for its own stream, whichever is newer, as
-## BuildInfo mounts it. On a branch build a return is a switch to the default branch's
-## newest build instead, measured by is_older_than_running().
+## Whether the app's own stream is older than the chosen build running now: what ending the
+## choice goes back to, by Return to default build on an app whose own stream is the default
+## branch, or by following a branch build's own branch. It is the app's own content, or the
+## update it has installed for its own stream, whichever is newer, as BuildInfo mounts it.
+## On a branch build Return to default build is a switch to the default branch's newest
+## build instead, measured by is_older_than_running().
 func is_default_older_than_running() -> bool:
 	if chosen_tag().is_empty() or not "base_content_version" in BuildInfo:
 		return false
@@ -1376,7 +1387,7 @@ func is_following(branch: Dictionary) -> bool:
 
 func _is_following(branch_name: String) -> bool:
 	if chosen_tag().is_empty():
-		return branch_name == _own_stream_branch()
+		return branch_name == own_stream_branch()
 	return chosen_follows_latest() and branch_name == chosen_branch()
 
 
@@ -1413,7 +1424,7 @@ func follow_state(branch: Dictionary) -> String:
 func _follow_state_of(branch_name: String) -> String:
 	match pending_switch():
 		"return":
-			return "next" if branch_name == _own_stream_branch() else ""
+			return "next" if branch_name == own_stream_branch() else ""
 		"switch":
 			var record := _selection_record()
 			return "next" if str(record.get("follow", "")) == "latest" \
@@ -1480,7 +1491,7 @@ func running_build_label() -> String:
 		return _describe_build(_build_in(_catalog_branch(chosen_branch()).get("builds", []), tag), tag)
 	# The app's own stream, at whatever content it has updated to. Named as its catalog
 	# entry names it when it has one; BuildInfo.version_name is the app build's.
-	for build: Dictionary in _catalog_branch(_own_stream_branch()).get("builds", []):
+	for build: Dictionary in _catalog_branch(own_stream_branch()).get("builds", []):
 		if int(build["content_version"]) == BuildInfo.content_version:
 			return _describe_build(build, str(build["tag"]))
 	return tr("build %d") % BuildInfo.content_version
