@@ -33,7 +33,10 @@ a freshly downloaded one must never target the same filename. A build chosen in
 the launcher (#118, #119) lives in its own `user://launcher_builds/<dir>/content.pck`,
 where `<dir>` is the first 16 hex digits of the SHA-256 of its tag: never a branch
 or tag name. The launch-time sweep removes only directories named that way, never
-through a link, and never anything nested.
+through a link, and never anything nested; it spares the mounted one and those in
+`user://launcher_kept_builds.json` made for this `binary_version`, ten at most
+(#133). Pack-side code only edits that list, and never deletes a build directory
+itself: the running pack is reopened by path for every read, and locked on Windows.
 
 **A staged pack at or below `base_content_version` is stale.** It was superseded
 by a binary update that carries its own, newer content. Mounting it rolls
@@ -107,7 +110,11 @@ never in `CHANGELOG_CACHE_PATH`, which belongs to the app's own stream.
 **Nothing switches builds without saying so first.** The Builds dialog in
 `launcher.gd` only reads the updater until the player confirms a page that says
 what will happen: then `_do_choose()` calls `choose_build()`, or `_do_return()`
-calls `return_to_default()`, and nothing else in the launcher calls either. Before
+calls `return_to_default()`, and nothing else in the launcher calls either. The one
+page that writes without a confirmation is the kept builds' limit (#133):
+`_choose_kept_limit()` calls `set_kept_builds_limit()`, which switches no build,
+removes nothing before the next launch and can be undone until then, and its rows
+wait `_confirm_delay_msec` once the page opens, as a confirm button does. Before
 it promises a download, the confirm page reads the build's manifest through
 `inspect_build()` (an untracked request that changes no state); a build made for
 another app build gets a page whose only action opens its release page, and one the

@@ -120,6 +120,12 @@ var background_stretch: int = 3
 ## release app's own builds are filed under it in the catalog.
 @export var build_catalog_default_branch: String = "main"
 
+## How many builds chosen in Builds stay on the device once the game has switched away from
+## them, so switching back to one needs no download (#133). The least recently used goes
+## first. A player can change it in the Builds dialog, and their choice wins. 0 keeps none.
+## Needs an app built with launcher 2.17.0 or later: an older one removes them at launch.
+@export_range(0, 10) var kept_builds: int = 1
+
 # ---------------------------------------------------------------------------
 @export_group("Theme")
 

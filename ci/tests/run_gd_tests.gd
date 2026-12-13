@@ -47,7 +47,8 @@ func _initialize() -> void:
 
 	# These tests write user://update_state.json, user://changelog.json and
 	# user://content/. Refuse to run over somebody's real data.
-	for path: String in [_bi.STATE_PATH, _us.CHANGELOG_CACHE_PATH, _bi.SELECTION_PATH, _us.CATALOG_CACHE_PATH]:
+	for path: String in [_bi.STATE_PATH, _us.CHANGELOG_CACHE_PATH, _bi.SELECTION_PATH, _us.CATALOG_CACHE_PATH,
+			_bi.KEPT_BUILDS_PATH]:
 		if FileAccess.file_exists(path):
 			print("REFUSING: %s exists. Run with HOME=$(mktemp -d) so user:// is scratch." % path)
 			quit(2)
@@ -70,6 +71,7 @@ func _initialize() -> void:
 	_test_catalog()
 	_test_chosen_check()
 	_test_switching()
+	_test_kept_builds()
 	_test_builds_view()
 	_test_catalog_answers()
 	# The launcher scene needs the tree, which root enters only once _initialize() has
@@ -972,6 +974,9 @@ func _mount_chosen_from_clean(installed: int) -> bool:
 func _wipe_chosen() -> void:
 	_bi.clear_selection()
 	_remove_tree(_bi.BUILDS_DIR)
+	if FileAccess.file_exists(_bi.KEPT_BUILDS_PATH):
+		DirAccess.remove_absolute(_bi.KEPT_BUILDS_PATH)
+	_us._kept = null
 
 
 ## Removes [param path] and everything under it, not following links.
@@ -1302,9 +1307,9 @@ func _start_check() -> int:
 
 
 ## A build's manifest, for app build [param binary], with a content pack for this platform
-## whose checksum is [param sha256].
-func _build_manifest(content: int, binary: int, sha256: String) -> Dictionary:
-	var pack := {"url": DOWNLOADS + "x/content.pck", "sha256": sha256, "size": 10}
+## whose checksum is [param sha256], and whose size is [param size].
+func _build_manifest(content: int, binary: int, sha256: String, size := 10) -> Dictionary:
+	var pack := {"url": DOWNLOADS + "x/content.pck", "sha256": sha256, "size": size}
 	return {"schema": 1, "version_name": "1.%d" % content, "binary_version": binary,
 			"content_version": content, "artifacts": {"content": {_bi.platform_key(): pack}},
 			"changelog": [_entry(content, ["change %d" % content])]}
@@ -1629,7 +1634,7 @@ func _test_switching() -> void:
 	var made := _make_chosen("new")
 	var entry := _cat_build("tag-new", 6)
 	var choice := {"branch": "feature/n", "build": _us._catalog_build(_json(entry), DOWNLOADS), "follow": false, "offer": false}
-	var manifest := _build_manifest(7, _bi.binary_version, made["sha256"])
+	var manifest := _build_manifest(7, _bi.binary_version, made["sha256"], int(made["size"]))
 
 	# What _switch_to() sets up before it asks for the manifest.
 	var begin := func(c: Dictionary) -> int:
@@ -1679,7 +1684,7 @@ func _test_switching() -> void:
 	# Following its branch, chosen from a check's offer.
 	var offer := {"branch": "feature/n", "build": _us._catalog_build(_json(_cat_build("tag-a", 3)), DOWNLOADS), "follow": true, "offer": true}
 	serial = begin.call(offer)
-	_us._settle_choice(serial, _us._generation, offer, _ok(_build_manifest(3, _bi.binary_version, a["sha256"])))
+	_us._settle_choice(serial, _us._generation, offer, _ok(_build_manifest(3, _bi.binary_version, a["sha256"], int(a["size"]))))
 	eq([_bi.read_selection().get("tag"), _bi.read_selection().get("follow")], ["tag-a", "latest"], "switching: from an offer, it follows")
 
 	# Choosing the running build again: put back, under the branch and follow given.
@@ -1728,6 +1733,235 @@ func _test_switching() -> void:
 
 	config.update_repo = saved[0]
 	config.build_catalog_url = saved[1]
+	_us._choice_awaits_restart = false
+	_us._launch_record = {}
+	_wipe_chosen()
+	_mount_chosen_from_clean(5)
+	_us._finish(_us.State.IDLE, "")
+
+
+## An entry of the kept builds' list, as BuildInfo reads it.
+func _kept_entry(dir: String, binary: int) -> Dictionary:
+	return {"dir": dir, "tag": "t-" + dir, "binary_version": binary}
+
+
+## The kept builds' tags, most recently used first, as the updater reads them from the file.
+func _kept_tags() -> Array:
+	_us._kept = null
+	return _us.kept_builds().map(func(entry: Dictionary) -> String: return str(entry["tag"]))
+
+
+## A launch keeps the builds the game switched away from, within the limit, and switching
+## back to one finds its pack on the device instead of downloading it (#133).
+func _test_kept_builds() -> void:
+	var config: LauncherConfig = _bi.config
+	var saved := [config.update_repo, config.build_catalog_url, config.kept_builds]
+	config.update_repo = REPO
+	config.build_catalog_url = "https://example.invalid/catalog.json"
+	config.kept_builds = 1
+	_wipe_chosen()
+
+	# What a launch reads from the list.
+	eq(_bi._kept_build_dirs(), {}, "kept dirs: none without a list")
+	_write_text(_bi.KEPT_BUILDS_PATH, "{")
+	eq(_bi._kept_build_dirs(), {}, "kept dirs: none from a list that is not JSON")
+	_write_text(_bi.KEPT_BUILDS_PATH, JSON.stringify({"builds": "a".repeat(16)}))
+	eq(_bi._kept_build_dirs(), {}, "kept dirs: none from one whose builds are not a list")
+	var entries := [_kept_entry("a".repeat(16), _bi.binary_version), _kept_entry("../" + "b".repeat(13), _bi.binary_version),
+		_kept_entry("C".repeat(16), _bi.binary_version), _kept_entry("d".repeat(16), _bi.binary_version + 1),
+		_kept_entry("e".repeat(16), _bi.binary_version - 1), {"dir": "f".repeat(16)}, "1".repeat(16),
+		_kept_entry("2".repeat(16), _bi.binary_version)]
+	_write_text(_bi.KEPT_BUILDS_PATH, JSON.stringify({"builds": entries}))
+	eq(_bi._kept_build_dirs().keys(), ["a".repeat(16), "2".repeat(16)],
+		"kept dirs: only names the updater gives, of packs made for this app build")
+	var many := []
+	for i in 12:
+		many.append(_kept_entry("%016x" % i, _bi.binary_version))
+	_write_text(_bi.KEPT_BUILDS_PATH, JSON.stringify({"builds": many}))
+	var spared: Dictionary = _bi._kept_build_dirs()
+	eq([spared.size(), spared.has("%016x" % 9), spared.has("%016x" % 10)], [10, true, false],
+		"kept dirs: the first ten at most, whatever the list says")
+
+	# A launch spares the mounted build and those kept, and removes the rest.
+	var a := _make_chosen("a")
+	var b := _make_chosen("b")
+	_make_chosen("c")
+	_write_text(_bi.KEPT_BUILDS_PATH, JSON.stringify({"builds": [_kept_entry(_build_dir("b").get_file(), _bi.binary_version)]}))
+	_bi.write_selection(a)
+	check(_mount_chosen_from_clean(5), "(setup) chosen build a mounted")
+	_bi._sweep_builds_dir()
+	eq([FileAccess.file_exists(a["pack_path"]), FileAccess.file_exists(b["pack_path"]), DirAccess.dir_exists_absolute(_build_dir("c"))],
+		[true, true, false], "sweep: the mounted build and the kept one stay, the rest go")
+
+	# The limit: the player's choice, else the game's, else 1; never past 0..10.
+	_wipe_chosen()
+	eq(_us.kept_builds_limit(), 1, "limit: the game's")
+	config.kept_builds = 3
+	eq(_us.kept_builds_limit(), 3, "limit: whatever the game sets")
+	config.kept_builds = 40
+	eq(_us.kept_builds_limit(), 10, "limit: ten at most")
+	config.kept_builds = -2
+	eq(_us.kept_builds_limit(), 0, "limit: none at least")
+	config.kept_builds = 3
+	_us.set_kept_builds_limit(2)
+	eq(_us.kept_builds_limit(), 2, "limit: the player's choice wins")
+	eq(_kept_tags(), [], "limit: and keeps nothing by itself")
+	_us._kept = null
+	eq(_us.kept_builds_limit(), 2, "limit: the player's choice is kept for the next launch")
+	_write_text(_bi.KEPT_BUILDS_PATH, JSON.stringify({"limit": 99, "builds": []}))
+	_us._kept = null
+	eq(_us.kept_builds_limit(), 10, "limit: a player's choice past ten is ten")
+	check(_us.can_keep_builds(), "can_keep_builds: with a catalog, on a binary that spares kept builds")
+	config.build_catalog_url = ""
+	check(not _us.can_keep_builds(), "can_keep_builds: not where builds cannot be chosen")
+	config.build_catalog_url = "https://example.invalid/catalog.json"
+
+	# What _switch_to() sets up before it asks for the manifest.
+	var begin := func(c: Dictionary) -> int:
+		_us._check_serial += 1
+		_us._busy = true
+		_us._switching = true
+		_us._pending_choice = c
+		_us.pending_kind = "chosen"
+		_us._set_state(_us.State.CHECKING)
+		return _us._check_serial
+	var choose := func(label: String, content: int, made: Dictionary) -> int:
+		var c := {"branch": "feature/" + label, "build": _us._catalog_build(_json(_cat_build("tag-" + label, content)), DOWNLOADS),
+			"follow": false, "offer": false}
+		var serial: int = begin.call(c)
+		return _us._settle_choice(serial, _us._generation, c,
+			_ok(_build_manifest(content, _bi.binary_version, made["sha256"], int(made["size"]))))
+	var launch := func() -> void:
+		_us._choice_awaits_restart = false
+		_mount_chosen_from_clean(5)
+		_bi._sweep_builds_dir()
+		_us._kept = null
+		_us._launch_record = _us._mounted_record()
+
+	# The issue's case: with a limit of 1, A then B then A again downloads A once. Here the
+	# packs are in place as a download leaves them, and a download that is not needed is
+	# one _settle_choice() does not start: it would fail, with no network in this test.
+	_wipe_chosen()
+	config.kept_builds = 1
+	a = _make_chosen("a")
+	_bi.write_selection(a)
+	launch.call()
+	eq(_bi.selected_tag, "tag-a", "A, B, A: A runs")
+	b = _make_chosen("b")
+	eq(choose.call("b", 4, b), _us.State.RESTART_REQUIRED, "A, B, A: B is chosen")
+	eq(_kept_tags(), ["tag-a"], "A, B, A: A, which the game leaves, is kept")
+	launch.call()
+	eq([_bi.selected_tag, FileAccess.file_exists(a["pack_path"])], ["tag-b", true], "A, B, A: B runs, and A is still on the device")
+	var a_entry: Dictionary = _us._catalog_build(_json(_cat_build("tag-a", 3)), DOWNLOADS)
+	check(_us.is_kept(a_entry), "A, B, A: the list says A is kept")
+	eq(_us.build_markers({"name": "feature/a", "builds": [a_entry]}, a_entry, 1), PackedStringArray(["kept"]),
+		"A, B, A: and the dialog marks it")
+	var inspected: Dictionary = _us._inspected(a_entry, _ok(_build_manifest(3, _bi.binary_version, a["sha256"], int(a["size"]))))
+	check(bool(inspected["on_device"]), "A, B, A: its confirmation says it is on the device")
+	eq(choose.call("a", 3, a), _us.State.RESTART_REQUIRED, "A, B, A: A again, with no download")
+	eq(_kept_tags(), ["tag-b"], "A, B, A: B is kept now, and A, about to run, is not")
+	launch.call()
+	eq([_bi.selected_tag, FileAccess.file_exists(b["pack_path"])], ["tag-a", true], "A, B, A: A runs, and B stays")
+
+	# Past the limit, the one used longest ago goes.
+	var c := _make_chosen("c")
+	choose.call("c", 5, c)
+	eq(_kept_tags(), ["tag-a"], "limit 1: leaving A for C keeps A, and drops B")
+	launch.call()
+	eq([_bi.selected_tag, FileAccess.file_exists(a["pack_path"]), DirAccess.dir_exists_absolute(_build_dir("b"))],
+		["tag-c", true, false], "limit 1: the next launch removes B")
+	_us.set_kept_builds_limit(2)
+	b = _make_chosen("b")
+	choose.call("b", 4, b)
+	eq(_kept_tags(), ["tag-c", "tag-a"], "limit 2: the most recently used first")
+	# Two choices before one restart: the first, downloaded, is kept too, behind the running one.
+	var d := _make_chosen("d")
+	choose.call("d", 6, d)
+	eq(_kept_tags(), ["tag-c", "tag-b"], "a second choice before the restart: the running build, then the first choice")
+	# Nothing goes before the next launch, so a limit lowered can be raised again.
+	var tags_now := func() -> Array: return _us.kept_builds().map(func(e: Dictionary) -> String: return str(e["tag"]))
+	_us.set_kept_builds_limit(0)
+	eq([tags_now.call(), _us.kept_builds_size()], [[], 0], "a limit lowered to none: nothing is kept")
+	_us.set_kept_builds_limit(2)
+	eq(tags_now.call(), ["tag-c", "tag-b"], "raised again before the next launch: both are kept after all")
+	eq(_kept_tags(), ["tag-c", "tag-b"], "and the list says so")
+	_us.set_kept_builds_limit(1)
+	eq(_kept_tags(), ["tag-c"], "a lower limit takes the rest off the list at once")
+	launch.call()
+	eq([_bi.selected_tag, FileAccess.file_exists(c["pack_path"]), DirAccess.dir_exists_absolute(_build_dir("a")),
+			DirAccess.dir_exists_absolute(_build_dir("b"))], ["tag-d", true, false, false],
+		"a lower limit: and the next launch frees their space")
+
+	# A kept pack that no longer matches is downloaded again, never used.
+	_write_bytes(c["pack_path"], _zeros(int(c["size"])))
+	_us.pending_artifact = {"sha256": c["sha256"], "size": c["size"]}
+	check(not _us._matches_pending_checksum(c["pack_path"]), "a corrupted kept pack: its checksum does not match")
+	_write_text(c["pack_path"], "cut short")
+	check(not _us._matches_pending_checksum(c["pack_path"]), "a kept pack cut short: neither does its size")
+	# So _settle_choice() downloads it, as it does any build not on the device: the same
+	# download, into the same place (not run here, with no network).
+	_us.pending_artifact = {}
+
+	# The way back keeps what the game leaves, too.
+	eq(_us.return_to_default(), _us.State.RESTART_REQUIRED, "return: the way back")
+	eq(_kept_tags(), ["tag-d"], "return: keeps the build running now")
+	launch.call()
+	eq([_bi.selected_tag, FileAccess.file_exists(d["pack_path"])], ["", true], "return: which stays on the device")
+
+	# A list from another app build, or one whose pack is gone, is tidied as it is read.
+	_write_text(_bi.KEPT_BUILDS_PATH, JSON.stringify({"limit": 1, "builds": [
+		_kept_entry(_build_dir("gone").get_file(), _bi.binary_version),
+		{"dir": _build_dir("d").get_file(), "tag": "tag-d", "binary_version": _bi.binary_version + 1}]}))
+	eq(_kept_tags(), [], "tidy: neither a pack that is gone nor one for another app build is kept")
+	var tidied: Variant = JSON.parse_string(FileAccess.get_file_as_string(_bi.KEPT_BUILDS_PATH))
+	eq([int(tidied["limit"]), tidied["builds"]], [1, []], "tidy: and the file says so, so the next launch frees the space")
+
+	# A game's lower limit, from a content update: the list is cut down as the updater
+	# starts, whether or not the dialog opens, so the next launch frees that space. A size
+	# that is not a number counts as nothing.
+	_wipe_chosen()
+	config.kept_builds = 3
+	var listed := []
+	for label: String in ["x", "y", "z"]:
+		var made := _make_chosen(label)
+		listed.append({"dir": _build_dir(label).get_file(), "tag": "tag-" + label, "binary_version": _bi.binary_version,
+			"size": null if label == "y" else made["size"]})
+	_write_text(_bi.KEPT_BUILDS_PATH, JSON.stringify({"builds": listed}))
+	_us._kept = null
+	eq(_us.kept_builds_size(), int(listed[0]["size"]) + int(listed[2]["size"]), "a size that is not a number counts as nothing")
+	config.kept_builds = 1
+	_us._kept = null
+	_us._ready()
+	var started: Variant = JSON.parse_string(FileAccess.get_file_as_string(_bi.KEPT_BUILDS_PATH))
+	eq((started["builds"] as Array).map(func(e: Dictionary) -> String: return str(e["tag"])), ["tag-x"],
+		"a game's lower limit: the list is cut down as the updater starts")
+	_bi._sweep_builds_dir()
+	eq([DirAccess.dir_exists_absolute(_build_dir("x")), DirAccess.dir_exists_absolute(_build_dir("y"))], [true, false],
+		"a game's lower limit: and the next launch frees the rest")
+
+	# Limit 0: nothing is kept, as before #133.
+	_wipe_chosen()
+	_us.set_kept_builds_limit(0)
+	a = _make_chosen("a")
+	_bi.write_selection(a)
+	launch.call()
+	b = _make_chosen("b")
+	choose.call("b", 4, b)
+	eq(_kept_tags(), [], "limit 0: nothing is kept")
+	launch.call()
+	eq([_bi.selected_tag, DirAccess.dir_exists_absolute(_build_dir("a"))], ["tag-b", false], "limit 0: the next launch removes A")
+	# Chosen, left and chosen again in one session still needs no download: nothing goes
+	# before a launch.
+	a = _make_chosen("a")
+	choose.call("a", 3, a)
+	var c2 := _make_chosen("c")
+	choose.call("c", 5, c2)
+	eq(_kept_tags(), [], "limit 0: two choices before a restart, and nothing is kept")
+	eq(choose.call("a", 3, a), _us.State.RESTART_REQUIRED, "limit 0: chosen, left and chosen again in one session")
+
+	config.update_repo = saved[0]
+	config.build_catalog_url = saved[1]
+	config.kept_builds = saved[2]
 	_us._choice_awaits_restart = false
 	_us._launch_record = {}
 	_wipe_chosen()
@@ -1969,23 +2203,25 @@ func _test_catalog_answers() -> void:
 	# What the confirmation reads from a build's manifest, with nothing changed.
 	var build: Dictionary = _us._catalog_build(_json(_cat_build("x1", 7)), DOWNLOADS)
 	var manifest := _build_manifest(7, _bi.binary_version, "ab".repeat(32))
-	eq(_us._inspected(build, _ok(manifest)), {"ok": true, "refused": false, "size": 10, "app_build": _bi.binary_version, "error": ""},
-		"inspect: its pack's size, for this app build")
+	eq(_us._inspected(build, _ok(manifest)), {"ok": true, "refused": false, "size": 10, "on_device": false,
+		"app_build": _bi.binary_version, "error": ""}, "inspect: its pack's size, for this app build")
 	var other := _build_manifest(7, _bi.binary_version + 1, "ab".repeat(32))
 	_us.manual_download_needed = false
 	_us._manual_download_url = ""
-	eq(_us._inspected(build, _ok(other)), {"ok": true, "refused": false, "size": 0, "app_build": _bi.binary_version + 1, "error": ""},
+	eq(_us._inspected(build, _ok(other)), {"ok": true, "refused": false, "size": 0, "on_device": false,
+		"app_build": _bi.binary_version + 1, "error": ""},
 		"inspect: a build for another app build says which")
 	eq([_us.manual_download_needed, _us._manual_download_url], [false, ""], "inspect: and changes nothing")
-	eq(_us._inspected(build, _http_error(404)), {"ok": false, "refused": true, "size": 0, "app_build": 0,
+	eq(_us._inspected(build, _http_error(404)), {"ok": false, "refused": true, "size": 0, "on_device": false, "app_build": 0,
 		"error": "v1.7 (build 7) has been removed from the releases."}, "inspect: a removed build is refused")
-	eq(_us._inspected(build, _ok("{")), {"ok": false, "refused": true, "size": 0, "app_build": 0, "error": "The update manifest is malformed."},
+	eq(_us._inspected(build, _ok("{")), {"ok": false, "refused": true, "size": 0, "on_device": false, "app_build": 0,
+		"error": "The update manifest is malformed."},
 		"inspect: so is a manifest that cannot be read")
 	var no_pack := _build_manifest(7, _bi.binary_version, "ab".repeat(32))
 	(no_pack["artifacts"] as Dictionary)["content"] = {}
 	eq([_us._inspected(build, _ok(no_pack))["refused"], _us._inspected(build, _ok(_build_manifest(7, _bi.binary_version, "")))["refused"]],
 		[true, true], "inspect: and one with no pack for this platform, or no checksum")
-	eq(_us._inspected(build, _http_error(503)), {"ok": false, "refused": false, "size": 0, "app_build": 0,
+	eq(_us._inspected(build, _http_error(503)), {"ok": false, "refused": false, "size": 0, "on_device": false, "app_build": 0,
 		"error": "The server answered with HTTP 503."}, "inspect: a transfer that failed is not")
 	# The release page is the release the manifest is in, whatever the entry's tag says.
 	var odd: Dictionary = _us._catalog_build(_json({"tag": "..", "manifest_url": DOWNLOADS + "x1/manifest.json",
@@ -3011,8 +3247,9 @@ func _test_builds_dialog() -> void:
 	launcher._go_builds({"page": "branches"})
 	check(launcher._overlay.visible and launcher._builds_showing, "dialog: the branch list opens")
 	eq(launcher._overlay_title.text, "Builds", "dialog: titled")
-	eq(_list_of(launcher), [["main  —  default", true], ["feature/a  —  running", true]],
-		"dialog: the branches, the default first, the running one marked")
+	eq(_list_of(launcher), [["main  —  default", true], ["feature/a  —  running", true],
+		["Kept on this device  —  up to 1 build", true]],
+		"dialog: the branches, the default first, the running one marked; then the builds kept on the device")
 	check(launcher._overlay_body.text.begins_with("Running v1.3 (build 3) from feature/a, pinned to it."),
 		"dialog: says what runs now")
 	eq([launcher._overlay_secondary.visible, launcher._overlay_secondary.text], [true, "Return to default build"],
@@ -3247,7 +3484,8 @@ func _test_builds_dialog() -> void:
 	_us._take_catalog(_catalog({"dev": [_cat_build("d1", 7)], "main": [_cat_build("v6", 6), _cat_build("v5", 5)]}), false)
 	inspection["result"] = {"ok": true, "size": 2048, "app_build": _bi.binary_version, "error": ""}
 	launcher._go_builds({"page": "branches"})
-	eq(_list_of(launcher), [["main  —  default", true], ["dev", true]], "dialog: a branch build lists the catalog's branches only")
+	eq(_list_of(launcher), [["main  —  default", true], ["dev", true], ["Kept on this device  —  up to 1 build", true]],
+		"dialog: a branch build lists the catalog's branches only")
 	check(launcher._overlay_body.text.begins_with(
 		"Running build 5 from feature-old, following its latest build. feature-old is not in the build catalog."),
 		"dialog: and says its own branch runs, gone from the catalog")
@@ -3317,10 +3555,75 @@ func _test_builds_dialog() -> void:
 		"main": [_cat_build("v6", 6), _cat_build("v5", 5), _cat_build("v4", 4), _cat_build("v2", 2)],
 	}), false)
 
+	# The builds kept on the device (#133): the last row of the branch list, and a page.
+	launcher._builds_fetch = {"ok": true, "cached": false, "error": ""}
+	launcher._go_builds({"page": "branches"})
+	var last: int = launcher._overlay_list.get_child_count() - 1
+	(launcher._overlay_list.get_child(last) as Button).pressed.emit()
+	eq(launcher._overlay_title.text, "Kept builds", "kept: a page of its own")
+	check(launcher._overlay_body.text.contains("None is kept now."), "kept: says what is kept now")
+	check(launcher._overlay_body.text.contains("A lower limit frees the space at the next launch. Your saves are not touched."),
+		"kept: and when a lower limit frees space")
+	eq(_list_of(launcher), [["Keep none", true], ["Keep 1 build  —  current", false], ["Keep 2 builds", true],
+		["Keep 3 builds", true], ["Keep 5 builds", true], ["Keep 10 builds", true]], "kept: the limits, the one in force marked")
+	# A double-click on its row: the second click must not land on a limit.
+	launcher._confirm_delay_msec = 500
+	launcher._go_builds({"page": "kept"})
+	var kept_view: Dictionary = launcher._builds_view
+	eq(_list_of(launcher).map(func(r: Array) -> bool: return r[1]), [false, false, false, false, false, false],
+		"kept: no limit can be pressed the moment the page opens")
+	launcher._arm_confirm(kept_view, int(kept_view["arm_token"]))
+	eq(_list_of(launcher).map(func(r: Array) -> bool: return r[1]), [true, false, true, true, true, true],
+		"kept: a moment later they can, but the one in force")
+	launcher._confirm_delay_msec = 0
+	launcher._go_builds({"page": "kept"})
+	eq(launcher.get_viewport().gui_get_focus_owner(), launcher._overlay_list.get_child(1), "kept: focus on the one in force")
+	(launcher._overlay_list.get_child(2) as Button).pressed.emit()
+	eq(_us.kept_builds_limit(), 2, "kept: a press sets the player's limit")
+	eq([launcher._overlay_title.text, _list_of(launcher)[1], _list_of(launcher)[2]],
+		["Kept builds", ["Keep 1 build", true], ["Keep 2 builds  —  current", false]], "kept: and the page says so")
+	eq(launcher.get_viewport().gui_get_focus_owner(), launcher._overlay_list.get_child(2), "kept: focus stays on it")
+	launcher._overlay_secondary.pressed.emit()
+	eq(launcher._overlay_title.text, "Builds", "kept: Back goes to the branch list")
+	last = launcher._overlay_list.get_child_count() - 1
+	eq(launcher.get_viewport().gui_get_focus_owner(), launcher._overlay_list.get_child(last), "kept: onto its row")
+	eq(_list_of(launcher)[last], ["Kept on this device  —  up to 2 builds", true], "kept: which reads the new limit")
+	# A limit the game set that the dialog does not offer is listed in its place; a build
+	# kept is counted, with the space it takes.
+	_us.set_kept_builds_limit(0)
+	eq(_list_of(launcher)[last][0], "Kept on this device  —  up to 2 builds", "(setup) the row as it was said")
+	launcher._go_builds({"page": "branches"})
+	eq(_list_of(launcher)[last][0], "Kept on this device  —  none", "kept: none")
+	DirAccess.remove_absolute(_bi.KEPT_BUILDS_PATH)
+	var kept_pack := _make_chosen("k")
+	_write_text(_bi.KEPT_BUILDS_PATH, JSON.stringify({"builds": [{"dir": _build_dir("k").get_file(), "tag": "tag-k",
+		"binary_version": _bi.binary_version, "size": 2048}]}))
+	_us._kept = null
+	config.kept_builds = 4
+	launcher._go_builds({"page": "kept"})
+	eq(_list_of(launcher).map(func(r: Array) -> String: return r[0]), ["Keep none", "Keep 1 build", "Keep 2 builds",
+		"Keep 3 builds", "Keep 4 builds  —  current", "Keep 5 builds", "Keep 10 builds"], "kept: the game's 4, among the others")
+	check(launcher._overlay_body.text.contains("Kept now: 1 build, 2.0 KB."), "kept: what is kept now, and its size")
+	config.kept_builds = 1
+	DirAccess.remove_absolute(_bi.KEPT_BUILDS_PATH)
+	_remove_tree(str(kept_pack["pack_path"]).get_base_dir())
+	_us._kept = null
+	# A build on the device already: checked, and downloaded only should the check fail.
+	var read_before: Dictionary = inspection["result"]
+	inspection["result"] = {"ok": true, "refused": false, "size": 2048, "on_device": true,
+		"app_build": _bi.binary_version, "error": ""}
+	var near: Dictionary = _us.catalog_branches[1]["builds"][0]
+	launcher._go_builds({"page": "confirm", "kind": "pin", "branch": "feature/a", "build": near, "row": str(near["tag"])})
+	check(launcher._overlay_body.text.contains("It is on this device already: it is checked, then the game restarts to run it. Should the check fail, it is downloaded again."),
+		"kept: a build on the device says so before the switch")
+	check(not launcher._overlay_body.text.contains("is downloaded and checked"), "kept: and not that it is downloaded")
+	inspection["result"] = read_before
+
 	# Nothing to list.
 	launcher._builds_fetch = {"ok": false, "cached": false, "error": "The build catalog was not found."}
 	launcher._go_builds({"page": "branches"})
-	eq(launcher._overlay_list.get_child_count(), 0, "dialog: no catalog, no branches")
+	eq(_list_of(launcher), [["Kept on this device  —  up to 1 build", true]],
+		"dialog: no catalog, no branches; the builds kept on the device still")
 	check(launcher._overlay_body.text.begins_with("The list of builds could not be loaded: The build catalog was not found."),
 		"dialog: and says why")
 	launcher._unhandled_input(cancel)

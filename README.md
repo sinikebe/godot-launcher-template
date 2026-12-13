@@ -385,6 +385,7 @@ each time the launcher opens.
 | `show_update_bar` | The status line and its buttons along the bottom. Off hides them, not the version stamp, and a check on launch still runs, so turn `check_on_launch` off with it, unless your own screens read `UpdateService` |
 | `build_catalog_url` | Where your game publishes its build catalog: a JSON list of builds by branch. Set, the bar gets a **Builds** button, where testers switch the app to another branch's build or an older one, on an app built with launcher 2.11.0 or later. Empty, the default, means no button. The button sits on the update bar, so `show_update_bar` must be on. See [Choosing a build](docs/UPDATES.md#choosing-a-build) before you turn it on: it lets a release app run unreleased builds |
 | `build_catalog_default_branch` | The branch **Builds** calls default and **Return to default build** follows, `main` by default, on a [branch build](docs/UPDATES.md#trying-a-change-on-a-device-before-it-ships) too. A release app's own builds are filed under it |
+| `kept_builds` | How many builds chosen in **Builds** stay on the device once the game switches away from them, so switching back needs no download: 1 by default, 0 to 10, across all branches. Players can change it in the dialog, and their choice wins. Needs an app built with launcher 2.17.0 or later. See [Keeping builds on the device](docs/UPDATES.md#keeping-builds-on-the-device) |
 
 What a player sees, with `check_on_launch` on: the bar checks each time the
 launcher opens. A content update reads *Content update available*; **Download
@@ -412,7 +413,9 @@ the default branch first. A branch opens on its builds, newest first: **Follow t
 latest** takes each new build there as an update, and picking a build pins the
 game to it. Either asks first, saying what is downloaded and, for a build older
 than the app, that it may not read newer saves. The switch downloads and
-verifies like an update, then restarts. A pinned build's bar says what it is
+verifies like an update, then restarts; the last build the game left, or as many
+as `kept_builds` says, stays on the device, so switching back to it needs no
+download, only a check. A pinned build's bar says what it is
 pinned to, and what is newer on its branch, and offers nothing; **Return to default build**, in the same
 dialog, follows the default branch again, from a branch build too. The version stamp leads with
 `chosen <branch> · <tag>` while a chosen build runs.
