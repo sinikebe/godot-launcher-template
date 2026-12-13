@@ -24,16 +24,35 @@ binary itself and never a pack shadowing it. Converting it to `load()` silently
 breaks update detection.
 
 **Config loads after the mount.** `_load_config()` runs after
-`_mount_staged_content()` so a content update can ship a new title or
-background. Never reorder these.
+`_mount_selected_build()` / `_mount_staged_content()` so a content update can ship
+a new title or background. Never reorder these.
 
 **Packs are stored per version.** `user://content/content-<n>.pck`. A pack
 mounted by this process stays locked for the life of the process on Windows, so
-a freshly downloaded one must never target the same filename.
+a freshly downloaded one must never target the same filename. A build chosen in
+the launcher (#118, #119) lives in its own `user://builds/<dir>/`, named by the
+updater and never after a branch or tag.
 
 **A staged pack at or below `base_content_version` is stale.** It was superseded
 by a binary update that carries its own, newer content. Mounting it rolls
-content backwards. Discard and sweep.
+content backwards. Discard and sweep. The one exception is a build the tester
+chose by hand (`user://build_selection.json`): that may be older, and from
+another stream, because choosing it is the point.
+
+**A chosen build must match the binary.** `_mount_selected_build()` refuses one
+whose `binary_version` differs from the installed app's: a pack carries no project
+settings, so it would run against settings and autoloads it was not built for. It
+also refuses one outside `user://builds/`, without a tag, or without a size and
+checksum that match. An ordinary update staged after the choice ends it (the
+record holds a fingerprint of `update_state.json`). That is the way back that
+works even from a chosen build older than choosing.
+
+**A chosen build sees only its own files.** Godot cannot unmount the app's built-in
+content, so in an exported game `BuildInfo` mounts a pack of `PCKPacker` removal
+entries for every built-in file the chosen build lacks (#120 is the same overlay
+for ordinary updates). On Android a removed file is still reachable by path,
+through the APK's raw asset, so code that probes for an optional file asks
+`BuildInfo.active_build_has()`, by name, as the hooks probe in `launcher.gd` does.
 
 **Nothing is installed without a checksum match.** Every download is hashed and
 compared against the manifest's `sha256`. An artifact with no checksum is
