@@ -156,6 +156,10 @@ var _overlay_primary: Button
 var _overlay_secondary: Button
 ## %DialogRow, the button each row of a dialog's list is made from, or null.
 var _row_template: Button = null
+## The connections made in the editor from %DialogRow, or from inside it, to nodes
+## outside it: [path in the row, signal, callable, flags]. duplicate() cannot carry
+## those over once the template is out of the tree, so each row is given them.
+var _row_connections: Array = []
 ## What is wrong with the screen, as logged. See _screen_problem().
 var _screen_problems := PackedStringArray()
 ## The SCREEN_HOOKS the screen has, and that take what the launcher passes them.
@@ -276,15 +280,16 @@ func _ready() -> void:
 	_inspector = UpdateService.inspect_build
 	_version_label.text = BuildInfo.display_version()
 
-	# A part pressed while a dialog is open does nothing: a screen's own %Dialog need
-	# not cover the screen, and arrow keys can leave one (#124).
+	# A part pressed while a dialog is open, or on the way into the game, does nothing:
+	# a screen's own %Dialog need not cover the screen, arrow keys can leave one
+	# (#124), and a button's shortcut reaches it through Play's veil.
 	if _play_button != null:
-		_play_button.pressed.connect(_unless_dialog_open.bind(_on_play_pressed))
+		_play_button.pressed.connect(_unless_busy.bind(_on_play_pressed))
 	if _quit_button != null:
-		_quit_button.pressed.connect(_unless_dialog_open.bind(_on_quit_pressed))
-	_notes_button.pressed.connect(_unless_dialog_open.bind(_show_history))
-	_builds_button.pressed.connect(_unless_dialog_open.bind(_show_builds))
-	_update_button.pressed.connect(_unless_dialog_open.bind(_on_update_pressed))
+		_quit_button.pressed.connect(_unless_busy.bind(_on_quit_pressed))
+	_notes_button.pressed.connect(_unless_busy.bind(_show_history))
+	_builds_button.pressed.connect(_unless_busy.bind(_show_builds))
+	_update_button.pressed.connect(_unless_busy.bind(_on_update_pressed))
 	_overlay_primary.pressed.connect(_on_overlay_primary)
 	_overlay_secondary.pressed.connect(_on_overlay_secondary)
 	# The launcher's own size is the screen's: _fit_overlay() measures against it.
@@ -551,7 +556,6 @@ func _instantiate_screen(path: String) -> Control:
 ## Everything else on the screen is the screen's own business.
 func _take_parts() -> void:
 	_check_screen_version()
-	_check_screen_hooks()
 	_play_button = _part(_screen, "PlayButton")
 	_quit_button = _part(_screen, "QuitButton")
 	_update_bar = _part_or_stand_in(_screen, "UpdateBar", Control)
@@ -562,6 +566,8 @@ func _take_parts() -> void:
 	_progress = _part_or_stand_in(_screen, "UpdateProgress", ProgressBar)
 	_version_label = _part_or_stand_in(_screen, "VersionLabel", Label)
 	_take_dialog()
+	# Once the dialog is known: it is what two of them are passed.
+	_check_screen_hooks()
 
 
 ## The dialog's parts, from the screen's own %Dialog when it has all it needs, or
@@ -595,6 +601,7 @@ func _take_dialog() -> void:
 	# the list is where a screen's author sees it in the editor.
 	_row_template = _part(_screen, "DialogRow")
 	if _row_template != null:
+		_note_row_connections(_row_template)
 		_row_template.get_parent().remove_child(_row_template)
 		_row_template.unique_name_in_owner = false
 		_detached.append(_row_template)
@@ -620,6 +627,23 @@ func _add_default_dialog() -> Control:
 	dialog.theme = look
 	layer.add_child(dialog)
 	return dialog
+
+
+## Takes [member _row_connections] off [param template], while it is still in the
+## tree. Left on it, each duplicate() would log an error for every one, failing to
+## find a path to a node outside the template.
+func _note_row_connections(template: Node) -> void:
+	var nodes: Array[Node] = [template]
+	nodes.append_array(template.find_children("*", "", true, false))
+	for node in nodes:
+		for found: Dictionary in node.get_signal_list():
+			for connection: Dictionary in node.get_signal_connection_list(found.name):
+				var target := (connection.callable as Callable).get_object() as Node
+				if connection.flags & CONNECT_PERSIST and target != null \
+						and target != template and not template.is_ancestor_of(target):
+					_row_connections.append([template.get_path_to(node), found.name, connection.callable, connection.flags])
+	for connection: Array in _row_connections:
+		template.get_node(connection[0]).disconnect(connection[1], connection[2])
 
 
 ## The node in [param root] named [param part_name] and marked Access as Unique
@@ -689,13 +713,35 @@ func _check_screen_hooks() -> void:
 		var hook: String = method.name
 		if not SCREEN_HOOKS.has(hook) or _screen_hooks.has(hook):
 			continue
-		var passed := 0 if (SCREEN_HOOKS[hook] as String).ends_with("()") else 1
+		var passed: Array = []
+		if not (SCREEN_HOOKS[hook] as String).ends_with("()"):
+			passed.append(self if hook == "_launcher_ready" else _overlay)
 		var most: int = method.args.size()
 		var least: int = most - method.default_args.size()
-		var takes: bool = passed >= least and (passed <= most or method.flags & METHOD_FLAG_VARARG)
+		var takes: bool = passed.size() >= least and (passed.size() <= most or method.flags & METHOD_FLAG_VARARG)
+		for i in mini(passed.size(), most):
+			takes = takes and _takes(method.args[i], passed[i])
 		_screen_hooks[hook] = takes
 		if not takes:
 			_screen_problem("%s() on the screen does not take what the launcher passes it, so the launcher does not call it: declare it as func %s. See docs/SCREEN.md." % [hook, SCREEN_HOOKS[hook]])
+
+
+## Whether an argument declared as [param arg], from a method list, takes [param value].
+func _takes(arg: Dictionary, value: Object) -> bool:
+	if int(arg.type) == TYPE_NIL:
+		return true
+	if int(arg.type) != TYPE_OBJECT:
+		return false
+	var wanted := String(arg.class_name)
+	if wanted.is_empty() or value.is_class(wanted):
+		return true
+	# A class of a script: by its class_name, or by its path when preloaded.
+	var script := value.get_script() as Script
+	while script != null:
+		if wanted in [String(script.get_global_name()), script.resource_path]:
+			return true
+		script = script.get_base_script()
+	return false
 
 
 ## Whether the screen has [param hook], one of SCREEN_HOOKS, for the launcher to call.
@@ -737,9 +783,10 @@ func _run_screen_method(method: String, args: Array, finished: Array, then: Call
 		then.call()
 
 
-## Runs [param action] for a part of the screen pressed, unless a dialog is open.
-func _unless_dialog_open(action: Callable) -> void:
-	if not _overlay_open:
+## Runs [param action] for a part of the screen pressed, unless a dialog is open or
+## Play is on its way into the game.
+func _unless_busy(action: Callable) -> void:
+	if not _overlay_open and not _leaving:
 		action.call()
 
 
@@ -1656,6 +1703,10 @@ func _new_list_row() -> Button:
 	if _row_template != null:
 		var row := _row_template.duplicate() as Button
 		row.visible = true
+		for connection: Array in _row_connections:
+			var node := row.get_node_or_null(connection[0])
+			if node != null and not node.is_connected(connection[1], connection[2]):
+				node.connect(connection[1], connection[2], connection[3])
 		return row
 	var button := Button.new()
 	button.alignment = HORIZONTAL_ALIGNMENT_LEFT

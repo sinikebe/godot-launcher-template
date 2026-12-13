@@ -2072,15 +2072,23 @@ func _launcher_leaving() -> void:
 	calls.append("leaving")
 	await get_tree().create_timer(0.1, true, false, true).timeout
 	calls.append("left")
+func _on_row_pressed() -> void:
+	calls.append("row pressed")
 """
 
-# Hooks that cannot take what the launcher passes them, and a screen that frees two
+# Hooks that cannot take what the launcher passes them -- one too few arguments, one
+# too many, one of a class the dialog is not -- beside one typed as it may be, and a
+# screen that frees two
 # of its parts as it starts: one itself, one with what holds it.
 const ODD_SCREEN_SCRIPT := """extends Control
 func _ready() -> void:
 	%StatusLabel.queue_free()
 	%QuitButton.get_parent().queue_free()
+func _launcher_ready(_launcher: Control) -> void:
+	pass
 func _launcher_dialog_opening() -> void:
+	pass
+func _launcher_dialog_closing(_dialog: PanelContainer) -> void:
 	pass
 func _launcher_leaving(_why: String) -> void:
 	pass
@@ -2159,6 +2167,7 @@ text = "row"
 unique_name_in_owner = true
 [node name="DialogPrimary" type="Button" parent="Dialog/DialogFrame/Box"]
 unique_name_in_owner = true
+[connection signal="pressed" from="Dialog/DialogFrame/Box/DialogScroll/Content/DialogList/DialogRow" to="." method="_on_row_pressed"]
 """
 
 # What can go wrong: no version, a part of the wrong class, a part named twice, and a
@@ -2318,6 +2327,8 @@ func _test_game_screen() -> void:
 	eq(rows.map(func(row: Button) -> String: return row.text), ["A", "B"], "game screen: one row per item, and no template among them")
 	check(rows.all(func(row: Button) -> bool: return row.has_method("made_from_template") and row.visible), "game screen: each a copy of the template, script and all")
 	check(rows[1].disabled and rows[0].mouse_filter == Control.MOUSE_FILTER_PASS, "game screen: filled in as any row is")
+	check(rows.all(func(row: Button) -> bool: return row.is_connected("pressed", Callable(screen, "_on_row_pressed"))),
+		"game screen: each connected as the template was in the editor, to the screen outside it")
 	launcher._fill_overlay_list([])
 
 	# A dialog opens with the screen's animation, and stays on screen, closed, while
@@ -2395,6 +2406,8 @@ func _test_game_screen() -> void:
 	var veil: Control = launcher.get_viewport().gui_get_focus_owner()
 	check(veil != null and veil.get_script() == launcher.LauncherVeil and veil.get_parent() is CanvasLayer and veil.mouse_filter == Control.MOUSE_FILTER_STOP
 		and veil.color.a == 0.0, "game screen: while it leaves, a clear veil takes the mouse and the keyboard")
+	launcher._notes_button.pressed.emit()
+	check(not launcher._overlay_open, "game screen: and a part pressed meanwhile, as by its shortcut, does nothing")
 	check(await _wait_until(func() -> bool: return not launcher._leaving, 3000), "(premise) the scene change failed, leaving the launcher usable")
 	var leaving: int = screen.calls.find("leaving")
 	check(leaving >= 0 and screen.calls.find("left") > leaving, "game screen: Play waits for _launcher_leaving()")
@@ -2454,10 +2467,13 @@ func _test_game_screen() -> void:
 	launcher._refresh_update_ui()
 	check(_has_problem(launcher, "_launcher_dialog_opening() on the screen does not take what the launcher passes it")
 		and _has_problem(launcher, "_launcher_leaving() on the screen"), "game screen: methods it cannot call are reported")
+	check(_has_problem(launcher, "_launcher_dialog_closing() on the screen"), "game screen: one typed as a class the dialog is not, too")
+	check(launcher._screen_has("_launcher_ready") and not _has_problem(launcher, "_launcher_ready()"),
+		"game screen: one typed as a class the launcher is, called")
 	launcher._show_overlay("Title", "Body", "OK", Callable(launcher, "_hide_overlay"), "", Callable())
 	launcher._hide_overlay()
-	check(not launcher._screen_has("_launcher_dialog_opening") and not launcher._screen_has("_launcher_leaving"),
-		"game screen: and not called, which would only log an error")
+	check(not launcher._screen_has("_launcher_dialog_opening") and not launcher._screen_has("_launcher_leaving")
+		and not launcher._screen_has("_launcher_dialog_closing"), "game screen: and not called, which would only log an error")
 	_close_launcher(launcher)
 
 	for path: String in ["user://ci_screen_scriptless.tscn", "user://ci_screen_node2d.tscn"]:

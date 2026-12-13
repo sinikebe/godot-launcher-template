@@ -55,12 +55,15 @@ func _run() -> void:
 	await create_timer(DIALOG_OPENING_MSEC / 1000.0, true, false, true).timeout
 	var view := Rect2(Vector2.ZERO, launcher.get_viewport().get_visible_rect().size)
 	var scroll: Control = launcher.get("_overlay_scroll")
-	if scroll.size.y < 1.0:
+	if not scroll.is_inside_tree():
+		problems.append("%Dialog has no %DialogScroll, so a dialog with more text than fits puts its buttons outside the window: see %DialogScroll in docs/SCREEN.md.")
+	elif scroll.size.y < 1.0:
 		problems.append("%DialogScroll has no height, so a dialog shows none of its text: see its row in docs/SCREEN.md.")
-	for part: String in ["_overlay_primary", "_overlay_secondary"]:
-		var button: Control = launcher.get(part)
-		if not view.encloses(button.get_global_rect().grow(-0.5)):
-			problems.append("%%%s is outside the window when a dialog has more text than fits: see %%DialogScroll in docs/SCREEN.md." % ("DialogPrimary" if part == "_overlay_primary" else "DialogSecondary"))
+	else:
+		for part: String in ["_overlay_primary", "_overlay_secondary"]:
+			var button: Control = launcher.get(part)
+			if not view.encloses(button.get_global_rect().grow(-0.5)):
+				problems.append("%%%s is outside the window when a dialog has more text than fits: see %%DialogScroll in docs/SCREEN.md." % ("DialogPrimary" if part == "_overlay_primary" else "DialogSecondary"))
 
 	launcher.call("_on_overlay_primary")
 	var wait_msec: int = launcher.get("DIALOG_CLOSING_WAIT_MSEC") + 500
