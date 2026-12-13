@@ -104,6 +104,19 @@ nothing may write `update_state.json` after it in the same switch, or the next
 launch drops the choice. A chosen build's changelog is cached beside its pack,
 never in `CHANGELOG_CACHE_PATH`, which belongs to the app's own stream.
 
+**Nothing switches builds without saying so first.** The Builds dialog in
+`launcher.gd` only reads the updater until the player confirms a page that says
+what will happen: then `_do_choose()` calls `choose_build()`, or `_do_return()`
+calls `return_to_default()`, and nothing else in the launcher calls either. The
+confirmation says whether anything is downloaded, and for a build older than
+`base_content_version` that saves may not read and that a build from before
+choosing has no Builds button. Its state lives in `_builds_view`, so a language
+change says the same page again without fetching; `_builds_serial` keeps a catalog
+fetched for an earlier opening from filling a later one. Back goes up one page, as
+the dialog's own Back does, and closes it from the branch list. Why a chosen build
+could not be started (`BuildInfo.selection_error`) is said once per run, through
+`take_selection_error()`, not each time the launcher opens.
+
 **Busy is never a dead end.** While `UpdateService.is_busy()`, the update
 button reads Cancel and calls `cancel()`, and Back on the launcher's screen does
 the same while the quit is on (#25). `cancel()` stops the transfer with

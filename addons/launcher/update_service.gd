@@ -112,6 +112,9 @@ var _launch_record: Dictionary = {}
 ## Where open_releases_page() goes instead of this app's own stream, when the last check
 ## or switch found a build that needs another app build.
 var _manual_download_url := ""
+## True once take_selection_error() has handed over BuildInfo's reason, so the launcher,
+## which opens again each time the game returns to it, says it only once.
+var _selection_error_taken := false
 var _active_request: HTTPRequest = null
 ## Counts checks, so the deadline set for one cannot end the next.
 var _check_serial := 0
@@ -274,6 +277,16 @@ func chosen_follows_latest() -> bool:
 	if not record.is_empty():
 		return str(record.get("follow", "")) == "latest"
 	return "selection_follows_latest" in BuildInfo and bool(BuildInfo.get("selection_follows_latest"))
+
+
+## Why the build chosen for this launch could not be started, the first time this is
+## asked; "" after that, and when there was nothing wrong. BuildInfo dropped the choice,
+## so the app's own stream runs instead.
+func take_selection_error() -> String:
+	if _selection_error_taken or not "selection_error" in BuildInfo:
+		return ""
+	_selection_error_taken = true
+	return str(BuildInfo.get("selection_error"))
 
 
 ## The choice record, or {} when there is none or this binary cannot read one.
@@ -1137,6 +1150,173 @@ func _describe_build(build: Dictionary, tag: String) -> String:
 	if version_name.is_empty():
 		return tr("build %d") % int(build["content_version"])
 	return tr("v%s (build %d)") % [version_name, int(build["content_version"])]
+
+
+# The Builds dialog's view of the catalog. Here rather than in the launcher so the tests
+# reach it.
+
+## Whether a choice of build is running or recorded, and no return from it is due
+## already: whether there is one to return from.
+func has_choice() -> bool:
+	if pending_switch() == "return":
+		return false
+	return not chosen_tag().is_empty() or not _selection_record().is_empty()
+
+
+## What the restart that is due will do: "switch" to a build chosen this session,
+## "return" to the app's own stream, or "" when it is for an ordinary update, or
+## none is due.
+func pending_switch() -> String:
+	if not _choice_awaits_restart:
+		return ""
+	return "switch" if not _selection_record().is_empty() else "return"
+
+
+## Whether [param build], of the catalog branch [param branch], is the one running now.
+## With nothing chosen, the app's own stream is running, at its content version.
+func is_running_build(branch: Dictionary, build: Dictionary) -> bool:
+	var tag := chosen_tag()
+	if not tag.is_empty():
+		return str(build.get("tag", "")) == tag
+	return bool(branch.get("own", false)) and int(build.get("content_version", -1)) == BuildInfo.content_version
+
+
+## Whether [param branch] is what the app keeps to now: the chosen build's branch, or
+## with nothing chosen, its own stream.
+func is_running_branch(branch: Dictionary) -> bool:
+	if chosen_tag().is_empty():
+		return bool(branch.get("own", false))
+	return str(branch.get("name", "")) == chosen_branch()
+
+
+## Whether [param build] is older than the content this app was installed with. Below
+## it, a build may come from before builds could be chosen, and have no way back of
+## its own but the update it offers.
+func is_older_than_app(build: Dictionary) -> bool:
+	var base := BuildInfo.content_version
+	if "base_content_version" in BuildInfo:
+		base = int(BuildInfo.get("base_content_version"))
+	return int(build.get("content_version", 0)) < base
+
+
+## [param build] as the Builds dialog lists it: "v<name> (build <n>)  ·  <date>", with its
+## tag when another of [param builds] would read the same.
+func build_label(build: Dictionary, builds: Array) -> String:
+	var label := _describe_build(build, str(build.get("tag", "")))
+	var alike := 0
+	for other: Dictionary in builds:
+		if _describe_build(other, str(other.get("tag", ""))) == label:
+			alike += 1
+	if alike > 1:
+		label += " (%s)" % str(build.get("tag", ""))
+	var date := str(build.get("released_at", "")).left(10)
+	return label if date.is_empty() else "%s  ·  %s" % [label, date]
+
+
+## Whether following the newest build of [param branch] is how the app continues now:
+## with nothing chosen, on its own stream; otherwise on the running build's branch, when
+## that follows rather than pins.
+func is_following(branch: Dictionary) -> bool:
+	if chosen_tag().is_empty():
+		return bool(branch.get("own", false))
+	return chosen_follows_latest() and str(branch.get("name", "")) == chosen_branch()
+
+
+## Whether [param build] is running now, pinned: choosing it pinned again changes nothing.
+func is_pinned_build(branch: Dictionary, build: Dictionary) -> bool:
+	return not chosen_tag().is_empty() and not chosen_follows_latest() \
+		and str(branch.get("name", "")) == chosen_branch() and is_running_build(branch, build)
+
+
+## The tag of the build chosen this session that the next launch mounts, or "".
+func next_launch_tag() -> String:
+	if pending_switch() != "switch":
+		return ""
+	return str(_selection_record().get("tag", ""))
+
+
+## The build chosen this session that the next launch mounts, as the Builds dialog names
+## it, or "".
+func next_launch_label() -> String:
+	var tag := next_launch_tag()
+	if tag.is_empty():
+		return ""
+	var record := _selection_record()
+	return tr("%s from %s") % [_describe_build(record, tag), str(record.get("branch", ""))]
+
+
+## How the Builds dialog shows following the newest build of [param branch]: "current"
+## when that is how the app goes on now, with no restart due to change it; "next" when
+## the restart due makes it so; or "". Either way, choosing it again changes nothing.
+func follow_state(branch: Dictionary) -> String:
+	match pending_switch():
+		"return":
+			return "next" if bool(branch.get("own", false)) else ""
+		"switch":
+			var record := _selection_record()
+			return "next" if str(record.get("follow", "")) == "latest" \
+				and str(record.get("branch", "")) == str(branch.get("name", "")) else ""
+	return "current" if is_following(branch) else ""
+
+
+## As follow_state(), for pinning [param build] of [param branch].
+func pinned_state(branch: Dictionary, build: Dictionary) -> String:
+	match pending_switch():
+		"return":
+			return ""
+		"switch":
+			var record := _selection_record()
+			return "next" if str(record.get("follow", "")) != "latest" \
+				and str(record.get("branch", "")) == str(branch.get("name", "")) \
+				and str(record.get("tag", "")) == str(build.get("tag", "")) else ""
+	return "current" if is_pinned_build(branch, build) else ""
+
+
+## Whether the running chosen build's branch is still in [member catalog_branches]. True
+## with nothing chosen: the app's own stream is always listed.
+func running_branch_listed() -> bool:
+	return chosen_tag().is_empty() or not _catalog_branch(chosen_branch()).is_empty()
+
+
+## The catalog branch of the build that pending_kind "chosen" offers, or "".
+func pending_branch() -> String:
+	return str(_pending_choice.get("branch", "")) if pending_kind == "chosen" else ""
+
+
+## [param build], a catalog entry, as the player knows it: "v<name> (build <n>)".
+func build_name(build: Dictionary) -> String:
+	return _describe_build(build, str(build.get("tag", "")))
+
+
+## What the Builds dialog marks [param build] with, the [param index]th of [param branch]'s
+## builds, newest first.
+func build_markers(branch: Dictionary, build: Dictionary, index: int) -> PackedStringArray:
+	var marks := PackedStringArray()
+	if is_running_build(branch, build):
+		marks.append(tr("running"))
+		if is_pinned_build(branch, build):
+			marks.append(tr("pinned"))
+	var next := next_launch_tag()
+	if not next.is_empty() and next != chosen_tag() and str(build.get("tag", "")) == next:
+		marks.append(tr("after restart"))
+	if index == 0:
+		marks.append(tr("latest"))
+	return marks
+
+
+## The build running now, as the Builds dialog names it.
+func running_build_label() -> String:
+	var tag := chosen_tag()
+	if not tag.is_empty():
+		return _describe_build(_build_in(_catalog_branch(chosen_branch()).get("builds", []), tag), tag)
+	# The app's own stream, at whatever content it has updated to. Named as its catalog
+	# entry names it when it has one; BuildInfo.version_name is the app build's.
+	for branch: Dictionary in catalog_branches:
+		if bool(branch.get("own", false)):
+			for build: Dictionary in branch["builds"]:
+				if int(build["content_version"]) == BuildInfo.content_version:
+					return _describe_build(build, str(build["tag"]))
+	return tr("build %d") % BuildInfo.content_version
 
 
 func _catalog_branch(name: String) -> Dictionary:

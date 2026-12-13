@@ -43,6 +43,11 @@ const HISTORY_VIEW_HEIGHT := 300.0
 ## lines of text on a screen 720 pixels tall.
 const OVERLAY_MARGIN := 24.0
 
+## How wide the dialog grows while it shows a list, as the Builds dialog does, so a
+## build's name, date and marks fit on one line -- where the screen has the room, with
+## OVERLAY_MARGIN either side. A game's own window settings may leave it less.
+const OVERLAY_LIST_WIDTH := 560.0
+
 ## What [method register_translations] accepts inside a folder: gettext catalogs,
 ## and the .translation files Godot imports from a CSV.
 const CATALOG_EXTENSIONS: PackedStringArray = ["po", "mo", "translation"]
@@ -69,6 +74,7 @@ static var _registered_catalogs: Dictionary = {}
 @onready var _status_label: Label = %StatusLabel
 @onready var _update_button: Button = %UpdateButton
 @onready var _notes_button: Button = %NotesButton
+@onready var _builds_button: Button = %BuildsButton
 @onready var _progress: ProgressBar = %UpdateProgress
 
 @onready var _overlay: Control = %UpdateOverlay
@@ -78,6 +84,7 @@ static var _registered_catalogs: Dictionary = {}
 @onready var _overlay_title: Label = %OverlayTitle
 @onready var _overlay_scroll: ScrollContainer = %OverlayScroll
 @onready var _overlay_body: Label = %OverlayBody
+@onready var _overlay_list: VBoxContainer = %OverlayList
 @onready var _overlay_primary: Button = %OverlayPrimary
 @onready var _overlay_secondary: Button = %OverlaySecondary
 
@@ -98,6 +105,11 @@ var _laying_out := false
 var _overlay_action: Callable = Callable()
 ## Shows the open overlay again from scratch, so a language change can re-say it.
 var _overlay_resay: Callable = Callable()
+## What the overlay's secondary button does instead of closing it, and what Back does.
+## Set after _show_overlay(), which clears them: only the Builds dialog uses them, to
+## move between its pages.
+var _overlay_secondary_action: Callable = Callable()
+var _overlay_back: Callable = Callable()
 ## The open overlay's own cap on its text's height, or 0 for none. The screen
 ## caps it as well; see _fit_overlay().
 var _overlay_text_cap := 0.0
@@ -108,6 +120,25 @@ var _resaying := false
 ## retranslate -- and a language change can arrive earlier than that, from the
 ## game's own hook calling TranslationServer.set_locale().
 var _screen_built := false
+
+## Where the Builds dialog is: {page: "fetching", "branches", "builds" or "confirm",
+## branch, build, kind}. Kept so a language change can say the same page again.
+var _builds_view: Dictionary = {}
+## What UpdateService.fetch_catalog() said when the dialog opened.
+var _builds_fetch: Dictionary = {}
+## Numbers each opening of the Builds dialog, so a catalog fetched for an earlier one
+## never fills a later one.
+var _builds_serial := 0
+## True while the overlay shows the Builds dialog.
+var _builds_showing := false
+## The dialog's width from the scene, which a list widens.
+var _overlay_width := 0.0
+## Why the build chosen for this launch could not be started, kept to say it again in
+## another language.
+var _selection_error := ""
+## The place in the overlay's list that had focus before the same page was said again
+## in another language, or -1.
+var _kept_list_focus := -1
 ## The game's hooks object, held for as long as the launcher is up so that
 ## signals it connected to its own methods keep working.
 var _hooks: Object = null
@@ -137,12 +168,14 @@ func _ready() -> void:
 
 	_overlay.hide()
 	_progress.hide()
+	_overlay_width = _overlay_dialog.custom_minimum_size.x
 	_version_label.text = BuildInfo.display_version()
 
 	_notes_button.pressed.connect(_show_history)
+	_builds_button.pressed.connect(_show_builds)
 	_update_button.pressed.connect(_on_update_pressed)
 	_overlay_primary.pressed.connect(_on_overlay_primary)
-	_overlay_secondary.pressed.connect(_hide_overlay)
+	_overlay_secondary.pressed.connect(_on_overlay_secondary)
 	_overlay.resized.connect(_fit_overlay)
 	# The dialog's own panel is its frame, so the text area draws none of its
 	# own, whatever a game's theme gives ScrollContainer. Margins there would also
@@ -166,6 +199,13 @@ func _ready() -> void:
 	if _first_button != null:
 		_first_button.grab_focus()
 	_apply_layout.call_deferred()
+
+	# Said once per run: a tester who chose a build must not take the default build
+	# they are looking at for the one they chose. After the menu's focus, which the
+	# dialog takes for itself.
+	_selection_error = UpdateService.take_selection_error()
+	if not _selection_error.is_empty():
+		_explain_selection_error()
 
 	# Not when an update has already got past checking. The launcher opens again
 	# each time a game returns to it, and a check from RESTART_REQUIRED compares
@@ -199,7 +239,11 @@ func _notification(what: int) -> void:
 		# In the tree, not just visible: a launcher kept hidden beside the game
 		# can hold a dialog the player cannot see, which must not eat their Back.
 		if _overlay.is_visible_in_tree():
-			_hide_overlay()
+			# A page of the Builds dialog goes back to the one before; any other closes.
+			if _overlay_back.is_valid():
+				_overlay_back.call()
+			else:
+				_hide_overlay()
 			_hold_quit_for_this_back()
 		elif get_tree().quit_on_go_back and _update_button.is_visible_in_tree() and UpdateService.is_busy():
 			# Back would quit: a check or download under way is stopped first, as the
@@ -629,6 +673,11 @@ func _refresh_update_ui() -> void:
 	# ci/make_pot.py find them all by reading the scripts alone, with no list of
 	# scene properties to keep in step.
 	_notes_button.text = tr("What's new")
+	# Only where the game publishes a catalog and this app build can mount what is
+	# chosen from it. Shown while busy too: switching stops a check or download first,
+	# and a button that came and went with every check would only confuse.
+	_builds_button.visible = UpdateService.can_choose_builds()
+	_builds_button.text = tr("Builds")
 
 	if UpdateService.is_busy():
 		# Never a disabled button with no way out: busy, it stops the check or
@@ -680,6 +729,8 @@ func _say_update_prompt() -> void:
 	var is_binary := UpdateService.state == UpdateService.State.BINARY_READY
 	var size := _format_bytes(int(UpdateService.pending_artifact.get("size", 0)))
 	var summary := (tr("New app build · %s") if is_binary else tr("Content update · %s")) % size
+	if not UpdateService.pending_branch().is_empty():
+		summary = tr("Build on %s · %s") % [UpdateService.pending_branch(), size]
 
 	_show_overlay(
 		tr("What's new in v%s") % UpdateService.manifest.get("version_name", "?"),
@@ -694,12 +745,20 @@ func _do_apply() -> void:
 
 
 func _prompt_restart() -> void:
+	var title := tr("Update ready")
 	var body := tr("The update is downloaded. The game needs to restart to finish applying it.")
+	match UpdateService.pending_switch():
+		"switch":
+			title = tr("Build ready")
+			body = tr("%s is downloaded. The game needs to restart to run it.") % UpdateService.next_launch_label()
+		"return":
+			title = tr("Back to the default build")
+			body = tr("The game runs its default build again once it restarts.")
 	if OS.has_feature("editor"):
 		# The separator stays out of the msgid: a translator should not have to
 		# carry leading newlines through their file to keep the layout.
 		body += "\n\n" + tr("Running from the editor: stop and play the project again.")
-	_show_overlay(tr("Update ready"), body, tr("Restart now"), Callable(self, "_do_restart"),
+	_show_overlay(title, body, tr("Restart now"), Callable(self, "_do_restart"),
 		tr("Later"), _prompt_restart)
 
 
@@ -714,6 +773,227 @@ func _explain_manual_restart() -> void:
 		tr("Restart needed"),
 		tr("Close the game and open it again to finish the update."),
 		tr("OK"), Callable(self, "_hide_overlay"), "", _explain_manual_restart)
+
+
+# ---------------------------------------------------------------------------
+# Builds
+# ---------------------------------------------------------------------------
+
+## Opens the Builds dialog, where a tester switches the build this app runs to another
+## from the game's build catalog: another branch's, or an older one (#118, #119).
+## Fetches the catalog each time it opens, so the list is current; offline,
+## UpdateService falls back to the copy it kept.
+func _show_builds() -> void:
+	_builds_serial += 1
+	var serial := _builds_serial
+	_builds_fetch = {}
+	_builds_view = {"page": "fetching"}
+	_say_builds()
+	var fetched: Dictionary = await UpdateService.fetch_catalog()
+	# Closed, or opened again, while the catalog was on its way.
+	if serial != _builds_serial or not _builds_showing:
+		return
+	_builds_fetch = fetched
+	_go_builds({"page": "branches"})
+
+
+## Says the Builds dialog's current page: on opening, on each move between pages, and
+## again on a language change.
+func _say_builds() -> void:
+	match str(_builds_view.get("page", "")):
+		"fetching":
+			_show_overlay(tr("Builds"), tr("Loading the list of builds…"), tr("Close"),
+				Callable(self, "_hide_overlay"), "", _say_builds)
+		"branches":
+			_say_branches()
+		"builds":
+			_say_branch_builds()
+		"confirm":
+			_say_confirm()
+	_builds_showing = true
+
+
+func _go_builds(view: Dictionary) -> void:
+	_builds_view = view
+	_say_builds()
+
+
+## The catalog's branches, the app's own first, and what is running now.
+func _say_branches() -> void:
+	var lines := PackedStringArray()
+	var listed := bool(_builds_fetch.get("ok", false))
+	var error := str(_builds_fetch.get("error", ""))
+	if not listed:
+		lines.append(tr("The list of builds could not be loaded: %s") % error)
+	elif bool(_builds_fetch.get("cached", false)):
+		lines.append(tr("Showing the list from the last time it loaded. It could not be refreshed: %s") % error)
+	lines.append(_running_text(listed))
+	var items: Array = []
+	if listed:
+		for branch: Dictionary in UpdateService.catalog_branches:
+			var marks := PackedStringArray()
+			if bool(branch.get("own", false)):
+				marks.append(tr("default"))
+			if UpdateService.is_running_branch(branch):
+				marks.append(tr("running"))
+			items.append({
+				"text": _with_marks(str(branch["name"]), marks),
+				"action": _go_builds.bind({"page": "builds", "branch": str(branch["name"])}),
+			})
+	var can_return := UpdateService.has_choice()
+	_show_overlay(tr("Builds"), "\n\n".join(lines), tr("Close"), Callable(self, "_hide_overlay"),
+		tr("Return to default build") if can_return else "", _say_builds)
+	if can_return:
+		_overlay_secondary_action = _go_builds.bind({"page": "confirm", "kind": "return"})
+	_fill_overlay_list(items)
+
+
+## What runs now, and what a restart that is due will change.
+func _running_text(listed: bool) -> String:
+	var running := UpdateService.running_build_label()
+	var text := ""
+	if UpdateService.chosen_tag().is_empty():
+		text = tr("Running %s, the default build.") % running
+	elif UpdateService.chosen_follows_latest():
+		text = tr("Running %s from %s, following its latest build.") % [running, UpdateService.chosen_branch()]
+	else:
+		text = tr("Running %s from %s, pinned to it.") % [running, UpdateService.chosen_branch()]
+	if listed and not UpdateService.running_branch_listed():
+		text += " " + tr("%s is no longer in the build catalog.") % UpdateService.chosen_branch()
+	match UpdateService.pending_switch():
+		"switch":
+			text += "\n" + tr("After a restart: %s.") % UpdateService.next_launch_label()
+		"return":
+			text += "\n" + tr("After a restart: the default build.")
+	return text
+
+
+## One branch's builds, newest first, after the choice to follow whichever is newest.
+func _say_branch_builds() -> void:
+	var branch_name := str(_builds_view.get("branch", ""))
+	var branch := _listed_branch(branch_name)
+	var builds: Array = branch.get("builds", [])
+	var own := bool(branch.get("own", false))
+	var lines := PackedStringArray()
+	if own:
+		lines.append(tr("The builds this app updates to by itself."))
+	if builds.is_empty():
+		# The app's own stream is listed whether or not the catalog has it, and following
+		# it still takes the app's own updates.
+		lines.append(tr("The catalog lists no builds here.") if own else tr("Nothing is published here yet."))
+	else:
+		lines.append(tr("Following the latest takes each new build as an update. Choosing a build pins the game to it."))
+	var items: Array = []
+	if own or not builds.is_empty():
+		var state := UpdateService.follow_state(branch)
+		var marks := PackedStringArray()
+		if state == "current":
+			marks.append(tr("current"))
+		elif state == "next":
+			marks.append(tr("after restart"))
+		items.append({
+			"text": _with_marks(tr("Follow the latest on %s") % branch_name, marks),
+			"disabled": not state.is_empty(),
+			"action": _go_builds.bind(
+				{"page": "confirm", "kind": "return"} if own
+				else {"page": "confirm", "kind": "follow", "branch": branch_name, "build": builds[0]}),
+		})
+	for index in builds.size():
+		var build: Dictionary = builds[index]
+		items.append({
+			"text": _with_marks(UpdateService.build_label(build, builds),
+				UpdateService.build_markers(branch, build, index)),
+			"disabled": not UpdateService.pinned_state(branch, build).is_empty(),
+			"action": _go_builds.bind({"page": "confirm", "kind": "pin", "branch": branch_name, "build": build}),
+		})
+	_show_overlay(branch_name, "\n\n".join(lines), tr("Close"), Callable(self, "_hide_overlay"),
+		tr("Back"), _say_builds)
+	_overlay_secondary_action = _go_builds.bind({"page": "branches"})
+	_overlay_back = _overlay_secondary_action
+	_fill_overlay_list(items)
+
+
+## What a switch, or a return to the default build, will do, before it does it.
+func _say_confirm() -> void:
+	var kind := str(_builds_view.get("kind", ""))
+	var lines := PackedStringArray()
+	var title := ""
+	var action := Callable()
+	var back := {"page": "branches"}
+	if kind == "return":
+		title = tr("Return to the default build?")
+		lines.append(tr("The game goes back to the builds this app updates to by itself, and takes their updates again."))
+		if not UpdateService.chosen_tag().is_empty():
+			lines.append(tr("It restarts to finish. Your saves are not touched."))
+		action = Callable(self, "_do_return")
+	else:
+		var branch_name := str(_builds_view.get("branch", ""))
+		var build: Dictionary = _builds_view.get("build", {})
+		var build_name := UpdateService.build_name(build)
+		back = {"page": "builds", "branch": branch_name}
+		if kind == "follow":
+			title = tr("Follow %s?") % branch_name
+			lines.append(tr("The game runs %s, the latest build on %s, and each update check offers the newest one there.") % [build_name, branch_name])
+		else:
+			title = tr("Switch to %s?") % build_name
+			lines.append(tr("The game runs this build until you choose another. Update checks only say when a newer one is out."))
+		if str(build.get("tag", "")) == UpdateService.chosen_tag():
+			lines.append(tr("It is running already, so nothing is downloaded."))
+		else:
+			lines.append(tr("Its content is downloaded and checked, then the game restarts to run it."))
+		if UpdateService.is_older_than_app(build):
+			lines.append(tr("This build is older than the one this app was installed with. Your saves are not touched, but it may not read saves that a newer build made."))
+			lines.append(tr("A build that old may have no Builds button. Then the way back is the update it offers."))
+		else:
+			lines.append(tr("Your saves are not touched."))
+		action = _do_choose.bind(branch_name, build, kind == "follow")
+	if UpdateService.is_busy():
+		lines.append(tr("The update check or download under way stops first."))
+	_show_overlay(title, "\n\n".join(lines),
+		tr("Return") if kind == "return" else tr("Switch"), action, tr("Back"), _say_builds)
+	_overlay_secondary_action = _go_builds.bind(back)
+	_overlay_back = _overlay_secondary_action
+
+
+func _do_choose(branch: String, build: Dictionary, follow: bool) -> void:
+	if UpdateService.is_busy():
+		UpdateService.cancel()
+	await UpdateService.choose_build(branch, build, follow)
+	# A build made for another app build cannot be switched to in the app; its release
+	# page is the way to it. Unless the player has opened something else meanwhile.
+	if UpdateService.state == UpdateService.State.UNAVAILABLE \
+			and UpdateService.manual_download_needed and not _overlay.visible:
+		_say_other_app_build()
+
+
+func _say_other_app_build() -> void:
+	_show_overlay(tr("Another app build needed"), UpdateService.last_error,
+		tr("Open release page"), Callable(UpdateService, "open_releases_page"),
+		tr("Close"), _say_other_app_build)
+
+
+func _explain_selection_error() -> void:
+	_show_overlay(tr("Chosen build not started"),
+		tr("The build chosen in Builds could not be started, so the default build runs instead.")
+			+ "\n\n" + _selection_error,
+		tr("OK"), Callable(self, "_hide_overlay"), "", _explain_selection_error)
+
+
+func _do_return() -> void:
+	if UpdateService.is_busy():
+		UpdateService.cancel()
+	await UpdateService.return_to_default()
+
+
+func _listed_branch(branch_name: String) -> Dictionary:
+	for branch: Dictionary in UpdateService.catalog_branches:
+		if str(branch["name"]) == branch_name:
+			return branch
+	return {}
+
+
+func _with_marks(text: String, marks: PackedStringArray) -> String:
+	return text if marks.is_empty() else "%s  —  %s" % [text, ", ".join(marks)]
 
 
 # ---------------------------------------------------------------------------
@@ -755,6 +1035,14 @@ func _show_overlay(title: String, body: String, primary_text: String,
 	_overlay_action = primary_action
 	_overlay_secondary.text = secondary_text
 	_overlay_secondary.visible = not secondary_text.is_empty()
+	_overlay_secondary_action = Callable()
+	_overlay_back = Callable()
+	_builds_showing = false
+	_kept_list_focus = -1
+	var focused := get_viewport().gui_get_focus_owner()
+	if _resaying and focused != null and focused.get_parent() == _overlay_list:
+		_kept_list_focus = focused.get_index()
+	_fill_overlay_list([])
 	_overlay_text_cap = scroll_height
 	_fit_overlay()
 	_overlay.show()
@@ -815,6 +1103,10 @@ func _hide_overlay() -> void:
 	_overlay.hide()
 	_overlay_action = Callable()
 	_overlay_resay = Callable()
+	_overlay_secondary_action = Callable()
+	_overlay_back = Callable()
+	_builds_showing = false
+	_fill_overlay_list([])
 	if _first_button != null:
 		_first_button.grab_focus()
 
@@ -824,6 +1116,54 @@ func _on_overlay_primary() -> void:
 	_hide_overlay()
 	if action.is_valid():
 		action.call()
+
+
+## The secondary button closes the overlay, unless the page set something else for it.
+## That action keeps the overlay open: it moves to another page of the same dialog.
+func _on_overlay_secondary() -> void:
+	if _overlay_secondary_action.is_valid():
+		_overlay_secondary_action.call()
+	else:
+		_hide_overlay()
+
+
+## Fills the overlay's list, under its text, with a button for each of [param items]:
+## {text, action, disabled}. Empty hides the list. Focus goes to the first button that
+## can be pressed -- or, saying the same page again in another language, stays on the
+## one it was on.
+func _fill_overlay_list(items: Array) -> void:
+	for child in _overlay_list.get_children():
+		# Out of the tree at once, so the dialog is measured without it this frame.
+		_overlay_list.remove_child(child)
+		child.queue_free()
+	for item: Dictionary in items:
+		var button := Button.new()
+		button.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		button.text = str(item["text"])
+		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		button.disabled = bool(item.get("disabled", false))
+		button.add_theme_font_size_override("font_size", 17)
+		var action: Callable = item.get("action", Callable())
+		if action.is_valid():
+			button.pressed.connect(action)
+		_overlay_list.add_child(button)
+	_overlay_list.visible = not items.is_empty()
+	var width := _overlay_width
+	if not items.is_empty():
+		width = maxf(width, minf(OVERLAY_LIST_WIDTH, _overlay.size.x - 2.0 * OVERLAY_MARGIN))
+	_overlay_dialog.custom_minimum_size.x = width
+	if items.is_empty():
+		return
+	if _kept_list_focus >= 0 and _kept_list_focus < _overlay_list.get_child_count():
+		(_overlay_list.get_child(_kept_list_focus) as Button).grab_focus()
+		return
+	if _resaying:
+		return
+	for button: Button in _overlay_list.get_children():
+		if not button.disabled:
+			button.grab_focus()
+			return
 
 
 func _format_bytes(count: int) -> String:
