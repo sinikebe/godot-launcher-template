@@ -309,11 +309,22 @@ A screen copied from 2.14.0 keeps the colours and sizes fixed on its own nodes,
 but its dialog is still the launcher's `default_dialog.tscn`, which no longer
 fixes them, and its script puts `theme_override` on its root as it is. Where
 your theme sets `Label`'s colour or size, the dialog's title and text take
-them. Copy the start of `_ready()` and `_follow_game_theme()` from
-`addons/launcher/screen/default_screen.gd` into your screen's script, or define
-`OverlayTitle` and `OverlayBody` in your theme. Keeping clear of the bar is
-`_keep_clear_of_bar()` in that script, called from `_apply_layout()`; copy it
-too if your screen has the default's layout.
+them. Define `OverlayTitle` and `OverlayBody` in your theme, or bring the
+script up to date:
+
+- If you never changed `launcher_screen.gd`, copy
+  `addons/launcher/screen/default_screen.gd` over it.
+- Otherwise, copy into it from `default_screen.gd`: the `_game_theme` and
+  `_restyle_queued` variables, the theme lines at the start of `_ready()`, and
+  `_queue_follow_game_theme()` and `_follow_game_theme()`. In
+  `_follow_game_theme()`, call the launcher's function rather than copying it,
+  so its list of styles stays current:
+  `theme = preload("res://addons/launcher/screen/default_screen.gd").with_look_variations(_game_theme)`.
+
+To keep a screen with the default's layout clear of the bar as well, copy
+`_keep_clear_of_bar()` and `_shift_up()`, the call to `_keep_clear_of_bar()` at
+the end of `_apply_layout()`, and the end of `_ready()` from
+`resized.connect(_apply_layout)` on.
 
 ### Version 1 (launcher 2.14.0)
 
