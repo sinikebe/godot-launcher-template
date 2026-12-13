@@ -33,15 +33,15 @@ msgstr ""
 msgid "     <- installed"
 msgstr ""
 
-#: addons/launcher/launcher.gd:1385
+#: addons/launcher/launcher.gd:1386
 msgid "%.1f KB"
 msgstr ""
 
-#: addons/launcher/launcher.gd:1386
+#: addons/launcher/launcher.gd:1387
 msgid "%.1f MB"
 msgstr ""
 
-#: addons/launcher/launcher.gd:1383
+#: addons/launcher/launcher.gd:1384
 msgid "%d B"
 msgstr ""
 
