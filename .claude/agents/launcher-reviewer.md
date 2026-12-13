@@ -104,6 +104,32 @@ nothing may write `update_state.json` after it in the same switch, or the next
 launch drops the choice. A chosen build's changelog is cached beside its pack,
 never in `CHANGELOG_CACHE_PATH`, which belongs to the app's own stream.
 
+**Nothing switches builds without saying so first.** The Builds dialog in
+`launcher.gd` only reads the updater until the player confirms a page that says
+what will happen: then `_do_choose()` calls `choose_build()`, or `_do_return()`
+calls `return_to_default()`, and nothing else in the launcher calls either. Before
+it promises a download, the confirm page reads the build's manifest through
+`inspect_build()` (an untracked request that changes no state); a build made for
+another app build gets a page whose only action opens its release page, and one the
+manifest otherwise rules out a page with only Back, never a choose button. The
+confirm button stays disabled until the manifest has answered and the page has been
+up for `_confirm_delay_msec`, since the second click of a double-click on a row
+lands where that button is; `_on_overlay_primary()` ignores a disabled button. When
+the answer turns the page into the release-page one, that page waits its own delay
+(`_delay_confirm()`, with a token so the first timer cannot end it). The
+page warns when the build is older than the running one (saves it may not read) or
+older than `base_content_version` (no Builds button), and a return when the default
+build is older than the running one. Its state
+lives in `_builds_view`, so a language change or the manifest's answer says the
+same page again without fetching, and an answer for a page the player has left is
+dropped; `_builds_serial` keeps a catalog fetched for an earlier opening from
+filling a later one, and the updater's `_catalog_kept_serial` keeps an older fetch
+from overwriting a newer catalog. Back and `ui_cancel` (Escape) go up one page, and
+close it from the branch list, with focus back on what had it before the dialog
+opened. Why a chosen build could not be started (`BuildInfo.selection_error`) is
+said once per run, through `take_selection_error()`, not each time the launcher
+opens.
+
 **Busy is never a dead end.** While `UpdateService.is_busy()`, the update
 button reads Cancel and calls `cancel()`, and Back on the launcher's screen does
 the same while the quit is on (#25). `cancel()` stops the transfer with

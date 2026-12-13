@@ -127,6 +127,95 @@ To keep it from reaching players, keep the CI step *Check launcher code still
 runs on older binaries* passing; `ci/check_binary_skew.py` lists what it cannot
 follow.
 
+### There is no Builds button
+
+The button shows only when all of these hold:
+
+- `build_catalog_url` is set in `launcher_config.tres`.
+- The installed app was built with launcher 2.11.0 or later. Mounting a chosen
+  build, and the config field itself, are the app's, so a content update cannot
+  add them: ship a `binary_version` bump.
+- The updater is on and can check: `update_repo` is set and is not the
+  template's own.
+- `show_update_bar` is on. The button sits on the bar.
+
+A build older than choosing has no button either. Its update offer is the way
+back ([The way back](UPDATES.md#the-way-back)).
+
+### The bar says "Pinned to …"
+
+Not an error. A build chosen by picking it in **Builds** stays put: the check
+only says what is newer on its branch. To move, open **Builds** and pick
+**Follow the latest**, another build, or **Return to default build**.
+
+### The bar says "… is no longer in the build catalog."
+
+The branch of the running chosen build was removed from the catalog. It keeps
+running, offline too, but nothing on that branch can be offered. Open **Builds**
+and choose **Return to default build**, or another branch.
+
+### The bar says "… needs app build N, and this is app build M."
+
+The build was made for another `binary_version`, and a content pack runs only on
+the app build it was made for. The button reads **Open releases page**, which
+leads to that build's release. On Android a branch's app is a separate app, and
+an older APK never installs over a newer one.
+
+### The bar says "… has been removed from the releases."
+
+The catalog lists a build whose release, or its content pack, is gone. Nothing
+was changed. Remove the build from the catalog, or publish its release again.
+
+### The Builds dialog says "Build not available"
+
+The dialog read the build's manifest before offering it, and the switch would
+fail: the line under the title says why. It is one of the messages in this
+section, or one of these: "No content pack published for …" (the release has
+no pack for this platform), "The manifest is missing a checksum for this
+download.", "The update manifest is malformed.", or "This build is too old to
+understand the update feed." (its manifest is a newer schema than this launcher
+reads).
+Nothing was changed. A connection problem is not this: then the dialog says
+"This build could not be checked" and still offers the switch, which tries again.
+
+### The bar says "The build catalog was not found." or "The build catalog is malformed."
+
+The app fetched `build_catalog_url` and got a 404, or a file that is not a
+catalog ([the format](UPDATES.md#the-catalog)). "This build is too old to
+understand the build catalog." means its `schema` is newer than this launcher
+reads. While offline, or while the catalog is broken, the dialog shows the last
+copy it loaded and says so.
+
+### A build is missing from the Builds dialog
+
+The catalog lists it, but its `manifest_url` is not a release download of
+`update_repo` -- `https://github.com/<update_repo>/releases/download/<tag>/<file>`
+-- so the launcher left it out. So does an entry with no `tag`, `manifest_url` or
+`content_version`, and a second entry with the same tag on one branch. A catalog served from
+`raw.githubusercontent.com` can also be up to five minutes old.
+
+### The launcher says "Chosen build not started"
+
+The build chosen in **Builds** could not be mounted, so the default build runs,
+and the record of the choice is gone. The reason follows the message:
+
+- "The chosen build's content pack is missing.", "… is truncated or
+  unreadable." or "… does not match its checksum.": something changed the file
+  under `user://launcher_builds/`. Choose the build again.
+- "The chosen build was made for app build N, and this is app build M.": the
+  record names a build for another app build.
+- "The chosen build does not ship …, which this app starts from.": the build
+  lacks the project's main scene or one of its autoload scripts, which a build
+  for the same app build should never do. Check how it was exported.
+- "The chosen build's content pack failed to mount.": Godot refused the pack,
+  though its checksum matched. Choose the build again; if it fails again, the
+  pack itself is broken.
+- "The chosen build's record …": `user://build_selection.json` was edited or
+  damaged. Choose the build again.
+
+Taking an ordinary update, or installing a newer app build, also ends a choice,
+but on purpose, and says nothing.
+
 ---
 
 ## Builds

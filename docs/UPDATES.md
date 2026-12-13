@@ -40,7 +40,9 @@ It is monotonic, moves on every merge, and needs no bookkeeping.
    downloaded) are checked again; a pack that no longer matches is discarded, not
    mounted. Hashing costs about 2 ms per MB on a desktop, so it is cheap next to
    starting the engine. State written before `sha256` was recorded has nothing to
-   compare and mounts as before.
+   compare and mounts as before. A build a tester chose in the launcher's
+   **Builds** dialog comes before all of this, and mounts instead: see
+   [Choosing a build](#choosing-a-build).
 3. The main scene loads, already seeing the pack's content. Before the
    launcher builds its screen it runs `_launcher_opening()` from the game's
    `res://launcher_hooks.gd`, when there is one. That file ships in the pack
@@ -641,6 +643,140 @@ Versions stay monotonic as long as the branch only moves forward: `content_versi
 is `git rev-list --count HEAD`, so merging into the branch always raises it.
 Resetting or force-pushing the branch can lower it, and a build will then refuse
 to "update" backwards.
+
+## Choosing a build
+
+A game can let testers switch the installed app to another build: the newest on
+a feature branch, or an older release to see when something broke. The launcher
+shows a **Builds** button for it once the game publishes a **build catalog** and
+sets `build_catalog_url` to it.
+
+### What turning it on means
+
+**It lets the release app run unreleased builds.** A branch build keeps
+unreleased work off players' devices by being a separate app (see
+[above](#trying-a-change-on-a-device-before-it-ships)). With a catalog set, the
+app players have can choose any build the catalog lists, so that guarantee
+becomes your choice. Turn it on for an app only testers have, or list only
+builds you are happy for anyone to run. The version stamp leads with
+`chosen <branch> · <tag>` while a chosen build runs, so a screenshot says which
+build it came from.
+
+**It needs a new app build.** Mounting a chosen build is the installed app's
+job, so the button appears only on an app built with launcher 2.11.0 or later.
+After syncing the launcher, ship a `binary_version` bump; installations from
+before it keep working as they are, with no button.
+
+**What can be switched to:** any listed build for the same `binary_version` as
+the installed app, newer or older, on any branch. A build for another app build
+cannot be switched to in the app: the launcher says which app build it needs and
+offers that build's release page. On Android a branch's app is another app, and
+an older APK never installs over a newer one.
+
+### The catalog
+
+The catalog is a JSON file your game publishes, wherever it likes; the
+template's pipeline does not write one. A raw file on a branch of your
+repository works:
+
+```json
+{
+  "schema": 1,
+  "branches": {
+    "main": [
+      {
+        "tag": "v0.1.0+112",
+        "manifest_url": "https://github.com/owner/game/releases/download/v0.1.0%2B112/manifest.json",
+        "content_version": 112,
+        "version_name": "0.1.0",
+        "released_at": "2026-12-01T10:00:00Z"
+      }
+    ],
+    "feature/new-enemies": [
+      {
+        "tag": "feature-new-enemies-3",
+        "manifest_url": "https://github.com/owner/game/releases/download/feature-new-enemies-3/manifest.json",
+        "content_version": 118
+      }
+    ]
+  }
+}
+```
+
+- **Each branch lists its builds newest first.** The key is shown as it is, and
+  is never part of a path, so a name with a slash is fine.
+- **Each build needs `tag`, `manifest_url` and `content_version`.**
+  `version_name` and `released_at` are shown when given; other keys are ignored.
+- **A build is its tag.** Give every build its own release: a branch whose newest
+  entry keeps the same tag is never offered as newer, so the template's rolling
+  `branch-<name>` prerelease, replaced on every push, cannot be followed this way.
+  Keep a build's release published for as long as the catalog lists it.
+- **The trust root does not move.** `manifest_url` must be a release download of
+  `update_repo`: `https://github.com/<update_repo>/releases/download/`, then the
+  tag and the file, escaped as the pipeline escapes them (`+` as `%2B`). An entry
+  pointing anywhere else is left out. The manifest and the content pack are then
+  fetched and checked against their `sha256` exactly as an update is.
+- **The app's own builds** are under its branch's name for a branch build, and
+  under `build_catalog_default_branch` (`main` by default) for a release app.
+  They are listed first, and listed even when the catalog has no such key:
+  following them is how a tester gets back.
+
+The launcher fetches the catalog each time the dialog opens, adding a query to
+get past caches, and keeps the last copy in `user://launcher_catalog.json` for
+when it is offline. A file served from `raw.githubusercontent.com` can still be
+up to five minutes old: that cache ignores the query.
+
+### Following and pinning
+
+In the dialog a branch opens on its builds. **Follow the latest** switches to
+its newest build, and from then on each update check offers the build at the top
+of that branch, as an update with its own notes. Picking a build **pins** the
+game to it: checks still run, but only say what is newer (*Pinned to … · latest
+is …*) and offer nothing. An update on its own never moves a chosen build
+backwards or sideways; only a tester's choice does.
+
+Before anything changes, the dialog reads the build's manifest and says how
+much will be downloaded. A build the manifest rules out (removed from the
+releases, no content pack for this platform, made for another app build) is not
+offered. For a build older than the one running, or than the one the app was
+installed with, it says the build may not read saves a newer build made, and a
+return to a default build older than the one running says the same. Its button
+stays off for half a second once the page opens, so a double-click on a row
+cannot confirm a page nobody read. Saves are never touched. The switch downloads and verifies
+the build's content pack into
+`user://launcher_builds/<first 16 hex digits of sha256(tag)>/`, records the
+choice in `user://build_selection.json` once the pack is in place, and asks to
+restart. Choosing the build that is already running only changes whether it
+follows or is pinned.
+
+A chosen build runs its own files, nearly. Godot cannot unmount what the app
+ships, so in an exported game the files the app ships and the chosen build does
+not are hidden, with three limits:
+
+- **On Android** a hidden file can still be opened by its path.
+- **A folder** whose every file was hidden is still listed, empty.
+- **An encrypted pack** is mounted without hiding anything, since its file table
+  cannot be read.
+
+So code of your own that looks for an optional file by its path should ask
+`BuildInfo.active_build_has(path)`, which answers from the chosen build's own
+file table, as the launcher does for `launcher_hooks.gd`. With nothing chosen it
+answers whether `res://` has the file.
+
+A chosen build must ship the main scene and every autoload script, and its pack
+must still match the size and checksum it was downloaded with. When it cannot be
+started, the default build runs instead and the launcher says why, once.
+
+### The way back
+
+- **Return to default build**, in the dialog, ends the choice. Following the
+  app's own branch is the same thing.
+- **An ordinary update ends it too.** A choice is dropped once the app stages an
+  update from its own stream, or is updated to a newer app build. That is the way
+  back from a build older than this feature, which has no **Builds** button: its
+  own update offer, once the app's stream has a build newer than it.
+- **A branch removed from the catalog** keeps running, offline too; its bar says
+  so, and the dialog offers the way back.
 
 ## Testing the update path
 
