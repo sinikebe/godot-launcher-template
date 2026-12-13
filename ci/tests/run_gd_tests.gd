@@ -47,7 +47,7 @@ func _initialize() -> void:
 
 	# These tests write user://update_state.json, user://changelog.json and
 	# user://content/. Refuse to run over somebody's real data.
-	for path: String in [_bi.STATE_PATH, _us.CHANGELOG_CACHE_PATH, _bi.SELECTION_PATH]:
+	for path: String in [_bi.STATE_PATH, _us.CHANGELOG_CACHE_PATH, _bi.SELECTION_PATH, _us.CATALOG_CACHE_PATH]:
 		if FileAccess.file_exists(path):
 			print("REFUSING: %s exists. Run with HOME=$(mktemp -d) so user:// is scratch." % path)
 			quit(2)
@@ -67,6 +67,9 @@ func _initialize() -> void:
 	_test_pack_reader()
 	_test_chosen_build()
 	_test_start_files()
+	_test_catalog()
+	_test_chosen_check()
+	_test_switching()
 	# Last: it hides files from this process's res://, which nothing after it may need.
 	_test_removal_pack()
 	_cleanup()
@@ -1231,6 +1234,445 @@ func _test_start_files() -> void:
 	ProjectSettings.set_setting("application/run/main_scene", main_scene)
 
 
+# ---------------------------------------------------------------------------
+# UpdateService: choosing a build (#118, #119)
+# ---------------------------------------------------------------------------
+
+const REPO := "owner/game"
+const DOWNLOADS := "https://github.com/owner/game/releases/download/"
+
+
+## [param value] as it comes back from JSON, numbers as floats.
+func _json(value: Variant) -> Variant:
+	return JSON.parse_string(JSON.stringify(value))
+
+
+func _cat_build(tag: String, content: int, version_name := "") -> Dictionary:
+	return {"tag": tag, "content_version": content, "released_at": "2026-12-01T00:00:00Z",
+			"version_name": version_name if version_name != "" else "1.%d" % content,
+			"manifest_url": DOWNLOADS + tag + "/manifest.json", "notes": "ignored"}
+
+
+func _catalog(branches: Dictionary) -> Dictionary:
+	return _json({"schema": 1, "branches": branches})
+
+
+func _tags(branch: Dictionary) -> Array:
+	return (branch["builds"] as Array).map(func(b: Dictionary) -> String: return b["tag"])
+
+
+func _names(parsed: Dictionary) -> Array:
+	return (parsed["branches"] as Array).map(func(b: Dictionary) -> String: return b["name"])
+
+
+func _ok(data: Variant) -> Dictionary:
+	var body: String = data if data is String else JSON.stringify(data)
+	return {"ok": true, "code": 200, "body": body.to_utf8_buffer(), "error": ""}
+
+
+func _http_error(code: int) -> Dictionary:
+	return {"ok": false, "code": code, "body": PackedByteArray(), "error": "The server answered with HTTP %d." % code}
+
+
+## A check as check_for_updates() leaves it waiting for an answer. Returns its serial.
+func _start_check() -> int:
+	_us._check_serial += 1
+	_us._busy = true
+	_us._set_state(_us.State.CHECKING)
+	return _us._check_serial
+
+
+## A build's manifest, for app build [param binary], with a content pack for this platform
+## whose checksum is [param sha256].
+func _build_manifest(content: int, binary: int, sha256: String) -> Dictionary:
+	var pack := {"url": DOWNLOADS + "x/content.pck", "sha256": sha256, "size": 10}
+	return {"schema": 1, "version_name": "1.%d" % content, "binary_version": binary,
+			"content_version": content, "artifacts": {"content": {_bi.platform_key(): pack}},
+			"changelog": [_entry(content, ["change %d" % content])]}
+
+
+func _test_catalog() -> void:
+	var parsed: Dictionary = _us.parse_catalog(_json({"schema": 1, "extra": {"a": 1}, "branches": {
+		"feature/x": [_cat_build("x-2", 5), _cat_build("x-1", 4)],
+		"main": [_cat_build("v1.1", 3), _cat_build("v1.0", 2)],
+	}}), REPO, "main")
+	eq(parsed["error"], "", "catalog: a v1 catalog reads, unknown keys and all")
+	eq(_names(parsed), ["main", "feature/x"], "catalog: the app's own stream first, then the rest; a slash is part of a name")
+	eq(_tags(parsed["branches"][1]), ["x-2", "x-1"], "catalog: builds stay newest first")
+	check(parsed["branches"][0]["own"] and not parsed["branches"][1]["own"], "catalog: the app's own stream is marked")
+	eq(parsed["branches"][1]["builds"][0], {"tag": "x-2", "manifest_url": DOWNLOADS + "x-2/manifest.json",
+			"content_version": 5, "version_name": "1.5", "released_at": "2026-12-01T00:00:00Z"},
+		"catalog: a build keeps what the launcher reads, as the types it reads them as")
+
+	parsed = _us.parse_catalog(_catalog({"feature/x": [_cat_build("x-1", 4)]}), REPO, "main")
+	eq(_names(parsed), ["main", "feature/x"], "catalog: the app's own stream is listed when the catalog has nothing under it")
+	eq(parsed["branches"][0]["builds"], [], "catalog: with no builds to choose from")
+	eq(_names(_us.parse_catalog(_catalog({"trunk": [_cat_build("t", 1)]}), REPO, "trunk")), ["trunk"],
+		"catalog: the own stream is found under the name it is given")
+
+	# The trust root stays update_repo's releases.
+	var bad := {
+		"another repository": "https://github.com/other/game/releases/download/t/manifest.json",
+		"a repository whose name starts the same": "https://github.com/owner/game2/releases/download/t/manifest.json",
+		"the latest release rather than a build": "https://github.com/owner/game/releases/latest/download/manifest.json",
+		"plain http": "http://github.com/owner/game/releases/download/t/manifest.json",
+		"another host": "https://example.com/owner/game/releases/download/t/manifest.json",
+		"a path that climbs": DOWNLOADS + "../../../other/game/releases/download/t/manifest.json",
+		"a climb, encoded": DOWNLOADS + "%2e%2e/manifest.json",
+		"a climb, encoded in capitals": DOWNLOADS + "%2E%2E/manifest.json",
+		"a dot, encoded": DOWNLOADS + "%2e/manifest.json",
+		"a separator, encoded": DOWNLOADS + "t%2F..%2Fx/manifest.json",
+		"a climb, encoded twice": DOWNLOADS + "%252e%252e/manifest.json",
+		"a broken escape": DOWNLOADS + "t%2/manifest.json",
+		"an escape that is not hex": DOWNLOADS + "t%zz/manifest.json",
+		"a backslash": DOWNLOADS + "t\\..\\x/manifest.json",
+		"a level deeper": DOWNLOADS + "t/sub/manifest.json",
+		"no file": DOWNLOADS + "t",
+		"an empty tag": DOWNLOADS + "/manifest.json",
+		"a query": DOWNLOADS + "t/manifest.json?x=1",
+		"a fragment": DOWNLOADS + "t/manifest.json#x",
+	}
+	for what: String in bad:
+		var entry := _cat_build("t", 1)
+		entry["manifest_url"] = bad[what]
+		eq(_names(_us.parse_catalog(_catalog({"b": [entry]}), REPO, "main")), ["main"],
+			"catalog: a manifest at %s is left out" % what)
+	var plus := _cat_build("v0.1.0+111", 111)
+	var escaped := _cat_build("v0.1.0+112", 112)
+	escaped["manifest_url"] = DOWNLOADS + "v0.1.0%2B112/manifest.json"
+	eq(_tags(_us.parse_catalog(_catalog({"b": [plus, escaped]}), REPO, "main")["branches"][1]), ["v0.1.0+111", "v0.1.0+112"],
+		"catalog: a tag with a + in it is fine, escaped as the pipeline writes it or not")
+
+	# Entries that are not builds, among ones that are.
+	var odd: Array = [_cat_build("good", 2), "not a build", 7, null, _cat_build("good", 1)]
+	for field: String in ["tag", "manifest_url", "content_version"]:
+		for value: Variant in [null, [], {}, true] + ([""] if field != "content_version" else ["3"]):
+			var entry := _cat_build("odd", 1)
+			entry[field] = value
+			odd.append(entry)
+		var missing := _cat_build("odd", 1)
+		missing.erase(field)
+		odd.append(missing)
+	var named := _cat_build("named", 1)
+	named["version_name"] = 5
+	named["released_at"] = null
+	odd.append(named)
+	parsed = _us.parse_catalog(_catalog({"b": odd, "empty": [], "not a list": {"a": 1}, " ": [_cat_build("s", 1)]}), REPO, "main")
+	eq(_names(parsed), ["main", "b"], "catalog: a branch with nothing to choose is left out")
+	eq(_tags(parsed["branches"][1]), ["good", "named"], "catalog: only entries that are builds are kept, a tag once")
+	eq([parsed["branches"][1]["builds"][1]["version_name"], parsed["branches"][1]["builds"][1]["released_at"]], ["", ""],
+		"catalog: a name or date of the wrong type reads as none")
+
+	for data: Variant in [null, [], "catalog", {}, {"schema": "1", "branches": {}}, {"schema": 1},
+			{"schema": 1, "branches": []}, {"schema": null, "branches": {}}]:
+		eq(_us.parse_catalog(_json(data), REPO, "main")["error"], "malformed", "catalog: %s is malformed" % JSON.stringify(data))
+	eq(_us.parse_catalog(_json({"schema": 2, "branches": {}}), REPO, "main")["error"], "schema",
+		"catalog: a newer format is told apart")
+	eq(_us.parse_catalog(_catalog({}), "", "main")["error"], "malformed", "catalog: none without an update_repo to trust")
+	eq(_names(_us.parse_catalog(_catalog({}), REPO, "main")), ["main"], "catalog: an empty one still lists the app's own stream")
+
+	# The config, and what it takes to offer a choice.
+	var config: LauncherConfig = _bi.config
+	var saved := [config.update_repo, config.build_catalog_url, config.build_catalog_default_branch, _bi.release_branch]
+	config.update_repo = REPO
+	config.build_catalog_url = ""
+	check(not _us.can_choose_builds(), "choosing: not without a catalog")
+	config.build_catalog_url = " https://example.invalid/catalog.json "
+	check(_us.can_choose_builds(), "choosing: offered once the game names a catalog")
+	eq(_us._catalog_url(), "https://example.invalid/catalog.json", "choosing: the catalog URL is trimmed")
+	config.update_repo = ""
+	check(not _us.can_choose_builds(), "choosing: not with updates turned off")
+	config.update_repo = REPO
+	eq(_us._builds_dir(), _bi.BUILDS_DIR, "choosing: the updater keeps builds where BuildInfo mounts them from")
+	_bi.release_branch = ""
+	eq(_us._own_catalog_branch(), "main", "choosing: an app on the latest release is 'main' in the catalog by default")
+	config.build_catalog_default_branch = "trunk"
+	eq(_us._own_catalog_branch(), "trunk", "choosing: or whatever the game names")
+	_bi.release_branch = "feature/y"
+	eq(_us._own_catalog_branch(), "feature/y", "choosing: a branch build is its branch")
+	config.build_catalog_default_branch = "main"
+	_bi.release_branch = ""
+
+	# The copy kept for when there is no network.
+	var data := _catalog({"main": [_cat_build("v1", 1)]})
+	eq(_us._take_catalog(data, true), "", "catalog cache: a catalog read is taken")
+	eq(_tags(_us.catalog_branches[0]), ["v1"], "catalog cache: and is what can be chosen from")
+	_us.catalog_branches = []
+	eq(_us._take_catalog(_us._read_cached_catalog(), false), "", "catalog cache: the copy kept reads back")
+	eq(_tags(_us.catalog_branches[0]), ["v1"], "catalog cache: as the catalog it was")
+	eq(_us._take_catalog(_json({"schema": 9}), true), "schema", "catalog cache: a newer format is not taken")
+	eq(_tags(_us.catalog_branches[0]), ["v1"], "catalog cache: nor does it replace what was")
+	config.build_catalog_url = "https://example.invalid/another.json"
+	eq(_us._read_cached_catalog(), null, "catalog cache: a copy of another catalog is not used")
+	config.update_repo = saved[0]
+	config.build_catalog_url = saved[1]
+	config.build_catalog_default_branch = saved[2]
+	_bi.release_branch = saved[3]
+	_us.catalog_branches = []
+	DirAccess.remove_absolute(_us.CATALOG_CACHE_PATH)
+
+
+## The check a chosen build gets: against its branch in the catalog. Answers are given by
+## hand, as a check's request would return them.
+func _test_chosen_check() -> void:
+	var config: LauncherConfig = _bi.config
+	var saved := [config.update_repo, config.build_catalog_url]
+	config.update_repo = REPO
+	config.build_catalog_url = "https://example.invalid/catalog.json"
+	_wipe_chosen()
+	var a := _make_chosen("a")
+	a["version_name"] = "1.3"
+	_bi.write_selection(a)
+	check(_mount_chosen_from_clean(5), "(setup) chosen build a mounted")
+	_us._launch_record = _us._mounted_record()
+	eq([_us.chosen_tag(), _us.chosen_branch(), _us.chosen_follows_latest()], ["tag-a", "feature/a", false],
+		"chosen check: the running choice reads from BuildInfo and its record")
+
+	var a_entry := _cat_build("tag-a", 3)
+	var b_entry := _cat_build("tag-b", 4)
+	var serial := _start_check()
+	eq(_us._settle_chosen_check(serial, _ok(_catalog({"feature/a": [b_entry, a_entry], "main": [_cat_build("v1", 9)]}))), {},
+		"pinned: nothing to fetch")
+	eq(_us.state, _us.State.PINNED, "pinned: a newer build on the branch is not offered")
+	eq(_us.status_text(), "Pinned to v1.3 (build 3)  ·  latest is v1.4 (build 4)", "pinned: the bar says what is newer")
+	check(not _us._busy, "pinned: the check is over")
+	eq(_us.pending_kind, "", "pinned: nothing is pending")
+	check(FileAccess.file_exists(_us.CATALOG_CACHE_PATH), "a check keeps the catalog it read")
+	eq(_names({"branches": _us.catalog_branches}), ["main", "feature/a"], "a check refreshes what can be chosen")
+
+	serial = _start_check()
+	_us._settle_chosen_check(serial, _ok(_catalog({"feature/a": [a_entry]})))
+	eq(_us.status_text(), "Pinned to v1.3 (build 3), the latest build.", "pinned: on the branch's latest build")
+	serial = _start_check()
+	_us._settle_chosen_check(serial, _ok(_catalog({"feature/a": [b_entry]})))
+	eq(_us.status_text(), "Pinned to tag-a  ·  latest is v1.4 (build 4)", "pinned: a build gone from the catalog keeps running")
+	serial = _start_check()
+	_us._settle_chosen_check(serial, _ok(_catalog({"feature/a": [_cat_build("tag-c", 3), a_entry]})))
+	eq(_us.status_text(), "Pinned to v1.3 (build 3) (tag-a)  ·  latest is v1.3 (build 3) (tag-c)",
+		"pinned: two builds that read the same are told apart by their tags")
+
+	# Gone from the catalog: it keeps running, and the way on is the player's to take.
+	serial = _start_check()
+	_us._settle_chosen_check(serial, _ok(_catalog({"main": [_cat_build("v1", 9)]})))
+	eq(_us.state, _us.State.UNAVAILABLE, "branch gone: nothing to check against")
+	check(_us.chosen_branch_gone, "branch gone: said, so the launcher can offer the way back")
+	check(_us.status_text().contains("feature/a"), "branch gone: the bar names the branch")
+	serial = _start_check()
+	_us._settle_chosen_check(serial, _ok(_catalog({"feature/a": [a_entry]})))
+	check(not _us.chosen_branch_gone, "branch gone: cleared by the next check that finds it")
+
+	# The catalog cannot be had.
+	var failures := {
+		"a missing catalog": [_http_error(404), _us.State.FAILED, "The build catalog was not found."],
+		"a server error": [_http_error(500), _us.State.FAILED, "The server answered with HTTP 500."],
+		"a malformed catalog": [_ok("{"), _us.State.FAILED, "The build catalog is malformed."],
+		"a newer format": [_ok({"schema": 2, "branches": {}}), _us.State.UNAVAILABLE, "This build is too old to understand the build catalog."],
+	}
+	for what: String in failures:
+		serial = _start_check()
+		_us._settle_chosen_check(serial, failures[what][0])
+		eq([_us.state, _us.status_text()], [failures[what][1], failures[what][2]], "chosen check: %s" % what)
+		check(not _us._busy, "chosen check: %s ends the check" % what)
+
+	serial = _start_check()
+	_us._finish(_us.State.FAILED, "given up")
+	eq(_us._settle_chosen_check(serial, _ok(_catalog({"feature/a": [b_entry, a_entry]}))), {}, "chosen check: a late answer is dropped")
+	eq(_us.status_text(), "given up", "chosen check: and changes nothing")
+
+	# Following the branch, decided by the record, which choose_build() rewrites in place.
+	check(_us._keep_running_build("feature/a", true), "(setup) the running build now follows its branch")
+	check(_us.chosen_follows_latest() and not _bi.selection_follows_latest, "following: read from the record, not from launch")
+	serial = _start_check()
+	eq(_us._settle_chosen_check(serial, _ok(_catalog({"feature/a": [a_entry]}))), {}, "following: on the latest, nothing to fetch")
+	eq(_us.state, _us.State.UP_TO_DATE, "following: on the latest is up to date")
+	serial = _start_check()
+	var newer: Dictionary = _us._settle_chosen_check(serial, _ok(_catalog({"feature/a": [b_entry, a_entry]})))
+	eq([newer.get("branch"), (newer.get("build", {}) as Dictionary).get("tag"), newer.get("follow"), newer.get("offer")],
+		["feature/a", "tag-b", true, true], "following: another tag on top is fetched next")
+	check(_us._busy and _us.state == _us.State.CHECKING, "following: the check goes on to its manifest")
+	serial = _start_check()
+	newer = _us._settle_chosen_check(serial, _ok(_catalog({"feature/a": [_cat_build("tag-old", 1), a_entry]})))
+	eq((newer.get("build", {}) as Dictionary).get("tag"), "tag-old", "following: newer means another tag on top, not a higher number")
+
+	# Its manifest.
+	var sha := "ab".repeat(32)
+	var offered := {"branch": "feature/a", "build": _us._catalog_build(_json(b_entry), DOWNLOADS), "follow": true, "offer": true}
+	if FileAccess.file_exists(_us.CHANGELOG_CACHE_PATH):
+		DirAccess.remove_absolute(_us.CHANGELOG_CACHE_PATH)
+	serial = _start_check()
+	eq(_us._settle_chosen_offer(serial, offered, _ok(_build_manifest(4, _bi.binary_version, sha))), _us.State.CONTENT_READY,
+		"following: a newer build for this app build is offered")
+	eq([_us.pending_kind, _us.pending_version, _us.pending_artifact.get("sha256")], ["chosen", 4, sha],
+		"following: as a chosen build, with what the bar shows of it")
+	eq(_us.status_text(), "New build on feature/a available (v1.4).", "following: the bar says where it is from")
+	eq(_versions(_us.pending_changelog()), [4], "following: its notes are what is newer than the running build")
+	check(not FileAccess.file_exists(_us.CHANGELOG_CACHE_PATH), "following: the app's own changelog cache is not touched")
+
+	var problems := {
+		"another app build": [_build_manifest(4, _bi.binary_version + 1, sha), _us.State.UNAVAILABLE],
+		"no pack for this platform": [_build_manifest(4, _bi.binary_version, sha), _us.State.UNAVAILABLE],
+		"no checksum": [_build_manifest(4, _bi.binary_version, " "), _us.State.FAILED],
+		"a newer format": [_build_manifest(4, _bi.binary_version, sha), _us.State.UNAVAILABLE],
+		"a binary_version that is not a number": [_build_manifest(4, _bi.binary_version, sha), _us.State.FAILED],
+		"a content_version that is not a number": [_build_manifest(4, _bi.binary_version, sha), _us.State.FAILED],
+		"a schema that is not a number": [_build_manifest(4, _bi.binary_version, sha), _us.State.FAILED],
+	}
+	problems["no pack for this platform"][0]["artifacts"] = {"content": {"elsewhere": {"url": "u", "sha256": sha}}}
+	problems["a newer format"][0]["schema"] = _us.SUPPORTED_SCHEMA + 1
+	problems["a binary_version that is not a number"][0]["binary_version"] = str(_bi.binary_version)
+	problems["a content_version that is not a number"][0]["content_version"] = null
+	problems["a schema that is not a number"][0]["schema"] = [1]
+	for what: String in problems:
+		_us._clear_pending()
+		serial = _start_check()
+		_us._settle_chosen_offer(serial, offered, _ok(problems[what][0]))
+		eq(_us.state, problems[what][1], "following: %s is not offered" % what)
+		eq(_us.pending_kind, "", "following: %s leaves nothing pending" % what)
+		check(not _us._busy, "following: %s ends the check" % what)
+	_us._clear_pending()
+	serial = _start_check()
+	_us._settle_chosen_offer(serial, offered, _ok(_build_manifest(4, _bi.binary_version + 1, sha)))
+	check(_us.manual_download_needed, "another app build: the bar leads to where it can be had")
+	eq(_us._manual_download_url, "https://github.com/owner/game/releases/tag/tag-b", "another app build: its own release page")
+	eq(_us.status_text(), "v1.4 (build 4) needs app build %d, and this is app build %d. Open its release page to get it." % [
+		_bi.binary_version + 1, _bi.binary_version], "another app build: the bar says which")
+	eq(_us._release_page("v0.1.0+111"), "https://github.com/owner/game/releases/tag/v0.1.0%2B111", "a release page names its tag safely")
+	serial = _start_check()
+	_us._settle_chosen_offer(serial, offered, _http_error(404))
+	eq(_us.status_text(), "v1.4 (build 4) has been removed from the releases.", "a build whose manifest is gone says so")
+
+	_us.manual_download_needed = false
+	_us._manual_download_url = ""
+	config.update_repo = saved[0]
+	config.build_catalog_url = saved[1]
+	_us._launch_record = {}
+	_us.catalog_branches = []
+	_wipe_chosen()
+	_mount_chosen_from_clean(5)
+	_us._finish(_us.State.IDLE, "")
+
+
+## Switching builds, from the manifest on. The pack is put where the switch would download
+## it, so nothing goes over the network.
+func _test_switching() -> void:
+	var config: LauncherConfig = _bi.config
+	var saved := [config.update_repo, config.build_catalog_url]
+	config.update_repo = REPO
+	config.build_catalog_url = "https://example.invalid/catalog.json"
+	_wipe_chosen()
+	var a := _make_chosen("a")
+	_bi.write_selection(a)
+	check(_mount_chosen_from_clean(5), "(setup) chosen build a mounted")
+	_us._launch_record = _us._mounted_record()
+
+	var made := _make_chosen("new")
+	var entry := _cat_build("tag-new", 6)
+	var choice := {"branch": "feature/n", "build": _us._catalog_build(_json(entry), DOWNLOADS), "follow": false, "offer": false}
+	var manifest := _build_manifest(7, _bi.binary_version, made["sha256"])
+
+	# What _switch_to() sets up before it asks for the manifest.
+	var begin := func(c: Dictionary) -> int:
+		_us._check_serial += 1
+		_us._busy = true
+		_us._switching = true
+		_us._pending_choice = c
+		_us.pending_kind = "chosen"
+		_us._set_state(_us.State.CHECKING)
+		return _us._check_serial
+
+	var serial: int = begin.call(choice)
+	_us._settle_choice(serial, _us._generation - 1, choice, _ok(manifest))
+	eq(_bi.read_selection().get("tag"), "tag-a", "switching: a cancelled switch's answer records nothing")
+	serial = begin.call(choice)
+	_us._settle_choice(serial, _us._generation, choice, _http_error(404))
+	eq(_us.state, _us.State.FAILED, "switching: a build removed since the catalog was read fails")
+	eq([_us.pending_kind, _us._switching, _us._busy], ["", false, false], "switching: a failed switch leaves nothing behind")
+	eq(_bi.read_selection().get("tag"), "tag-a", "switching: and the running choice as it was")
+
+	serial = begin.call(choice)
+	eq(_us._settle_choice(serial, _us._generation, choice, _ok(manifest)), _us.State.RESTART_REQUIRED,
+		"switching: a build already downloaded and verified needs only a restart")
+	var record: Dictionary = _bi.read_selection()
+	eq([record.get("tag"), record.get("branch"), record.get("follow"), record.get("pack_path"), record.get("sha256"),
+			int(record.get("size", -1)), int(record.get("content_version", -1)), int(record.get("binary_version", -1)),
+			record.get("version_name"), record.get("manifest_url")],
+		["tag-new", "feature/n", "pinned", made["pack_path"], made["sha256"], int(made["size"]), 7, _bi.binary_version,
+			"1.7", DOWNLOADS + "tag-new/manifest.json"],
+		"switching: the record names the build, its pack, and how it continues; versions from its manifest")
+	eq(_us.status_text(), "Restart to switch builds.", "switching: the bar says what the restart is for")
+	eq([_us.pending_kind, _us._busy, _us._switching], ["", false, false], "switching: done, nothing is pending")
+	check(FileAccess.file_exists(_build_dir("new").path_join("changelog.json")), "switching: its changelog is kept beside its pack")
+	eq(_us.check_for_updates(), _us.State.RESTART_REQUIRED, "switching: until the restart, a check has nothing to say")
+
+	# The record is one BuildInfo mounts.
+	_us._choice_awaits_restart = false
+	check(_mount_chosen_from_clean(5), "switching: the next launch mounts the build chosen")
+	eq([_bi.selected_tag, _bi.selected_branch, _bi.content_version], ["tag-new", "feature/n", 7],
+		"switching: and runs it as what was chosen")
+	_us._launch_record = _us._mounted_record()
+	_bi.own_changes = ["built into the app"]
+	_us.manifest = {}
+	eq(_versions(_us.full_changelog()), [7], "switching: its history is its own, not what is built into the app")
+	_bi.own_changes = []
+
+	# Following its branch, chosen from a check's offer.
+	var offer := {"branch": "feature/n", "build": _us._catalog_build(_json(_cat_build("tag-a", 3)), DOWNLOADS), "follow": true, "offer": true}
+	serial = begin.call(offer)
+	_us._settle_choice(serial, _us._generation, offer, _ok(_build_manifest(3, _bi.binary_version, a["sha256"])))
+	eq([_bi.read_selection().get("tag"), _bi.read_selection().get("follow")], ["tag-a", "latest"], "switching: from an offer, it follows")
+
+	# Choosing the running build again: put back, under the branch and follow given.
+	check(_us._keep_running_build("feature/m", false), "switching: the running build chosen again is recorded")
+	record = _bi.read_selection()
+	eq([record.get("tag"), record.get("branch"), record.get("follow"), record.get("pack_path")],
+		["tag-new", "feature/m", "pinned", made["pack_path"]], "switching: as itself, with no download")
+	check(not _us._choice_awaits_restart, "switching: and nothing to restart for")
+	eq([_us.chosen_branch(), _bi.selected_branch], ["feature/m", "feature/n"], "switching: its branch reads from the record")
+
+	# Cancel: a choice from the list is dropped; an offer goes back to being offered.
+	for from_offer: bool in [false, true]:
+		var c := offer if from_offer else choice
+		begin.call(c)
+		_us._set_state(_us.State.DOWNLOADING)
+		var after: int = _us.cancel()
+		if from_offer:
+			eq([after, _us.pending_kind], [_us.State.CONTENT_READY, "chosen"], "cancel: an offered build is offered again")
+		else:
+			eq([after, _us.status_text(), _us.pending_kind], [_us.State.FAILED, "Switching builds cancelled.", ""],
+				"cancel: a build chosen from the list is not switched to")
+		check(not _us._busy and not _us._switching, "cancel: the switch is over")
+	_us._clear_pending()
+	_start_check()
+	_us.pending_kind = "chosen"
+	eq(_us.cancel(), _us.State.FAILED, "cancel: a check is a check, whatever an earlier one offered")
+	eq(_us.status_text(), "Update check cancelled.", "cancel: and says so")
+	_us._clear_pending()
+
+	# What choose_build() refuses before going anywhere.
+	config.build_catalog_url = ""
+	eq(_us.choose_build("feature/n", entry, false), _us.State.UNAVAILABLE, "choose: not without a catalog")
+	config.build_catalog_url = "https://example.invalid/catalog.json"
+	var elsewhere := _cat_build("t", 1)
+	elsewhere["manifest_url"] = "https://example.com/manifest.json"
+	eq(_us.choose_build("feature/n", elsewhere, false), _us.State.FAILED, "choose: a build from anywhere else is refused")
+	eq(_us.status_text(), "That build is not one of this game's releases.", "choose: and says why")
+
+	# The way back.
+	eq(_us.choose_build("main", _cat_build("v1", 9), true), _us.State.RESTART_REQUIRED,
+		"the way back: following the app's own stream is returning to it")
+	check(not FileAccess.file_exists(_bi.SELECTION_PATH), "the way back: the choice is gone")
+	check(_us._choice_awaits_restart, "the way back: from the next launch")
+	check(not _mount_chosen_from_clean(5), "the way back: which mounts nothing chosen")
+
+	config.update_repo = saved[0]
+	config.build_catalog_url = saved[1]
+	_us._choice_awaits_restart = false
+	_us._launch_record = {}
+	_wipe_chosen()
+	_mount_chosen_from_clean(5)
+	_us._finish(_us.State.IDLE, "")
+
+
 func _test_removal_pack() -> void:
 	# The editor's res:// is the project folder, which no pack can hide, so this only runs
 	# in an exported game; here the hiding is shown on files a mounted pack provides.
@@ -1254,6 +1696,8 @@ func _cleanup() -> void:
 	_wipe_staging()
 	_wipe()
 	_wipe_chosen()
+	if FileAccess.file_exists(_us.CATALOG_CACHE_PATH):
+		DirAccess.remove_absolute(_us.CATALOG_CACHE_PATH)
 	var dir := DirAccess.open("user://")
 	if dir != null:
 		for file in dir.get_files():

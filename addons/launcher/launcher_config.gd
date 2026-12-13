@@ -102,6 +102,21 @@ var background_stretch: int = 3
 ## Show the status bar and its buttons along the bottom.
 @export var show_update_bar: bool = true
 
+## A public catalog of the builds this game keeps (#118, #119), as a URL. Set it and
+## the launcher lets a player choose a branch, or an older build, to run instead of
+## the latest release. Every build it lists must be a release download of
+## update_repo; others are ignored. Empty, the default, leaves the update flow
+## exactly as it is.
+##
+## This ships the choice to players: a release app can then run unreleased content
+## its player picked. See docs/UPDATES.md. An app built before this field existed
+## ignores it.
+@export var build_catalog_url: String = ""
+
+## The catalog's name for this app's own release stream, when this app follows the
+## latest release rather than a branch: the branch its releases are built from.
+@export var build_catalog_default_branch: String = "main"
+
 # ---------------------------------------------------------------------------
 @export_group("Theme")
 

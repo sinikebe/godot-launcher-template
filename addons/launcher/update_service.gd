@@ -44,6 +44,10 @@ const DOWNLOAD_TIMEOUT := 1800.0
 ## check_for_updates().
 const CHECK_DEADLINE := MANIFEST_TIMEOUT + 15.0
 const SUPPORTED_SCHEMA := 1
+## The game's catalog of kept builds (#118, #119), as last fetched, so the list of what
+## can be chosen is there with no network.
+const CATALOG_CACHE_PATH := "user://launcher_catalog.json"
+const SUPPORTED_CATALOG_SCHEMA := 1
 ## Platforms with no automatic binary update: no CI export, no in-place swap.
 const MANUAL_BINARY_PLATFORMS: Array[String] = ["linux", "macos"]
 
@@ -60,6 +64,7 @@ enum State {
 	NEEDS_PERMISSION, ## APK downloaded and verified, but Android will not let us install it yet.
 	UNAVAILABLE,      ## No build published for this platform (see manual_download_needed).
 	FAILED,           ## Check or download failed; see last_error.
+	PINNED,           ## A chosen build is pinned: nothing is offered. last_error says what is newer.
 }
 
 signal state_changed(new_state: State)
@@ -72,7 +77,7 @@ var last_error: String = ""
 var manifest: Dictionary = {}
 
 ## Populated once a check finds something to download.
-var pending_kind: String = ""      ## "binary" or "content"
+var pending_kind: String = ""      ## "binary", "content", or "chosen" (a build from the catalog)
 var pending_artifact: Dictionary = {}
 var pending_version: int = 0
 
@@ -81,7 +86,32 @@ var pending_version: int = 0
 ## only way forward there is the release page; see [method open_releases_page].
 var manual_download_needed: bool = false
 
+## The branches of the game's build catalog this app may choose from, its own stream
+## first: [{name, own, builds: [{tag, manifest_url, content_version, version_name,
+## released_at}, ...]}], each branch's builds newest first. Empty until fetch_catalog()
+## has read a catalog, or found one cached. See parse_catalog().
+var catalog_branches: Array = []
+## True when the last check found the branch of the running chosen build gone from the
+## catalog: it keeps running, and return_to_default() is the way on.
+var chosen_branch_gone: bool = false
+
 var _busy := false
+## While pending_kind is "chosen": {branch, build, follow, offer}, the catalog build a
+## check found newer on the branch the running build follows (offer), or the one
+## choose_build() is switching to.
+var _pending_choice: Dictionary = {}
+## True while _switch_to() runs, so cancel() knows what it is stopping.
+var _switching := false
+## True once a choice made this session is recorded, or ended, and waits for the next
+## launch to take effect. A check until then would be about the build still mounted.
+var _choice_awaits_restart := false
+## The choice record of the chosen build mounted at launch, or {} when none is. Kept
+## because a later choice overwrites the record before the restart that mounts it, and
+## choosing the running build again must be able to put it back.
+var _launch_record: Dictionary = {}
+## Where open_releases_page() goes instead of this app's own stream, when the last check
+## or switch found a build that needs another app build.
+var _manual_download_url := ""
 var _active_request: HTTPRequest = null
 ## Counts checks, so the deadline set for one cannot end the next.
 var _check_serial := 0
@@ -102,6 +132,8 @@ var _verified_apk_path := ""
 
 func _ready() -> void:
 	set_process(false)
+	# Nothing has written the record since BuildInfo mounted it: autoloads are made first.
+	_launch_record = _mounted_record()
 
 
 func _process(_delta: float) -> void:
@@ -185,6 +217,85 @@ func _launcher_source() -> String:
 	return ""
 
 
+## The game's build catalog (#118, #119), or "" when it has none or this binary's
+## config predates the field.
+func _catalog_url() -> String:
+	var config := BuildInfo.config
+	if "build_catalog_url" in config:
+		return str(config.get("build_catalog_url")).strip_edges()
+	return ""
+
+
+## The catalog's name for this app's own stream: its branch stamp, or for a build
+## that follows the latest release, the branch the game says its releases come from.
+func _own_catalog_branch() -> String:
+	var branch := _release_branch()
+	if not branch.is_empty():
+		return branch
+	var config := BuildInfo.config
+	if "build_catalog_default_branch" in config:
+		return str(config.get("build_catalog_default_branch"))
+	return "main"
+
+
+## Whether this app can offer a choice of builds: the game publishes a catalog, the
+## updater is on, and the installed binary can mount a chosen build (one built
+## before #118 cannot, and has nothing to read its record).
+func can_choose_builds() -> bool:
+	return not _catalog_url().is_empty() and not BuildInfo.config.update_repo.is_empty() \
+			and BuildInfo.has_method("write_selection") and not _builds_dir().is_empty()
+
+
+## The tag of the chosen build running now, or "" when the app runs its own stream.
+func chosen_tag() -> String:
+	return str(BuildInfo.get("selected_tag")) if "selected_tag" in BuildInfo else ""
+
+
+## The catalog branch of the chosen build running now. From its record while that is
+## still the running build's, since choose_build() can change it without a restart.
+func chosen_branch() -> String:
+	var record := _mounted_record()
+	if not record.is_empty():
+		return str(record.get("branch", ""))
+	return str(BuildInfo.get("selected_branch")) if "selected_branch" in BuildInfo else ""
+
+
+## Whether the choice running now keeps to its branch's newest build rather than pins
+## this one. From its record, as chosen_branch() is.
+func chosen_follows_latest() -> bool:
+	var record := _mounted_record()
+	if not record.is_empty():
+		return str(record.get("follow", "")) == "latest"
+	return "selection_follows_latest" in BuildInfo and bool(BuildInfo.get("selection_follows_latest"))
+
+
+## The choice record, or {} when there is none or this binary cannot read one.
+func _selection_record() -> Dictionary:
+	if not BuildInfo.has_method("read_selection"):
+		return {}
+	var record: Variant = BuildInfo.call("read_selection")
+	return record if record is Dictionary else {}
+
+
+## The choice record while it is the running chosen build's, or {}.
+func _mounted_record() -> Dictionary:
+	var tag := chosen_tag()
+	if tag.is_empty():
+		return {}
+	var record := _selection_record()
+	return record if str(record.get("tag", "")) == tag else {}
+
+
+## Where BuildInfo keeps chosen builds, read from its own constants so the two cannot
+## disagree, or "" from a binary without them.
+func _builds_dir() -> String:
+	var script := BuildInfo.get_script() as Script
+	if script == null:
+		return ""
+	var constants := script.get_script_constant_map()
+	return str(constants.get("BUILDS_DIR", ""))
+
+
 ## Whether [param object] has a method [param method] that takes [param argc]
 ## arguments.
 static func _accepts(object: Object, method: String, argc: int) -> bool:
@@ -213,6 +324,11 @@ func check_for_updates() -> State:
 	var serial := _check_serial
 	_check_deadline = _arm_check_deadline(serial)
 	manual_download_needed = false
+	_manual_download_url = ""
+	# A choice of build made this session mounts at the next launch. Until then a check
+	# would compare against the build still mounted, and offer what is already chosen.
+	if _choice_awaits_restart:
+		return _finish(State.RESTART_REQUIRED, "")
 	# Reports a bad branch stamp as well as a missing update_repo. updates_enabled()
 	# stays keyed on update_repo alone, so a misconfigured branch surfaces as an
 	# error the player can see rather than hiding the update bar entirely.
@@ -234,6 +350,17 @@ func check_for_updates() -> State:
 		return state
 	last_error = ""
 
+	# A chosen build (#118, #119) is checked against its branch in the catalog, not
+	# against the app's own stream, which it has left.
+	if not chosen_tag().is_empty() and can_choose_builds():
+		var catalog_response := await _request(_fresh_url(_catalog_url()), "")
+		var newer := _settle_chosen_check(serial, catalog_response)
+		if newer.is_empty():
+			return state
+		var build: Dictionary = newer["build"]
+		var manifest_response := await _request(_fresh_url(str(build["manifest_url"])), "")
+		return _settle_chosen_offer(serial, newer, manifest_response)
+
 	# GitHub's CDN caches release download paths and ignores Cache-Control on them,
 	# so a plain request can be answered with the previous manifest for a while
 	# after a new one goes out. A unique query defeats that. It matters more on a
@@ -242,9 +369,7 @@ func check_for_updates() -> State:
 	# The branch comes from the build stamp, never from the config: it is the same
 	# value that decided this build's package id and user:// directory, so what it
 	# polls cannot disagree with which app it is.
-	var url := "%s?ts=%d" % [
-		_manifest_url(branch), Time.get_unix_time_from_system()]
-	var response := await _request(url, "")
+	var response := await _request(_fresh_url(_manifest_url(branch)), "")
 	return _settle_check(serial, response)
 
 
@@ -338,10 +463,13 @@ func _artifact_for(artifacts: Dictionary, kind: String, platform: String) -> Dic
 # Applying
 # ---------------------------------------------------------------------------
 
-## Opens the release page for this build's stream. Returns false when the config
-## cannot name one, so the caller can say so rather than do nothing.
+## Opens the release page for this build's stream, or for the build the last check
+## or switch found needs another app build. Returns false when the config cannot name
+## one, so the caller can say so rather than do nothing.
 func open_releases_page() -> bool:
-	var url := _releases_url(_release_branch())
+	var url := _manual_download_url
+	if url.is_empty():
+		url = _releases_url(_release_branch())
 	if url.is_empty():
 		return false
 	OS.shell_open(url)
@@ -355,7 +483,8 @@ func is_busy() -> bool:
 
 
 ## Stops whatever the updater is busy with (#25). A check ends on FAILED; a
-## download goes back to its offer, to be taken up again later. Does nothing
+## download goes back to its offer, to be taken up again later; switching to a
+## chosen build ends on FAILED, and the choice can be made again. Does nothing
 ## when the updater is not busy.
 ##
 ## The transfer stops at once, however slow or silent the server: requests are
@@ -376,6 +505,13 @@ func cancel() -> State:
 		DirAccess.remove_absolute(_download_part)
 	_download_part = ""
 	_busy = false
+	if _switching:
+		# A newer build the check offered goes back to being offered; a build chosen in
+		# the list is just not switched to, and can be chosen again.
+		if bool(_pending_choice.get("offer", false)):
+			return _finish(State.CONTENT_READY, "")
+		_clear_pending()
+		return _fail(tr("Switching builds cancelled."))
 	if state == State.CHECKING or pending_artifact.is_empty():
 		return _fail(tr("Update check cancelled."))
 	return _finish(State.BINARY_READY if pending_kind == "binary" else State.CONTENT_READY, "")
@@ -383,7 +519,13 @@ func cancel() -> State:
 
 ## Downloads and applies whatever the last check turned up.
 func apply_pending_update() -> State:
-	if _busy or pending_artifact.is_empty():
+	if _busy:
+		return state
+	if pending_kind == "chosen":
+		if _pending_choice.is_empty():
+			return state
+		return await _switch_to(_pending_choice)
+	if pending_artifact.is_empty():
 		return state
 	if pending_kind == "binary":
 		return await _apply_binary()
@@ -507,6 +649,519 @@ func retry_install() -> State:
 
 
 # ---------------------------------------------------------------------------
+# Choosing a build (#118, #119)
+# ---------------------------------------------------------------------------
+#
+# A game that publishes a build catalog (LauncherConfig.build_catalog_url) lets a
+# player run another branch's build, or an older one, instead of the app's own
+# stream. The catalog only lists builds; each is still a release of update_repo,
+# found and verified through its own manifest exactly as an update is. BuildInfo
+# mounts the choice at launch, from user://build_selection.json, which this side
+# writes last, once the pack is downloaded and verified.
+
+## Reads a build catalog: {"schema": 1, "branches": {"<branch>": [{tag, manifest_url,
+## content_version, version_name, released_at, ...}, ...]}}, each branch's builds newest
+## first. A build is its tag. One whose manifest_url is not a release download of
+## [param repo] is left out, as is one missing a tag or a content_version, and a branch
+## left with no builds. Keys this does not know are ignored.
+##
+## Returns {error, branches}. error is "" when [param data] is a catalog this can read,
+## "schema" when it is from a newer format, and "malformed" otherwise. branches has the
+## app's own stream, [param own_branch], first, even when the catalog does not list it,
+## then the rest in the catalog's order: [{name, own, builds: [{tag, manifest_url,
+## content_version, version_name, released_at}, ...]}].
+static func parse_catalog(data: Variant, repo: String, own_branch: String) -> Dictionary:
+	var malformed := {"error": "malformed", "branches": []}
+	if not data is Dictionary or repo.is_empty():
+		return malformed
+	var schema: Variant = data.get("schema")
+	if not _is_number(schema):
+		return malformed
+	if int(schema) > SUPPORTED_CATALOG_SCHEMA:
+		return {"error": "schema", "branches": []}
+	var listed: Variant = data.get("branches")
+	if not listed is Dictionary:
+		return malformed
+	var prefix := "https://github.com/%s/releases/download/" % repo
+	var own := {"name": own_branch, "own": true, "builds": []}
+	var others: Array = []
+	for key: Variant in listed:
+		# JSON keys are always strings; the name is never part of a path.
+		var name := str(key)
+		var entries: Variant = listed[key]
+		if name.strip_edges().is_empty() or not entries is Array:
+			continue
+		var builds: Array = []
+		var seen := {}
+		for entry: Variant in entries:
+			var build := _catalog_build(entry, prefix)
+			if not build.is_empty() and not seen.has(build["tag"]):
+				seen[build["tag"]] = true
+				builds.append(build)
+		if name == own_branch:
+			own["builds"] = builds
+		elif not builds.is_empty():
+			others.append({"name": name, "own": false, "builds": builds})
+	return {"error": "", "branches": [own] + others}
+
+
+## One catalog entry as a build, or {} when it is not one this app may fetch. The
+## catalog is data on some branch of the game's repository; the trust root stays
+## update_repo's releases, as it is for every update: the manifest must be a release
+## download of that repository, [param prefix] then the tag and the file, and nothing
+## that could climb out of it.
+static func _catalog_build(entry: Variant, prefix: String) -> Dictionary:
+	if not entry is Dictionary:
+		return {}
+	var tag: Variant = entry.get("tag")
+	var url: Variant = entry.get("manifest_url")
+	var content: Variant = entry.get("content_version")
+	if not (tag is String and url is String and _is_number(content)) or (tag as String).is_empty():
+		return {}
+	if not (url as String).begins_with(prefix):
+		return {}
+	var parts := (url as String).substr(prefix.length()).split("/")
+	if parts.size() != 2:
+		return {}
+	for part: String in parts:
+		# Decoded too, since the server decodes it: %2e%2e is "..", and %2F a separator. The
+		# pipeline writes tags escaped (a + as %2B), so escapes as such are fine.
+		var decoded: Variant = _percent_decoded(part)
+		if decoded == null or part.contains("?") or part.contains("#"):
+			return {}
+		var segment: String = decoded
+		# A % left after decoding could decode again on the way.
+		if segment.is_empty() or segment in [".", ".."] or segment.contains("/") or segment.contains("\\") \
+				or segment.contains("%"):
+			return {}
+	var name: Variant = entry.get("version_name", "")
+	var released: Variant = entry.get("released_at", "")
+	return {
+		"tag": tag,
+		"manifest_url": url,
+		"content_version": int(content),
+		"version_name": name if name is String else "",
+		"released_at": released if released is String else "",
+	}
+
+
+## [param text] with its %XX escapes decoded, in either case, or null when one is
+## malformed. Not String.uri_decode(), which in Godot 4.7 decodes only upper-case escapes
+## and drops the % from the rest, so "%2e%2e" read as "2e2e".
+static func _percent_decoded(text: String) -> Variant:
+	var bytes := PackedByteArray()
+	var i := 0
+	while i < text.length():
+		if text[i] != "%":
+			bytes.append_array(text[i].to_utf8_buffer())
+			i += 1
+			continue
+		var hex := text.substr(i + 1, 2).to_lower()
+		if hex.length() != 2 or not hex.lstrip("0123456789abcdef").is_empty():
+			return null
+		bytes.append(hex.hex_to_int())
+		i += 3
+	return bytes.get_string_from_utf8()
+
+
+static func _is_number(value: Variant) -> bool:
+	return value is int or value is float
+
+
+## Fetches the game's build catalog into [member catalog_branches], for choosing a
+## build, and keeps a copy for when there is no network. Falls back to that copy when
+## the catalog cannot be fetched or read.
+##
+## Returns {ok, cached, error}: ok when catalog_branches now holds a catalog, cached
+## when that is the stored copy, and error saying why a fresh one could not be had.
+## Leaves the update state alone, so it can run while a check or download does.
+func fetch_catalog() -> Dictionary:
+	if not can_choose_builds():
+		return {"ok": false, "cached": false, "error": tr("This app cannot switch builds.")}
+	var response := await _request(_fresh_url(_catalog_url()), "", false)
+	var error := ""
+	if response.ok:
+		var problem := _take_catalog(JSON.parse_string(response.body.get_string_from_utf8()), true)
+		if problem.is_empty():
+			return {"ok": true, "cached": false, "error": ""}
+		error = _catalog_problem_text(problem)
+	else:
+		error = tr("The build catalog was not found.") if response.code == 404 else str(response.error)
+	var cached: Variant = _read_cached_catalog()
+	if cached != null and _take_catalog(cached, false).is_empty():
+		return {"ok": true, "cached": true, "error": error}
+	return {"ok": false, "cached": false, "error": error}
+
+
+## Reads [param data] into [member catalog_branches], and with [param cache] stores it
+## for offline use. Returns "" or what parse_catalog() found wrong with it.
+func _take_catalog(data: Variant, cache: bool) -> String:
+	var catalog := parse_catalog(data, BuildInfo.config.update_repo, _own_catalog_branch())
+	if not str(catalog["error"]).is_empty():
+		return str(catalog["error"])
+	catalog_branches = catalog["branches"]
+	if cache:
+		_write_json(CATALOG_CACHE_PATH, {
+			"cached_at": Time.get_datetime_string_from_system(true),
+			"url": _catalog_url(),
+			"catalog": data,
+		})
+	return ""
+
+
+func _catalog_problem_text(problem: String) -> String:
+	if problem == "schema":
+		return tr("This build is too old to understand the build catalog.")
+	return tr("The build catalog is malformed.")
+
+
+## The cached catalog, or null when there is none for the catalog the config names now.
+func _read_cached_catalog() -> Variant:
+	if not FileAccess.file_exists(CATALOG_CACHE_PATH):
+		return null
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(CATALOG_CACHE_PATH))
+	if not parsed is Dictionary or str(parsed.get("url", "")) != _catalog_url():
+		return null
+	return parsed.get("catalog")
+
+
+## Switches to [param build], one of [member catalog_branches]' builds of the branch
+## named [param branch]: fetches its manifest, downloads and verifies its content pack,
+## records the choice, and ends on RESTART_REQUIRED; it mounts from the next launch.
+## With [param follow_latest] each later check offers the branch's newest build as an
+## update; without, the choice is pinned to this build, and checks only say what is
+## newer (PINNED).
+##
+## A build made for another app build cannot be switched to in the app: that ends on
+## UNAVAILABLE, with open_releases_page() leading to its release. Following the app's
+## own stream is no choice at all, but return_to_default(). Choosing the build that is
+## running now changes only its branch and how it continues, with no download.
+func choose_build(branch: String, build: Dictionary, follow_latest: bool) -> State:
+	if _busy:
+		return state
+	if not can_choose_builds():
+		return _finish(State.UNAVAILABLE, tr("This app cannot switch builds."))
+	if follow_latest and branch == _own_catalog_branch():
+		return await return_to_default()
+	# Checked again here, not only when the catalog was read: whatever calls this, the
+	# trust root is update_repo's releases.
+	var clean := _catalog_build(build, _downloads_prefix())
+	if clean.is_empty():
+		return _fail(tr("That build is not one of this game's releases."))
+	if str(clean["tag"]) == chosen_tag() and not _launch_record.is_empty():
+		if not _keep_running_build(branch, follow_latest):
+			return _fail(tr("Could not record the chosen build."))
+		return await check_for_updates()
+	return await _switch_to({"branch": branch, "build": clean, "follow": follow_latest, "offer": false})
+
+
+## Ends the choice of build: from the next launch the app runs its own stream again.
+## Ends on RESTART_REQUIRED when a chosen build is running now; otherwise there is
+## nothing to restart, and this checks the app's own stream.
+func return_to_default() -> State:
+	if _busy:
+		return state
+	if BuildInfo.has_method("clear_selection"):
+		BuildInfo.call("clear_selection")
+	_clear_pending()
+	chosen_branch_gone = false
+	if not chosen_tag().is_empty():
+		_choice_awaits_restart = true
+		return _finish(State.RESTART_REQUIRED, "")
+	_choice_awaits_restart = false
+	return await check_for_updates()
+
+
+## Keeps the build running now, recorded under [param branch], following its newest build
+## or pinned. It is mounted already, so nothing is downloaded and nothing restarts; a
+## choice of another build made since, and waiting for a restart, is undone. False when
+## the record could not be written.
+func _keep_running_build(branch: String, follow_latest: bool) -> bool:
+	var record := _launch_record.duplicate()
+	# BuildInfo adds these afresh.
+	record.erase("default_state_sha256")
+	record.erase("app_binary_version")
+	record["branch"] = branch
+	record["follow"] = "latest" if follow_latest else "pinned"
+	if not bool(BuildInfo.call("write_selection", record)):
+		return false
+	_launch_record = record
+	_choice_awaits_restart = false
+	_clear_pending()
+	return true
+
+
+## Fetches, verifies and records the build in [param choice] ({branch, build, follow,
+## offer}). See choose_build().
+func _switch_to(choice: Dictionary) -> State:
+	# Numbered and given a deadline like a check: it starts as one, on the manifest.
+	_check_serial += 1
+	var serial := _check_serial
+	_check_deadline = _arm_check_deadline(serial)
+	manual_download_needed = false
+	_manual_download_url = ""
+	_busy = true
+	_switching = true
+	_pending_choice = choice
+	pending_kind = "chosen"
+	_set_state(State.CHECKING)
+	if _settled_serial == serial:
+		# Cancelled by a listener of that state change.
+		return state
+	last_error = ""
+
+	var generation := _generation
+	var build: Dictionary = choice["build"]
+	var response := await _request(_fresh_url(str(build["manifest_url"])), "")
+	return await _settle_choice(serial, generation, choice, response)
+
+
+## What switch [param serial], started under [param generation], makes of the manifest
+## request's [param response]: downloads the pack unless it is already there, and
+## records the choice.
+func _settle_choice(serial: int, generation: int, choice: Dictionary, response: Dictionary) -> State:
+	if generation != _generation or serial != _check_serial or _settled_serial == serial:
+		# Cancelled, or given up on by its deadline: something newer may own the state.
+		return state
+	var build: Dictionary = choice["build"]
+	var read := _read_chosen_manifest(build, response)
+	if read.has("state"):
+		_clear_pending()
+		return _settle_problem(read)
+	pending_artifact = read["artifact"]
+	pending_version = int(read["content_version"])
+
+	# Named for the tag, never by it: a branch or tag name is never part of a path. Never
+	# the running build's directory either, whose pack is locked on Windows: choosing
+	# that build again is _continue_running_build().
+	var tag := str(build["tag"])
+	var dir := _builds_dir().path_join(tag.sha256_text().substr(0, 16))
+	DirAccess.make_dir_recursive_absolute(dir)
+	DirAccess.make_dir_recursive_absolute(BuildInfo.STAGING_DIR)
+	var pack := dir.path_join("content.pck")
+	# Chosen, left and chosen again in one session: the verified pack is still there.
+	if not _matches_pending_checksum(pack):
+		var download_state := await _download_verified(str(pending_artifact.get("url", "")), pack)
+		if generation != _generation:
+			return state
+		if download_state != State.VERIFYING:
+			_clear_pending()
+			return download_state
+
+	var chosen_manifest: Dictionary = read["manifest"]
+	var changes: Variant = chosen_manifest.get("changelog", [])
+	if changes is Array and not changes.is_empty():
+		# Beside the pack, not in the app's own cache, which is the app's stream's.
+		_write_json(dir.path_join("changelog.json"), {
+			"cached_at": Time.get_datetime_string_from_system(true),
+			"changelog": changes,
+		})
+	var size := 0
+	var probe := FileAccess.open(pack, FileAccess.READ)
+	if probe != null:
+		size = probe.get_length()
+		probe.close()
+	var version_name: Variant = chosen_manifest.get("version_name")
+	var record := {
+		"branch": str(choice["branch"]),
+		"follow": "latest" if bool(choice["follow"]) else "pinned",
+		"tag": tag,
+		"manifest_url": str(build["manifest_url"]),
+		"binary_version": BuildInfo.binary_version,
+		"content_version": pending_version,
+		"version_name": version_name if version_name is String else str(build.get("version_name", "")),
+		"pack_path": pack,
+		"size": size,
+		"sha256": str(pending_artifact.get("sha256", "")).strip_edges().to_lower(),
+		"chosen_at": Time.get_datetime_string_from_system(true),
+	}
+	# Last: BuildInfo fingerprints update_state.json as it stands now, so writing anything
+	# after this could end the choice at the next launch.
+	if not bool(BuildInfo.call("write_selection", record)):
+		_clear_pending()
+		return _fail(tr("Could not record the chosen build."))
+	_choice_awaits_restart = true
+	_clear_pending()
+	return _finish(State.RESTART_REQUIRED, "")
+
+
+## What check [param serial] makes of the catalog, for the chosen build running now.
+## Returns the newer build to offer on the branch it follows, as a choice whose
+## manifest the check fetches next; or {} once the check is settled.
+func _settle_chosen_check(serial: int, response: Dictionary) -> Dictionary:
+	if serial != _check_serial or _settled_serial == serial:
+		return {}
+	chosen_branch_gone = false
+	if not response.ok:
+		_fail(tr("The build catalog was not found.") if response.code == 404 else str(response.error))
+		return {}
+	var problem := _take_catalog(JSON.parse_string(response.body.get_string_from_utf8()), true)
+	if not problem.is_empty():
+		if problem == "schema":
+			_finish(State.UNAVAILABLE, _catalog_problem_text(problem))
+		else:
+			_fail(_catalog_problem_text(problem))
+		return {}
+
+	var tag := chosen_tag()
+	var name := chosen_branch()
+	var branch := _catalog_branch(name)
+	var builds: Array = branch.get("builds", [])
+	_clear_pending()
+	# The app's own stream is always listed, with or without builds.
+	if branch.is_empty():
+		# It keeps running, offline too; the player decides when to leave it.
+		chosen_branch_gone = true
+		_finish(State.UNAVAILABLE,
+			tr("%s is no longer in the build catalog. Return to the default build to keep getting updates.") % name)
+		return {}
+	if not chosen_follows_latest():
+		# Updates on their own never go anywhere but forward along the app's stream; a
+		# pinned build moves only when the player chooses another.
+		var pinned := _describe_build(_build_in(builds, tag), tag)
+		if builds.is_empty():
+			_finish(State.PINNED, tr("Pinned to %s.") % pinned)
+		elif str(builds[0]["tag"]) == tag:
+			_finish(State.PINNED, tr("Pinned to %s, the latest build.") % pinned)
+		else:
+			var latest := _describe_build(builds[0], "")
+			if latest == pinned:
+				# A force-push can give two builds the same name and number.
+				pinned += " (%s)" % tag
+				latest += " (%s)" % str(builds[0]["tag"])
+			_finish(State.PINNED, tr("Pinned to %s  ·  latest is %s") % [pinned, latest])
+		return {}
+	# Newer means another tag at the top of the branch, not a higher number: numbers
+	# collide across branches and after a force-push.
+	if builds.is_empty() or str(builds[0]["tag"]) == tag:
+		_finish(State.UP_TO_DATE, "")
+		return {}
+	return {"branch": name, "build": builds[0], "follow": true, "offer": true}
+
+
+## What check [param serial] makes of the manifest of [param choice], the newer build
+## on the branch the running build follows.
+func _settle_chosen_offer(serial: int, choice: Dictionary, response: Dictionary) -> State:
+	if serial != _check_serial or _settled_serial == serial:
+		return state
+	var read := _read_chosen_manifest(choice["build"], response)
+	if read.has("state"):
+		return _settle_problem(read)
+	# The bar's offer reads these, as for an update of the app's own stream. Not cached:
+	# the app's changelog cache is its own stream's.
+	manifest = read["manifest"]
+	pending_kind = "chosen"
+	pending_artifact = read["artifact"]
+	pending_version = int(read["content_version"])
+	_pending_choice = choice
+	return _finish(State.CONTENT_READY, "")
+
+
+## Reads the manifest of [param build] from [param response]: {manifest, artifact,
+## content_version} when this app can switch to it, or {state, error} saying why not.
+## A build made for another app build sets manual_download_needed, with its release
+## page for open_releases_page().
+func _read_chosen_manifest(build: Dictionary, response: Dictionary) -> Dictionary:
+	var tag := str(build.get("tag", ""))
+	var label := _describe_build(build, tag)
+	if not response.ok:
+		if response.code == 404:
+			return {"state": State.FAILED, "error": tr("%s has been removed from the releases.") % label}
+		return {"state": State.FAILED, "error": str(response.error)}
+	var parsed: Variant = JSON.parse_string(response.body.get_string_from_utf8())
+	if not parsed is Dictionary:
+		return {"state": State.FAILED, "error": tr("The update manifest is malformed.")}
+	# int() of anything but a number is a script error, which a debug build stops on.
+	var schema: Variant = parsed.get("schema", 0)
+	var binary: Variant = parsed.get("binary_version")
+	var content: Variant = parsed.get("content_version")
+	if not (_is_number(schema) and _is_number(binary) and _is_number(content)):
+		return {"state": State.FAILED, "error": tr("The update manifest is malformed.")}
+	if int(schema) > SUPPORTED_SCHEMA:
+		return {"state": State.UNAVAILABLE,
+			"error": tr("This build is too old to understand the update feed. Please reinstall from GitHub.")}
+	# A pack mounts only on the app build it was made for. Another one cannot be had in
+	# the app: on Android a branch's app is another app, and an older one never installs
+	# over a newer one.
+	if int(binary) != BuildInfo.binary_version:
+		manual_download_needed = true
+		_manual_download_url = _release_page(tag)
+		return {"state": State.UNAVAILABLE,
+			"error": tr("%s needs app build %d, and this is app build %d. Open its release page to get it.") % [
+				label, int(binary), BuildInfo.binary_version]}
+	var platform := BuildInfo.platform_key()
+	var artifacts: Variant = parsed.get("artifacts", {})
+	var artifact := _artifact_for(artifacts if artifacts is Dictionary else {}, "content", platform)
+	if artifact.is_empty():
+		return {"state": State.UNAVAILABLE, "error": tr("No content pack published for %s.") % platform}
+	if not artifact.get("url") is String or not artifact.get("sha256") is String \
+			or str(artifact["sha256"]).strip_edges().is_empty():
+		# Refuse before downloading what could not be authenticated.
+		return {"state": State.FAILED, "error": tr("The manifest is missing a checksum for this download.")}
+	return {"manifest": parsed, "artifact": artifact, "content_version": int(content)}
+
+
+func _settle_problem(read: Dictionary) -> State:
+	if read["state"] == State.FAILED:
+		return _fail(str(read["error"]))
+	return _finish(read["state"], str(read["error"]))
+
+
+## The build as the player knows it, "v<name> (build <n>)", or [param tag] when the
+## catalog no longer lists it.
+func _describe_build(build: Dictionary, tag: String) -> String:
+	if build.is_empty():
+		return tag
+	var version_name := str(build.get("version_name", ""))
+	if version_name.is_empty():
+		return tr("build %d") % int(build["content_version"])
+	return tr("v%s (build %d)") % [version_name, int(build["content_version"])]
+
+
+func _catalog_branch(name: String) -> Dictionary:
+	for branch: Dictionary in catalog_branches:
+		if str(branch["name"]) == name:
+			return branch
+	return {}
+
+
+static func _build_in(builds: Array, tag: String) -> Dictionary:
+	for build: Dictionary in builds:
+		if str(build["tag"]) == tag:
+			return build
+	return {}
+
+
+func _clear_pending() -> void:
+	pending_kind = ""
+	pending_artifact = {}
+	pending_version = 0
+	_pending_choice = {}
+
+
+## Where every manifest this app fetches must be: update_repo's release downloads.
+func _downloads_prefix() -> String:
+	return "https://github.com/%s/releases/download/" % BuildInfo.config.update_repo
+
+
+func _release_page(tag: String) -> String:
+	return "https://github.com/%s/releases/tag/%s" % [BuildInfo.config.update_repo, tag.uri_encode()]
+
+
+## [param url] made unique, so a CDN cannot answer with an earlier copy.
+func _fresh_url(url: String) -> String:
+	return "%s%sts=%d" % [url, "&" if url.contains("?") else "?", Time.get_unix_time_from_system()]
+
+
+func _write_json(path: String, data: Variant) -> bool:
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		return false
+	file.store_string(JSON.stringify(data, "\t"))
+	return true
+
+
+# ---------------------------------------------------------------------------
 # Transfer helpers
 # ---------------------------------------------------------------------------
 
@@ -605,12 +1260,17 @@ func _new_request(download_to: String) -> HTTPRequest:
 
 ## One HTTP GET. When [param download_to] is set the body is streamed to that
 ## file instead of being kept in memory.
-func _request(url: String, download_to: String) -> Dictionary:
+##
+## A [param tracked] request is the updater's own work: cancel() stops it, and a
+## download's progress is reported. An untracked one runs beside that work, as
+## fetch_catalog() does, and touches none of it.
+func _request(url: String, download_to: String, tracked := true) -> Dictionary:
 	var http := _new_request(download_to)
 	add_child(http)
 
-	_active_request = http
-	set_process(true)
+	if tracked:
+		_active_request = http
+		set_process(true)
 	var generation := _generation
 
 	var headers := PackedStringArray([
@@ -629,7 +1289,7 @@ func _request(url: String, download_to: String) -> Dictionary:
 
 	var result: Array = await http.request_completed
 	_teardown_request(http)
-	if generation != _generation:
+	if tracked and generation != _generation:
 		# Ended in the same frame as a cancel(). Nobody wants it.
 		if not download_to.is_empty():
 			DirAccess.remove_absolute(download_to)
@@ -794,6 +1454,7 @@ func _fail(message: String) -> State:
 	# Before the state changes: whoever hears of it asks is_busy(), which must
 	# already say the work is over.
 	_busy = false
+	_switching = false
 	_settled_serial = _check_serial
 	last_error = message
 	push_warning("[UpdateService] " + message)
@@ -804,6 +1465,7 @@ func _fail(message: String) -> State:
 
 func _finish(next: State, message: String) -> State:
 	_busy = false
+	_switching = false
 	_settled_serial = _check_serial
 	last_error = message
 	_set_state(next)
@@ -816,7 +1478,8 @@ func _finish(next: State, message: String) -> State:
 ## Prefers the manifest from the current session, falls back to the copy cached
 ## at the last successful check, and always includes the running build's own
 ## notes -- so the history is readable offline and on a fresh install that has
-## never reached the network.
+## never reached the network. A chosen build's history is its own, kept beside
+## its pack, and the notes built into the app are not its notes.
 func full_changelog() -> Array:
 	var source: Variant = manifest.get("changelog", [])
 	if not (source is Array and not source.is_empty()):
@@ -832,7 +1495,8 @@ func full_changelog() -> Array:
 					seen[version] = true
 					entries.append(entry)
 
-	if not seen.has(BuildInfo.content_version) and not BuildInfo.own_changes.is_empty():
+	if chosen_tag().is_empty() and not seen.has(BuildInfo.content_version) \
+			and not BuildInfo.own_changes.is_empty():
 		entries.append({
 			"content_version": BuildInfo.content_version,
 			"version_name": BuildInfo.version_name,
@@ -985,15 +1649,25 @@ func _cache_changelog() -> void:
 
 
 func _read_cached_changelog() -> Array:
-	if not FileAccess.file_exists(CHANGELOG_CACHE_PATH):
+	var path := _changelog_cache_path()
+	if not FileAccess.file_exists(path):
 		return []
-	var file := FileAccess.open(CHANGELOG_CACHE_PATH, FileAccess.READ)
+	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null:
 		return []
 	var parsed: Variant = JSON.parse_string(file.get_as_text())
 	if parsed is Dictionary and parsed.get("changelog") is Array:
 		return parsed["changelog"]
 	return []
+
+
+## Where the running build's changelog is cached: for a chosen build, beside its pack
+## (see _switch_to()), and otherwise CHANGELOG_CACHE_PATH, the app's own stream's.
+func _changelog_cache_path() -> String:
+	if chosen_tag().is_empty() or not "active_pack_path" in BuildInfo:
+		return CHANGELOG_CACHE_PATH
+	var pack := str(BuildInfo.get("active_pack_path"))
+	return pack.get_base_dir().path_join("changelog.json") if not pack.is_empty() else CHANGELOG_CACHE_PATH
 
 
 ## One line describing where the updater currently stands, for the menu.
@@ -1010,14 +1684,19 @@ func status_text() -> String:
 		State.VERIFYING:
 			return tr("Verifying download…")
 		State.CONTENT_READY:
+			if pending_kind == "chosen":
+				return tr("New build on %s available (v%s).") % [
+					_pending_choice.get("branch", "?"), manifest.get("version_name", pending_version)]
 			return tr("Content update available (v%s).") % manifest.get("version_name", pending_version)
 		State.BINARY_READY:
 			return tr("New app version available (v%s).") % manifest.get("version_name", pending_version)
 		State.RESTART_REQUIRED:
+			if _choice_awaits_restart:
+				return tr("Restart to switch builds.")
 			return tr("Update ready — restart to finish.")
 		State.INSTALL_HANDOFF:
 			return tr("Handed over to the installer.")
-		State.NEEDS_PERMISSION, State.UNAVAILABLE, State.FAILED:
+		State.NEEDS_PERMISSION, State.UNAVAILABLE, State.FAILED, State.PINNED:
 			return last_error
 		_:
 			return ""

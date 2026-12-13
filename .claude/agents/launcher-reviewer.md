@@ -77,11 +77,30 @@ a bypass, not even behind a flag.
 **A check always ends.** `check_for_updates()` must reach `_finish()` or
 `_fail()` on every path, save one: an answer that arrives after the check's
 deadline gave up on it is dropped by `_settle_check()`, because a newer check or
-a download may own the state by then. A script error cannot be caught, so a
+a download may own the state by then. The same goes for the settle functions of
+a chosen build's check and of a switch: `_settle_chosen_check()`,
+`_settle_chosen_offer()` and `_settle_choice()`. A script error cannot be caught, so a
 timer armed at the start, `CHECK_DEADLINE`, fails a check left on `CHECKING`
 (#24); it leaves any other state alone. Keep the deadline longer than
 `MANIFEST_TIMEOUT`, and keep its handler to this script's own state: it is what
 still runs when the check's own code is broken.
+
+**The catalog only lists builds (#118, #119).** It is data on some branch of the
+game's repository, so it is never trusted for where to fetch from: a build whose
+`manifest_url` is not a release download of `update_repo` -- that prefix, then
+one tag segment and one file, with escapes decoded and no climbing out -- is
+left out by `_catalog_build()`, and `choose_build()` checks again whatever it is
+handed. Its manifest and pack are then fetched and verified exactly as an
+update's are, and a build for another `binary_version` is never switched to in
+the app.
+
+**Only the player moves a chosen build backwards or sideways.** A pinned build's
+check reports PINNED and offers nothing; a build that follows its branch is
+offered the tag at the top of it, as an update. The choice record is written
+last, by `BuildInfo.write_selection()`, once the pack is in place and verified;
+nothing may write `update_state.json` after it in the same switch, or the next
+launch drops the choice. A chosen build's changelog is cached beside its pack,
+never in `CHANGELOG_CACHE_PATH`, which belongs to the app's own stream.
 
 **Busy is never a dead end.** While `UpdateService.is_busy()`, the update
 button reads Cancel and calls `cancel()`, and Back on the launcher's screen does
