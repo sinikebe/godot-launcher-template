@@ -1,5 +1,25 @@
 # Working conventions
 
+## This is a public project
+
+Many games use this launcher and sync every change into their own. An issue
+posted for one game must not impose that game's view on all of them.
+
+- **A defect fix** is fine: the launcher then does what it already promised.
+- **A change to what every game gets**, made because one game wants it
+  otherwise, is not. Give games a way to get what they need instead — a
+  `LauncherConfig` field, a hook in `launcher_hooks.gd`, or their own screen
+  and dialogs (docs/SCREEN.md), which let a game show things however it
+  wants — and keep the current behaviour as the default.
+- **A new feature** may be on by default, but a game must be able to turn it
+  off.
+
+When it is unclear whether an issue reports a defect or asks for one game's
+preference, ask the user before writing code.
+
+The launcher lets games do what they need. It never makes them do what one
+game wants.
+
 ## Nothing lives outside `main`
 
 `main` is the only branch that matters. Work is not done until it is committed,

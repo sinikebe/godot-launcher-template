@@ -67,8 +67,12 @@ Brief it to attack the claim, not to confirm it:
 > Where the claim can be settled by running something, run it and paste the
 > output. Reasoning about what a command would print is not evidence.
 >
+> Separately, say what the issue asks for: a defect fix, a new feature, or a
+> change to what every game gets because one game wants it otherwise
+> (CLAUDE.md, "This is a public project").
+>
 > Return one verdict — REAL, NOT REAL, ALREADY FIXED, or UNDETERMINED — with
-> the evidence that decided it.
+> the evidence that decided it, and what the issue asks for.
 
 Four verdicts, not two. A forced binary turns thin evidence into a confident
 wrong answer, and `UNDETERMINED` is the honest outcome when a claim depends on
@@ -100,6 +104,15 @@ way to tell whether it helped.
 Smallest change that addresses the **root cause**, not the symptom. Stay inside
 the issue's scope: if the fix keeps growing, or you find a second bug on the
 way, stop, fix only what the issue describes, and report the rest.
+
+Many games share this launcher, so what the issue asks for shapes the fix:
+
+- **A change to what every game gets**, for one game's sake: the fix is a
+  choice that game can make, and the current behaviour stays the default.
+- **A new feature**: it may be on by default, but a game must be able to turn
+  it off.
+- **Unclear** whether it is a defect or a preference: ask the user before
+  writing code.
 
 Before committing, run whatever this repo actually checks:
 
@@ -155,6 +168,8 @@ agent reviewing its own patch grades its own homework.
 >   bug and left another
 > - find a regression the change introduces
 > - confirm it treats the root cause rather than masking the symptom
+> - find a change to what every game gets that a game cannot turn off or
+>   choose against (CLAUDE.md, "This is a public project")
 >
 > Run the repo's checks. Paste output, not predictions.
 >
