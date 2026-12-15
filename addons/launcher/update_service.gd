@@ -125,6 +125,9 @@ var _switching := false
 ## True once a choice made this session is recorded, or ended, and waits for the next
 ## launch to take effect. A check until then would be about the build still mounted.
 var _choice_awaits_restart := false
+## True once this process has swapped a new app build in beside itself (#140): it is the
+## old build still, and nothing it would check for or install is right any more.
+var _app_build_installed := false
 ## The choice record of the chosen build mounted at launch, or {} when none is. Kept
 ## because a later choice overwrites the record before the restart that mounts it, and
 ## choosing the running build again must be able to put it back.
@@ -394,6 +397,10 @@ func check_for_updates() -> State:
 	# would compare against the build still mounted, and offer what is already chosen.
 	if _choice_awaits_restart:
 		return _finish(State.RESTART_REQUIRED, "")
+	# The new app build is in place, and this process is the old one: the check would
+	# offer the build already installed (#140).
+	if _app_build_installed:
+		return _finish(State.UNAVAILABLE, tr("The new app build is installed. Start the game again to run it."))
 	# Reports a bad branch stamp as well as a missing update_repo. updates_enabled()
 	# stays keyed on update_repo alone, so a misconfigured branch surfaces as an
 	# error the player can see rather than hiding the update bar entirely.
@@ -2097,6 +2104,10 @@ static func app_build_files(entry: Dictionary) -> Variant:
 		# Listed files with nothing to bring them: installing the executable alone would
 		# start it without them.
 		return null
+	if package is Dictionary and (str(package.get("url", "")).is_empty()
+			or str(package.get("sha256", "")).strip_edges().length() != 64):
+		# Refused before downloading it: nothing unauthenticated is installed.
+		return null
 	return files
 
 
@@ -2107,6 +2118,13 @@ func _apply_desktop_binary() -> State:
 	# read from /proc each time, and follows it to its .launcher-old name.
 	var executable := OS.get_executable_path()
 	var files: Variant = app_build_files(pending_artifact)
+	if files != null:
+		# The running executable may be named otherwise than the manifest's: a listed file
+		# of its name would be swapped in twice, and the old executable lost.
+		for item: Dictionary in files:
+			if str(item["path"]).to_lower() == executable.get_file().to_lower():
+				files = null
+				break
 	if files == null:
 		return _fail(tr("The update manifest lists files this app cannot install."))
 	var package: Variant = pending_artifact.get("package")
@@ -2154,6 +2172,9 @@ func _apply_desktop_binary() -> State:
 		manual_download_needed = true
 		return _finish(State.UNAVAILABLE,
 			tr("Could not replace the game's files. Download the new build from the releases page."))
+	# This process runs on, from the replaced file: nothing more may be installed by it.
+	_app_build_installed = true
+	_clear_pending()
 	if OS.create_process(executable, []) <= 0:
 		return _finish(State.UNAVAILABLE, tr("The new app build is installed. Start the game again to run it."))
 	get_tree().quit()
@@ -2216,8 +2237,10 @@ func _write_beside(staged: String, is_package: bool, executable_name: String, ex
 	wanted.append([executable_name, executable, executable_sha.strip_edges().to_lower(), executable_size])
 
 	if not is_package:
-		# The executable alone, already checked by its download.
-		if DirAccess.copy_absolute(staged, executable + NEW_SUFFIX) != OK:
+		# The executable alone, already checked by its download, and checked again as
+		# written: a full disk can cut a copy short with no error.
+		if DirAccess.copy_absolute(staged, executable + NEW_SUFFIX) != OK \
+				or not _holds(executable + NEW_SUFFIX, executable_size, wanted[-1][2]):
 			return cannot_write
 		_make_executable(executable + NEW_SUFFIX)
 		return ""
@@ -2253,13 +2276,30 @@ func _write_beside(staged: String, is_package: bool, executable_name: String, ex
 		file.store_buffer(bytes)
 		var written_ok := file.get_error() == OK
 		file.close()
-		if not written_ok:
+		# Read back: the last bytes reach the disk at close(), which reports nothing.
+		if not written_ok or not _holds(target, bytes.size(), want[2]):
 			zip.close()
 			return cannot_write
-		if want[1] == executable:
+		if want[1] == executable or _is_program(bytes):
 			_make_executable(target)
 	zip.close()
 	return ""
+
+
+## True when the file at [param path] is [param size] bytes long (any size when -1)
+## and hashes to [param sha256].
+static func _holds(path: String, size: int, sha256: String) -> bool:
+	if size >= 0 and _file_size(path) != size:
+		return false
+	return FileAccess.get_sha256(path).to_lower() == sha256
+
+
+## True for an ELF file or a script, which run only when marked executable: a helper
+## program a GDExtension ships beside the game, such as a crash handler.
+static func _is_program(bytes: PackedByteArray) -> bool:
+	if bytes.size() >= 4 and bytes[0] == 0x7f and bytes[1] == 0x45 and bytes[2] == 0x4c and bytes[3] == 0x46:
+		return true
+	return bytes.size() >= 2 and bytes[0] == 0x23 and bytes[1] == 0x21
 
 
 ## Marks [param path] executable on Linux, as an unzipped or copied file is not.
@@ -2281,6 +2321,14 @@ static func _remove_new_files(targets: PackedStringArray) -> void:
 ## every file it had replaced, removes what it had added, and returns false: the build
 ## that was there stays whole. On Linux, from the running process.
 static func _swap_in(targets: PackedStringArray) -> bool:
+	# One file twice would have its .launcher-old, the only copy of the file it replaced,
+	# removed by its second turn.
+	var unique := {}
+	for target in targets:
+		if unique.has(target.to_lower()):
+			_remove_new_files(targets)
+			return false
+		unique[target.to_lower()] = true
 	var done: Array = []
 	var ok := true
 	for target in targets:

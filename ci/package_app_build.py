@@ -19,6 +19,12 @@ lists what it holds.
 An export with nothing beside the executable gets no zip, so a game that uses no
 GDExtension publishes exactly what it did before.
 
+A symbolic link in the export, such as a library's soname link, goes into the zip
+as a copy of the file it points to, which must be inside the export. A Linux
+executable must be an x86_64 build: it is published as <stem>.x86_64, and the
+launcher installs a Linux build only on a machine of the architecture its name
+says.
+
 Usage:
     python3 ci/package_app_build.py --platform windows --export-dir build/windows \\
         --executable Game.exe --release-dir build/release
@@ -44,6 +50,18 @@ RESERVED_SUFFIXES = (".launcher-new", ".launcher-old")
 # A fixed time for every zip entry, so exporting the same files twice gives the
 # same zip, and the same checksum.
 ZIP_TIME = (1980, 1, 1, 0, 0, 0)
+
+# e_machine of an x86_64 ELF file.
+ELF_MACHINE_X86_64 = 62
+
+
+def elf_machine(path: pathlib.Path) -> int | None:
+    """The e_machine of the ELF file at [path], or None when it is not one."""
+    with path.open("rb") as handle:
+        head = handle.read(20)
+    if len(head) < 20 or head[:4] != b"\x7fELF":
+        return None
+    return int.from_bytes(head[18:20], "little" if head[5] == 1 else "big")
 
 
 def unsafe_reason(path: str) -> str:
@@ -85,6 +103,12 @@ def main() -> int:
     executable = args.export_dir / args.executable
     if not executable.is_file():
         raise SystemExit(f"::error::{executable} does not exist: the {args.platform} export did not produce it.")
+    machine = elf_machine(executable) if args.platform == "linux" else None
+    if machine is not None and machine != ELF_MACHINE_X86_64:
+        raise SystemExit(f"::error::{executable} is not an x86_64 build (ELF machine {machine}), but is published "
+                         "as one, and launchers on x86_64 would install it. Set binary_format/architecture to "
+                         "x86_64 in the \"Linux\" export preset.")
+    export_root = args.export_dir.resolve()
 
     others: list[str] = []
     # Windows sees one file where Linux sees two that differ only in case, and the
@@ -92,7 +116,11 @@ def main() -> int:
     seen = {args.executable.lower()}
     for path in sorted(args.export_dir.rglob("*")):
         if path.is_symlink():
-            raise SystemExit(f"::error::{path} is a symbolic link; an app build holds only plain files.")
+            # Zipped as a copy of what it points to, which must be a file of the export.
+            target = path.resolve()
+            if not target.is_file() or not target.is_relative_to(export_root):
+                raise SystemExit(f"::error::{path} is a symbolic link to {target}, which is not a file inside "
+                                 f"{args.export_dir}; an app build holds only files of its own.")
         if not path.is_file() or path == executable:
             continue
         relative = path.relative_to(args.export_dir).as_posix()

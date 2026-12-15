@@ -192,6 +192,16 @@ with open('build/notes/changes.json', encoding='utf-8') as fh:
 if gh release view "$TAG" >/dev/null 2>&1; then
 	echo "Release ${TAG} exists — refreshing its assets."
 	gh release upload "$TAG" "$RELEASE_DIR"/* --clobber
+	# A rolling release keeps every asset an earlier build uploaded. An app build zip
+	# (package_app_build.py, #140) that this build no longer makes would stay beside
+	# the new executable, as a download of an older build, so it goes. Only those two
+	# names: anything else, such as a build attached by hand, is left alone.
+	LINUX_EXECUTABLE="${LINUX_NAME:-${EXE_NAME%.exe}.x86_64}"
+	for stale in "${EXE_NAME%.exe}-windows.zip" "${LINUX_EXECUTABLE%.*}-linux.zip"; do
+		if [[ ! -e "$RELEASE_DIR/$stale" ]]; then
+			gh release delete-asset "$TAG" "$stale" --yes >/dev/null 2>&1 || true
+		fi
+	done
 	gh release edit "$TAG" --title "$RELEASE_TITLE" --notes-file "$NOTES" "${RELEASE_FLAGS[@]}"
 else
 	gh release create "$TAG" "$RELEASE_DIR"/* \

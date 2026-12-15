@@ -479,7 +479,16 @@ The export put different files beside the executable than in the previous releas
 such as a new or updated GDExtension library, while `binary_version` stayed the
 same. Installed apps get those files only with a new app build, so the release
 stops rather than leave them on the old ones. **Fix:** raise `binary_version` in
-`version.json`. See [Native libraries](UPDATES.md#native-libraries-gdextension).
+`version.json`. If your libraries differ on every build (rebuilt in CI, with a
+timestamp in them), set the repository variable `APP_BUILD_FILES_CHECK` to `off`
+instead, and raise `binary_version` yourself when players need new ones. See
+[Native libraries](UPDATES.md#native-libraries-gdextension).
+
+### The Release workflow fails with "is not an x86_64 build"
+
+The `Linux` export preset is set to another architecture, but its build is
+published as `<Game>.x86_64`, and launchers on x86_64 machines would install it.
+**Fix:** set `binary_format/architecture` to `x86_64` in the `Linux` preset.
 
 ### The patch-notes step says "No previous release found"
 

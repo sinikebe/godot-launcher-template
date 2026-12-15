@@ -70,6 +70,10 @@ env:
   # treats unset as this repository, so a script synced into a game whose workflow
   # predates it publishes exactly as before.
   RELEASE_REPO: ${{ vars.RELEASE_REPO || github.repository }}
+  # "off" stops a release from comparing the files beside each desktop executable
+  # with the previous release's (#140), for a game whose libraries are rebuilt and
+  # differ on every release. A repository variable, so no synced file is edited.
+  APP_BUILD_FILES_CHECK: ${{ vars.APP_BUILD_FILES_CHECK }}
 
 jobs:
   release:
@@ -196,7 +200,7 @@ jobs:
         # Only for a game with an export preset named "Linux": without one there is no
         # Linux app build, and Linux players keep content packs and the releases page.
         run: |
-          if grep -qx 'name="Linux"' export_presets.cfg; then
+          if grep -qE '^name[[:space:]]*=[[:space:]]*"Linux"[[:space:]]*$' export_presets.cfg; then
             mkdir -p build/linux
             ~/godot/godot --headless --path . --export-release "Linux" build/linux/${{ steps.version.outputs.linux_name }}
           else

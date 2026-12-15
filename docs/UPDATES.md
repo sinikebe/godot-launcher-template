@@ -267,10 +267,13 @@ libraries. The app downloads the executable alone, or the `package` zip when the
 manifest lists `files`, and checks it against its SHA-256.
 
 It then writes every file beside the running executable as `<name>.launcher-new`,
-checking each against the size and SHA-256 the manifest lists, so a damaged
-download never replaces anything. If the folder cannot be written to, such as
-Program Files, nothing is replaced: the bar says so, and the button reads **Open
-releases page**, as the player has to download the new build by hand.
+checking each against the size and SHA-256 the manifest lists, and reading it back
+once written, so neither a damaged download nor a disk that fills up replaces
+anything. If the folder cannot be written to, such as Program Files, nothing is
+replaced: the bar says so, and the button reads **Open releases page**, as the
+player has to download the new build by hand. On Linux the executable, and any
+other file that is a program (an ELF file or a `#!` script, such as a crash
+handler a GDExtension ships), is marked executable.
 
 Only then are the files swapped in, each by two renames, with the executable last:
 the file in place becomes `<name>.launcher-old`, and `<name>.launcher-new` takes its
@@ -282,8 +285,8 @@ once all are in place.
   starts the new executable and quits. It installs only a build whose executable's
   extension names its own architecture: the pipeline publishes `<Game>.x86_64`, so a
   player on a build you exported for arm64 is sent to the releases page instead.
-- **Windows** cannot rename a running `.exe`, so the app writes a small PowerShell
-  helper, `user://staging/apply_update.ps1`, and quits. The helper waits up to a
+- **Windows** does not let a running `.exe`, or a library it has loaded, be
+  replaced or deleted, so the app writes a small PowerShell helper, `user://staging/apply_update.ps1`, and quits. The helper waits up to a
   minute for the game to exit, does the same renames, and starts the game again, on
   the new build or, when the swap failed, on the old one.
 
@@ -368,14 +371,30 @@ name. The manifest lists the files and the zip (see [The manifest](#the-manifest
 and the release notes link the zip, which a player downloading by hand should unpack
 into a folder of its own.
 
-Installed apps get a library only with a new app build. A release that changes,
-adds or removes a file beside the executable while `binary_version` stays the same
-would leave every installed app with the old files, so `ci/make_manifest.py` stops
-it: *the files beside the executable changed … Raise binary_version in
-version.json.* It compares with the previous release's list, and says nothing when
-that release had none, or had no app build for that platform. A `<Game>.pck` beside
-the executable, from a build exported with `binary_format/embed_pck` off, is left
-out of the comparison: it changes with the content on every release.
+Installed apps get a library only with a new app build. A release that changes or
+adds a file beside the executable while `binary_version` stays the same would leave
+every installed app with the old files, so `ci/make_manifest.py` stops it: *the
+files beside the executable changed … Raise binary_version in version.json.* It
+compares with the previous release's list, and says nothing when that release had
+none, or had no app build for that platform. A file removed does not stop it:
+installed apps keep theirs, unused. A `<Game>.pck` beside the executable, from a
+build exported with `binary_format/embed_pck` off, is left out of the comparison:
+it changes with the content on every release.
+
+The check is skipped on a [branch build](#trying-a-change-on-a-device-before-it-ships),
+whose previous manifest is the default branch's latest release rather than its own.
+A game whose libraries are rebuilt in CI and differ on every release turns it off
+with a repository variable, `APP_BUILD_FILES_CHECK` set to `off` (*Settings →
+Secrets and variables → Actions → Variables*), and then raises `binary_version`
+itself whenever installed apps need the new libraries.
+
+What the export puts beside the executable goes into the zip as it is, with two
+exceptions. A symbolic link, such as a library's soname link, goes in as a copy of
+the file it points to, which must be inside the export. And the `Linux` preset must
+export for x86_64 (`binary_format/architecture`): its build is published as
+`<Game>.x86_64`, which is the architecture the launcher checks, so a build for
+another one stops the release. With PCK encryption on, `ci.yml` cannot compare the
+`Linux` preset's content pack with the desktop one byte for byte, and only notes it.
 
 To adopt this in a game that already ships:
 
@@ -394,7 +413,8 @@ To adopt this in a game that already ships:
    releases page.
 
 A game that publishes with the synced `ci/` but its old workflows lists `"files": []`
-for the executable alone. When it then switches to the new workflows, the first
+for the executable alone, and its pull requests warn that the files beside the
+executable would not ship. When it then switches to the new workflows, the first
 release that lists libraries is stopped until `binary_version` is raised, which is
 the release that installs them.
 

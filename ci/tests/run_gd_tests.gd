@@ -3763,7 +3763,7 @@ func _test_app_build_install() -> void:
 
 	# --- the files a manifest entry lists ---
 	var lib := "new lib".to_utf8_buffer()
-	var package := {"file": "game-linux.zip", "url": "https://example.invalid/z", "sha256": "ab", "size": 1}
+	var package := {"file": "game-linux.zip", "url": "https://example.invalid/z", "sha256": "c".repeat(64), "size": 1}
 	eq(_us.app_build_files({}), [], "no files key: the executable alone (a manifest from before #140)")
 	eq(_us.app_build_files({"files": []}), [], "an empty list: the executable alone")
 	var upper := _listed("libfake.so", lib)
@@ -3792,6 +3792,12 @@ func _test_app_build_install() -> void:
 		var entry: Dictionary = malformed[what]
 		entry["package"] = package
 		eq(_us.app_build_files(entry), null, "malformed files refused: " + what)
+	for what: String in ["url", "sha256"]:
+		var partial := package.duplicate()
+		partial.erase(what)
+		eq(_us.app_build_files({"files": [], "package": partial}), null,
+			"a package with no %s is refused before it is downloaded" % what)
+	eq(_us.app_build_files({"files": [], "package": package}), [], "a package of the executable alone is fine")
 
 	# --- how much the update prompt says it downloads ---
 	var kept_artifact: Dictionary = _us.pending_artifact
@@ -3847,6 +3853,12 @@ func _test_app_build_install() -> void:
 	_write_bytes(dir.path_join("added.so") + _us.NEW_SUFFIX, dep)
 	# No game.x86_64.launcher-new: the last rename fails.
 	targets = PackedStringArray([dir.path_join("libfake.so"), dir.path_join("added.so"), exe])
+	var twice := PackedStringArray([dir.path_join("libfake.so"), dir.path_join("LIBFAKE.so"), exe])
+	check(not _us._swap_in(twice), "a swap naming one file twice refuses before renaming anything")
+	eq(_read_bytes(dir.path_join("libfake.so")), "old lib".to_utf8_buffer(), "a swap naming one file twice: nothing replaced")
+	check(not FileAccess.file_exists(dir.path_join("libfake.so") + _us.NEW_SUFFIX),
+		"a swap naming one file twice: what was written is removed")
+	_write_bytes(dir.path_join("libfake.so") + _us.NEW_SUFFIX, lib)
 	check(not _us._swap_in(targets), "rollback: a failed rename fails the swap")
 	eq(_read_bytes(exe), "old exe".to_utf8_buffer(), "rollback: the executable is the old one")
 	eq(_read_bytes(dir.path_join("libfake.so")), "old lib".to_utf8_buffer(), "rollback: the old library is back")
@@ -3894,6 +3906,22 @@ func _test_app_build_install() -> void:
 		exe, files)
 	check(cannot_write.contains("cannot be written to"), "a file it cannot write: says the folder is not writable")
 	check(FileAccess.file_exists(staged), "a file it cannot write: the good download is kept")
+
+	# --- a program beside the executable stays one on Linux ---
+	exe = _install_app_dir()
+	var elf := PackedByteArray([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0])
+	var script_bytes := "#!/bin/sh\necho hi\n".to_utf8_buffer()
+	files = [_listed("crash_handler", elf), _listed("tool.sh", script_bytes), _listed("libfake.so", lib)]
+	_make_zip(staged, {"game.x86_64": new_exe, "crash_handler": elf, "tool.sh": script_bytes, "libfake.so": lib})
+	eq(_us._write_beside(staged, true, "game.x86_64", _sha_of(new_exe), new_exe.size(), exe, files), "",
+		"package with programs: written")
+	var dir_now := exe.get_base_dir()
+	for program: String in ["crash_handler", "tool.sh"]:
+		check(FileAccess.get_unix_permissions(dir_now.path_join(program) + _us.NEW_SUFFIX) & FileAccess.UNIX_EXECUTE_OWNER != 0,
+			"an ELF file or a script beside the executable is marked executable: " + program)
+	eq(FileAccess.get_unix_permissions(dir_now.path_join("libfake.so") + _us.NEW_SUFFIX) & FileAccess.UNIX_EXECUTE_OWNER, 0,
+		"a file that is no program is not")
+	_us._remove_new_files(_us._app_build_targets(exe, files))
 
 	# --- the executable alone ---
 	exe = _install_app_dir()
@@ -4001,6 +4029,19 @@ func _test_app_build_apply() -> void:
 	result = await _us._apply_desktop_binary()
 	eq(result, _us.State.FAILED, "apply: a manifest listing a file it cannot install fails")
 	eq(_us.last_error, "The update manifest lists files this app cannot install.", "apply: and says why")
+
+	# A listed file named as the running executable, which the manifest calls otherwise.
+	_us.pending_artifact["files"] = [{"path": OS.get_executable_path().get_file().to_upper(), "size": 1,
+		"sha256": "a".repeat(64)}]
+	result = await _us._apply_desktop_binary()
+	eq(result, _us.State.FAILED, "apply: a listed file that is the running executable is refused")
+
+	# A process that has swapped a new build in beside itself offers nothing more.
+	_us._app_build_installed = true
+	result = await _us.check_for_updates()
+	eq(result, _us.State.UNAVAILABLE, "after a swap: a check offers nothing")
+	eq(_us.last_error, "The new app build is installed. Start the game again to run it.", "after a swap: and says why")
+	_us._app_build_installed = false
 
 	_us._clear_pending()
 	_us.state = _us.State.IDLE

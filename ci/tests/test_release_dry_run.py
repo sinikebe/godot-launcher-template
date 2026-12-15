@@ -192,6 +192,7 @@ class Rehearsal(Sandbox):
         self.assertEqual([f["path"] for f in linux["files"]], ["libfoo.linux.x86_64.so"])
         # The rehearsal itself fails when the notes do not link each zip.
         self.assertIn("asked for a latest release with 9 assets", result.stdout)
+        self.assertNotIn("that this release would not publish", result.stdout)
 
     def test_a_release_yml_from_before_140_still_rehearses(self):
         # ci/ is synced into a game; .github/workflows/ is copied by hand, later. Its old
@@ -218,6 +219,8 @@ class Rehearsal(Sandbox):
         self.assertNotIn("package", windows)
         self.assertNotIn("linux", manifest["artifacts"]["binary"])
         self.assertIn("asked for a latest release with 6 assets", result.stdout)
+        # It passes, but says the libraries beside the executable would not ship.
+        self.assertIn("::warning::build/windows holds files beside LauncherDemo.exe", result.stdout)
 
     def test_a_linux_build_alone_is_linked_as_its_executable(self):
         (self.root / "build" / "linux").mkdir()

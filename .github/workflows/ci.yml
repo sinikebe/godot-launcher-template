@@ -32,6 +32,10 @@ env:
   # Where release.yml publishes, so the notes and the rehearsal below describe the
   # release as it would really go out.
   RELEASE_REPO: ${{ vars.RELEASE_REPO || github.repository }}
+  # "off" stops a release from comparing the files beside each desktop executable
+  # with the previous release's (#140), for a game whose libraries are rebuilt and
+  # differ on every release. A repository variable, so no synced file is edited.
+  APP_BUILD_FILES_CHECK: ${{ vars.APP_BUILD_FILES_CHECK }}
 
 jobs:
   build:
@@ -187,7 +191,7 @@ jobs:
       - name: Export Linux executable
         # As release.yml: only for a game with an export preset named "Linux".
         run: |
-          if grep -qx 'name="Linux"' export_presets.cfg; then
+          if grep -qE '^name[[:space:]]*=[[:space:]]*"Linux"[[:space:]]*$' export_presets.cfg; then
             mkdir -p build/linux
             ~/godot/godot --headless --path . --export-release "Linux" build/linux/${{ steps.version.outputs.linux_name }}
           else
@@ -206,9 +210,12 @@ jobs:
           # The desktop pack is published for Linux too, which is right only while the
           # Linux preset exports the same bytes (see release.yml). A game with a
           # "Linux" preset is checked here.
-          if grep -qx 'name="Linux"' export_presets.cfg; then
+          if grep -qE '^name[[:space:]]*=[[:space:]]*"Linux"[[:space:]]*$' export_presets.cfg; then
             ~/godot/godot --headless --path . --export-pack "Linux" build/content/content-linux-check.pck
-            if ! cmp -s build/content/content-desktop.pck build/content/content-linux-check.pck; then
+            if grep -qE '^encrypt_pck[[:space:]]*=[[:space:]]*true' export_presets.cfg; then
+              # Encrypted with a random seed, two exports of one pack differ as well.
+              echo "::notice::PCK encryption is on, so the \"Linux\" preset's content pack is not compared with the desktop one. Keep their texture_format/* options and custom_features the same."
+            elif ! cmp -s build/content/content-desktop.pck build/content/content-linux-check.pck; then
               echo "::error::The \"Linux\" preset exports a different content pack from \"Windows Desktop\", but the release publishes the Windows one for Linux. Give the two presets the same texture_format/* options and custom_features."
               exit 1
             fi

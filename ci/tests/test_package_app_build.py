@@ -109,11 +109,44 @@ class PackageAppBuild(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, "the executable's own name counts too")
         self.assertIn("differs only in case", result.stderr)
 
-    def test_a_symbolic_link_stops_it(self):
-        (self.export / "link.dll").symlink_to(self.export / "Game.exe")
+    def test_a_symbolic_link_inside_the_export_is_zipped_as_a_copy(self):
+        # A library's soname link, as a [dependencies] folder keeps it on Linux.
+        (self.export / "libdir").mkdir()
+        (self.export / "libdir" / "libbar.so.1").write_bytes(b"bar")
+        (self.export / "libdir" / "libbar.so").symlink_to("libbar.so.1")
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with zipfile.ZipFile(self.release / "Game-windows.zip") as archive:
+            self.assertEqual(archive.read("libdir/libbar.so"), b"bar")
+            self.assertEqual(archive.read("libdir/libbar.so.1"), b"bar")
+            self.assertFalse(stat.S_ISLNK(archive.getinfo("libdir/libbar.so").external_attr >> 16))
+
+    def test_a_symbolic_link_out_of_the_export_or_to_a_folder_stops_it(self):
+        outside = self.tmp / "secret.txt"
+        outside.write_bytes(b"not the game's")
+        (self.export / "link.dll").symlink_to(outside)
         result = self.run_script()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("symbolic link", result.stderr)
+        (self.export / "link.dll").unlink()
+        (self.export / "sub").mkdir()
+        (self.export / "linked").symlink_to(self.export / "sub", target_is_directory=True)
+        result = self.run_script()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("symbolic link", result.stderr)
+
+    def test_a_linux_executable_for_another_architecture_stops_it(self):
+        self.export = self.tmp / "build" / "linux"
+        self.export.mkdir(parents=True)
+        def elf(machine):
+            return b"\x7fELF\x02\x01\x01" + bytes(11) + machine.to_bytes(2, "little") + bytes(40)
+        (self.export / "Game.x86_64").write_bytes(elf(183))  # aarch64
+        result = self.run_script("linux", "Game.x86_64")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("not an x86_64 build", result.stderr)
+        (self.export / "Game.x86_64").write_bytes(elf(62))
+        result = self.run_script("linux", "Game.x86_64")
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_an_executable_name_with_a_folder_is_refused(self):
         result = self.run_script(executable="sub/Game.exe")

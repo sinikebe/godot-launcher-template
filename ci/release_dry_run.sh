@@ -143,6 +143,18 @@ if [[ -n "$empty" ]]; then
 	exit 1
 fi
 
+# A release.yml from before #140 copies the executable alone. A game whose export
+# leaves files beside it, such as a GDExtension's libraries, would publish a build
+# that cannot start: said here, while it is still a pull request.
+for export in "build/windows:$EXE_NAME:windows" "build/linux:$LINUX_NAME:linux"; do
+	IFS=: read -r export_dir executable platform <<<"$export"
+	[[ -f "$export_dir/$executable" ]] || continue
+	if [[ -n "$(find "$export_dir" -mindepth 1 ! -type d ! -name "$executable" -print -quit)" ]] \
+		&& [[ ! -f "$RELEASE_DIR/${executable%.*}-$platform.zip" ]]; then
+		echo "::warning::$export_dir holds files beside $executable that this release would not publish, so the app build would start without them. Copy the template's release.yml, which zips them with it (docs/UPDATES.md, Native libraries)."
+	fi
+done
+
 run_release_step "Build update manifest"
 
 RELEASE_DIR="$RELEASE_DIR" python3 - <<'PY'

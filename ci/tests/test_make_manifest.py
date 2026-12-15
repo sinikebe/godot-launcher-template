@@ -16,11 +16,13 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 import pathlib
 import sys
 import tempfile
 import types
 import unittest
+from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("make_manifest", HERE.parent / "make_manifest.py")
@@ -254,8 +256,16 @@ class EndToEnd(unittest.TestCase):
 class AppBuildFiles(unittest.TestCase):
     """A desktop app build's zip and the files it holds beside the executable (#140)."""
 
-    setUp = EndToEnd.setUp
     run_main = EndToEnd.run_main
+
+    def setUp(self):
+        EndToEnd.setUp(self)
+        # Either turns the check off; a run under CI or a shell may have them set.
+        environ = mock.patch.dict(os.environ)
+        environ.start()
+        self.addCleanup(environ.stop)
+        for name in ("RELEASE_BRANCH", "APP_BUILD_FILES_CHECK"):
+            os.environ.pop(name, None)
 
     def write_zip(self, name, members):
         import zipfile
@@ -355,16 +365,44 @@ class AppBuildFiles(unittest.TestCase):
                           "--previous-manifest", str(self.previous(self.listed(**{"lib.dll": b"library"}))))
         self.assertEqual(len(m["artifacts"]["binary"]["windows"]["files"]), 1)
 
-    def test_changed_added_or_removed_files_under_the_same_binary_version_stop_the_release(self):
+    def test_changed_or_added_files_under_the_same_binary_version_stop_the_release(self):
         exe = self.exe()
         self.write_zip("Game-windows.zip", {"Game.exe": b"exe bytes", "lib.dll": b"new library", "new.dll": b"n"})
         message = self.fails("--artifact", "binary:windows:%s" % exe, "--previous-manifest",
                              str(self.previous(self.listed(**{"lib.dll": b"library", "gone.dll": b"g"}))))
         self.assertIn("binary:windows", message)
         self.assertIn("added: new.dll", message)
-        self.assertIn("removed: gone.dll", message)
         self.assertIn("changed: lib.dll", message)
+        self.assertNotIn("gone.dll", message)
         self.assertIn("Raise binary_version", message)
+        self.assertIn("APP_BUILD_FILES_CHECK", message)
+
+    def test_a_file_removed_needs_no_new_binary_version(self):
+        # Installed apps keep it beside the executable, and nothing uses it any more.
+        exe = self.exe()
+        self.write_zip("Game-windows.zip", {"Game.exe": b"exe bytes", "lib.dll": b"library"})
+        self.run_main("--artifact", "binary:windows:%s" % exe, "--previous-manifest",
+                      str(self.previous(self.listed(**{"lib.dll": b"library", "gone.dll": b"g"}))))
+
+    def test_a_previous_list_written_by_hand_is_read_leniently(self):
+        exe = self.exe()
+        self.write_zip("Game-windows.zip", {"Game.exe": b"exe bytes", "lib.dll": b"library"})
+        upper = [{"path": "lib.dll", "size": 7, "sha256": hashlib.sha256(b"library").hexdigest().upper()},
+                 {"size": 1, "sha256": "ab"}]
+        self.run_main("--artifact", "binary:windows:%s" % exe, "--previous-manifest", str(self.previous(upper)))
+
+    def test_the_check_is_skipped_on_a_branch_build_and_when_the_game_turns_it_off(self):
+        # A branch build's previous manifest is the default branch's latest release, not its own.
+        exe = self.exe()
+        self.write_zip("Game-windows.zip", {"Game.exe": b"exe bytes", "lib.dll": b"new library"})
+        previous = str(self.previous(self.listed(**{"lib.dll": b"library"})))
+        for env in ({"RELEASE_BRANCH": "dev"}, {"APP_BUILD_FILES_CHECK": "off"}, {"APP_BUILD_FILES_CHECK": " OFF "}):
+            with self.subTest(env=env), mock.patch.dict(os.environ, env):
+                self.run_main("--artifact", "binary:windows:%s" % exe, "--previous-manifest", previous)
+        for env in ({"RELEASE_BRANCH": ""}, {"APP_BUILD_FILES_CHECK": "on"}, {"APP_BUILD_FILES_CHECK": ""}):
+            with self.subTest(env=env), mock.patch.dict(os.environ, env):
+                self.assertIn("Raise binary_version",
+                              self.fails("--artifact", "binary:windows:%s" % exe, "--previous-manifest", previous))
 
     def test_files_first_published_under_the_same_binary_version_stop_the_release(self):
         # The previous release, from this pipeline, said its build had nothing beside it.

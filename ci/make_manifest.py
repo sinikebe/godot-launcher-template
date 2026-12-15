@@ -28,9 +28,14 @@ the executable alone. An app that predates #140 reads only "url", and installs t
 executable as it always did.
 
 Those files reach installed apps only with a new app build. So a release that keeps
-the previous release's binary_version must keep its files too: one that changes
-them stops here, saying what changed, rather than ship a build whose installed apps
-keep the files they have.
+the previous release's binary_version must keep its files too: one that adds or
+changes one stops here, saying what changed, rather than ship a build whose
+installed apps keep the files they have. A file removed is not checked: installed
+apps keep it, unused. Not checked either on a branch build (RELEASE_BRANCH set),
+whose previous manifest is the default branch's latest release and not its own,
+nor when APP_BUILD_FILES_CHECK is "off": a game whose libraries are rebuilt in CI
+and differ on every release sets that repository variable, and raises
+binary_version itself whenever installed apps need the new ones.
 """
 
 from __future__ import annotations
@@ -39,6 +44,7 @@ import argparse
 import datetime
 import hashlib
 import json
+import os
 import pathlib
 import sys
 import urllib.parse
@@ -169,18 +175,19 @@ def check_files_kept(artifacts: dict, previous: object, binary_version: int) -> 
         main_pack = f"{pathlib.PurePath(entry['file']).stem}.pck"
         now = {f["path"]: f["sha256"] for f in entry["files"] if f["path"] != main_pack}
         then = {
-            str(f.get("path")): str(f.get("sha256"))
+            f["path"]: str(f.get("sha256", "")).strip().lower()
             for f in before["files"]
-            if isinstance(f, dict) and f.get("path") != main_pack
+            if isinstance(f, dict) and isinstance(f.get("path"), str) and f["path"] != main_pack
         }
-        if now == then:
-            continue
+        # A file removed needs no new app build: installed apps keep it, and the new
+        # content no longer uses it.
         added = sorted(set(now) - set(then))
-        removed = sorted(set(then) - set(now))
         changed = sorted(p for p in set(now) & set(then) if now[p] != then[p])
+        if not added and not changed:
+            continue
         what = "; ".join(
             f"{label}: {', '.join(paths)}"
-            for label, paths in (("added", added), ("removed", removed), ("changed", changed))
+            for label, paths in (("added", added), ("changed", changed))
             if paths
         )
         problems.append(f"binary:{platform}: the files beside the executable changed ({what})")
@@ -189,7 +196,8 @@ def check_files_kept(artifacts: dict, previous: object, binary_version: int) -> 
             "\n".join(problems)
             + f"\nbinary_version is still {binary_version}, as in the previous release, so apps already "
             "installed would keep the files they have: they get these only with a new app build. Raise "
-            "binary_version in version.json."
+            "binary_version in version.json. If these files differ on every build, set the repository "
+            "variable APP_BUILD_FILES_CHECK to off (docs/UPDATES.md, Native libraries)."
         )
 
 
@@ -285,7 +293,14 @@ def main() -> int:
         if kind == "binary" and platform in DESKTOP_PLATFORMS:
             describe_package(artifacts[kind][platform], platform, path, base_url)
 
-    check_files_kept(artifacts, load_json(args.previous_manifest), args.binary_version)
+    if os.environ.get("RELEASE_BRANCH", ""):
+        print("Branch build: the files beside each executable are not compared with the previous "
+              "release, which is the default branch's.")
+    elif os.environ.get("APP_BUILD_FILES_CHECK", "").strip().lower() == "off":
+        print("APP_BUILD_FILES_CHECK is off: the files beside each executable are not compared with "
+              "the previous release.")
+    else:
+        check_files_kept(artifacts, load_json(args.previous_manifest), args.binary_version)
 
     released_at = (
         datetime.datetime.now(datetime.timezone.utc)
