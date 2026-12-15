@@ -41,12 +41,16 @@ print(name)
 print(slug)
 print(f"{slug}.apk")
 print(f"{exe}.exe")
+print(f"{exe}.x86_64")
 PYEOF
 )
 GAME_NAME="${_DERIVED[0]}"
 GAME_SLUG="${_DERIVED[1]}"
 APK_NAME="${_DERIVED[2]}"
 EXE_NAME="${_DERIVED[3]}"
+# The Linux executable, for a game with a "Linux" export preset (#140). Godot names
+# the x86_64 build this way; the release only publishes it when the preset exists.
+LINUX_NAME="${_DERIVED[4]}"
 
 VERSION_NAME="$(python3 -c 'import json;print(json.load(open("version.json",encoding="utf-8"))["version_name"])')"
 BINARY_VERSION="$(python3 -c 'import json;print(int(json.load(open("version.json",encoding="utf-8"))["binary_version"]))')"
@@ -376,6 +380,7 @@ fi
 echo "game_name=${GAME_NAME}"
 echo "apk_name=${APK_NAME}"
 echo "exe_name=${EXE_NAME}"
+echo "linux_name=${LINUX_NAME}"
 echo "version_name=${VERSION_NAME}"
 echo "binary_version=${BINARY_VERSION}"
 echo "content_version=${CONTENT_VERSION}"
@@ -390,6 +395,7 @@ if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
 		echo "game_slug=${GAME_SLUG}"
 		echo "apk_name=${APK_NAME}"
 		echo "exe_name=${EXE_NAME}"
+		echo "linux_name=${LINUX_NAME}"
 		echo "version_name=${VERSION_NAME}"
 		echo "binary_version=${BINARY_VERSION}"
 		echo "content_version=${CONTENT_VERSION}"

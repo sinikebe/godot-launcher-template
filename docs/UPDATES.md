@@ -66,13 +66,16 @@ Windows, so a new download must never try to overwrite the one in use.
 Downloads are staged in `user://staging/` first, and a launch clears out what is
 provably dead there rather than emptying it. A second copy of the app may be
 downloading into it, an APK may be open in the system installer, and the Windows
-helper waits up to a minute for the app to exit before it copies `update-<n>.exe`.
-So two rules apply: `update-<n>.apk` and `update-<n>.exe` with *n* at or below this
-binary's own `binary_version` are removed (that update is installed), and any other
-file of that kind (`*.part`, `apply_update.ps1`, an update for a newer
-binary) is removed once more than 24 hours have passed since it was last written. A good APK left by
-backing out of the installer therefore stays long enough to be reused. Files the
-launcher did not write are left alone.
+helper waits up to a minute for the app to exit before it swaps the new build in.
+So two rules apply: `update-<n>.apk`, `update-<n>.exe`, `update-<n>.zip` and
+`update-<n>.x86_64` with *n* at or below this binary's own `binary_version` are
+removed (that update is installed), and any other file of that kind (`*.part`,
+`apply_update.ps1`, an update for a newer binary) is removed once more than 24 hours
+have passed since it was last written. A good APK left by backing out of the
+installer therefore stays long enough to be reused. Files the launcher did not
+write are left alone. The `.zip` and `.x86_64` names are swept by `UpdateService`,
+which ships in content packs, rather than by `BuildInfo`, so apps built before
+launcher 2.18.0 sweep them too.
 
 ## The manifest
 
@@ -119,7 +122,10 @@ gets a fresh answer.
   "released_at": "2026-09-13T12:00:00Z",
   "artifacts": {
     "binary":  { "android": { "file": "…", "url": "…", "size": 0, "sha256": "…" },
-                 "windows": { … } },
+                 "windows": { "file": "…", "url": "…", "size": 0, "sha256": "…",
+                              "files": [ { "path": "…", "size": 0, "sha256": "…" } ],
+                              "package": { "file": "…", "url": "…", "size": 0, "sha256": "…" } },
+                 "linux":   { … } },
     "content": { "android": { … }, "windows": { … }, "linux": { … }, "macos": { … } }
   },
   "changelog": [
@@ -132,6 +138,13 @@ gets a fresh answer.
 
 The client compares `binary_version` first. A new binary wins over a pending
 content pack, because the binary carries its own content anyway.
+
+A desktop app build (`windows`, and `linux` when the game has a `Linux` preset) also
+lists `files`: what its export put beside the executable, such as a GDExtension's
+libraries, each with its path, size and SHA-256. It is `[]` for an executable alone.
+When the list is not empty, `package` is the zip of the executable and those files,
+which is what the app downloads instead of `url`. Apps built before launcher 2.18.0
+read only `url`; see [Native libraries](#native-libraries-gdextension).
 
 Every download is hashed and compared against `sha256` before it is installed.
 A mismatch is deleted, not installed. An artifact with no checksum is refused
@@ -246,16 +259,31 @@ intent is attempted anyway, since the system installer prompts on its own.
 > If a future change needs androidx-startup, switch the preset to
 > `gradle_build/use_gradle_build=true` and bump `binary_version`.
 
-### Windows — swap on exit
+### Windows and Linux — the new build beside the old one, then a swap
 
-The Windows build is a single self-contained `.exe` (the pack is embedded at
-export time), so installing an update is one file copy. A running executable
-cannot overwrite itself, so the app writes a small PowerShell helper,
-`user://staging/apply_update.ps1`, and quits. The helper waits up to a minute for
-the game's PID to exit, copies the new file over the old one, and relaunches. The
-copy needs write access to the `.exe`'s folder: from somewhere the player cannot
-write, such as Program Files, it fails, and the game stays closed on the old
-version.
+The pack is embedded in the executable at export time, so an app build is the
+executable plus whatever the export put beside it: nothing, or a GDExtension's
+libraries. The app downloads the executable alone, or the `package` zip when the
+manifest lists `files`, and checks it against its SHA-256.
+
+It then writes every file beside the running executable as `<name>.launcher-new`,
+checking each against the size and SHA-256 the manifest lists, so a damaged
+download never replaces anything. If the folder cannot be written to, such as
+Program Files, nothing is replaced: the bar says so, and the button reads **Open
+releases page**, as the player has to download the new build by hand.
+
+Only then are the files swapped in, each by two renames, with the executable last:
+the file in place becomes `<name>.launcher-old`, and `<name>.launcher-new` takes its
+name. If a rename fails, every file already swapped is put back, so an executable
+never starts beside another build's libraries. The `.launcher-old` files are removed
+once all are in place.
+
+- **Linux** renames the files from the running game, which the system allows, then
+  starts the new executable and quits.
+- **Windows** cannot rename a running `.exe`, so the app writes a small PowerShell
+  helper, `user://staging/apply_update.ps1`, and quits. The helper waits up to a
+  minute for the game to exit, does the same renames, and starts the game again, on
+  the new build or, when the swap failed, on the old one.
 
 ### Content updates, everywhere
 
@@ -294,26 +322,28 @@ if OS.has_feature("web"):
     BuildInfo.config.show_update_bar = false
 ```
 
-### What a binary update cannot do off Android and Windows
+### What a binary update cannot do on macOS
 
-`_apply_binary()` swaps the APK on Android and the `.exe` on Windows. There is no
-equivalent for Linux or macOS, so those platforms carry no `binary` entry in the
-manifest, and nothing in CI will ever publish one.
+`_apply_binary()` installs the APK on Android and swaps the app build in on Windows
+and Linux. There is no equivalent for macOS, and CI publishes no macOS binary. Nor
+does it publish a Linux one for a game without a `Linux` export preset.
 
-A release that raises `binary_version` therefore ends on `UNAVAILABLE` there, but the
-app does not pretend CI is behind. `UpdateService.manual_download_needed` is set,
-the status bar reads "Version X needs a new build for linux. Open the releases page
-to download it.", and the button reads **"Open releases page"** and opens it
+A release that raises `binary_version` therefore ends on `UNAVAILABLE` on macOS, and
+on Linux when the manifest has no `linux` binary, but the app does not pretend CI is
+behind. `UpdateService.manual_download_needed` is set, the status bar reads "Version
+X needs a new build for macos. Open the releases page to download it.", and the
+button reads **"Open releases page"** and opens it
 (`UpdateService.open_releases_page()`). If the config cannot name a release page,
 the button falls back to re-checking.
 
-The releases page only helps if there is something on it: CI publishes no Linux or
-macOS binary, so a game that ships on those platforms has to attach its own build to
-the release by hand.
+The releases page only helps if there is something on it: a game that ships on macOS,
+or on Linux without a `Linux` preset, has to attach its own build to the release by
+hand.
 
-Which platforms get this treatment is `UpdateService.MANUAL_BINARY_PLATFORMS`. On Android
-and Windows a missing `binary` entry still means CI has not built it yet, and keeps the
-"none is published for <platform> yet" wording.
+Which platforms get this treatment is `UpdateService.MANUAL_BINARY_PLATFORMS`, `linux`
+and `macos`: it decides only what a missing `binary` entry means. On Android and
+Windows a missing entry still means CI has not built it yet, and keeps the "none is
+published for <platform> yet" wording.
 
 `apply_pending_update()` still returns immediately while `pending_artifact` is empty, and the
 `shell_open` fallback at the end of `_apply_binary()` stays reachable only when a manifest
@@ -323,6 +353,46 @@ install" invariant, so the release-page path does not go through it.
 Most releases do not need a new binary: `binary_version` is bumped by hand and
 only for a change a content pack cannot deliver, such as an engine upgrade, a new
 permission, or a new plugin.
+
+### Native libraries (GDExtension)
+
+Godot cannot load a GDExtension's library from a pack: the export writes it beside
+the executable (`libfoo.windows.x86_64.dll`, or a `[dependencies]` target in its own
+subfolder), and the game fails to start without it. So the release publishes, for
+each desktop build that has anything beside its executable, a zip of the executable
+and those files, `<Game>-windows.zip` or `<Game>-linux.zip`
+(`ci/package_app_build.py`). The bare executable is still published under its usual
+name. The manifest lists the files and the zip (see [The manifest](#the-manifest)),
+and the release notes link the zip, which a player downloading by hand should unpack
+into a folder of its own.
+
+Installed apps get a library only with a new app build. A release that changes,
+adds or removes a file beside the executable while `binary_version` stays the same
+would leave every installed app with the old files, so `ci/make_manifest.py` stops
+it: *the files beside the executable changed … Raise binary_version in
+version.json.* It compares with the previous release's list, and says nothing when
+that release had none, or had no app build for that platform. A `<Game>.pck` beside
+the executable, from a build exported with `binary_format/embed_pck` off, is left
+out of the comparison: it changes with the content on every release.
+
+To adopt this in a game that already ships:
+
+1. Let the launcher sync bring in `addons/launcher/` and `ci/`, and copy the
+   template's `release.yml` and `ci.yml` into `.github/workflows/`, as the sync's
+   pull request says to.
+2. Optionally add a `Linux` export preset, with the same filters as `Windows Desktop`
+   and `binary_format/embed_pck=true`, to have CI build and publish Linux too.
+3. Release without raising `binary_version`. Players get the new launcher in that
+   release's content pack.
+4. Once it has reached them, raise `binary_version` in a later release. The new
+   launcher installs that app build with its libraries. An older one installs the
+   Windows executable alone, as it always did, and sends a Linux player to the
+   releases page.
+
+A game that publishes with the synced `ci/` but its old workflows lists `"files": []`
+for the executable alone. When it then switches to the new workflows, the first
+release that lists libraries is stopped until `binary_version` is raised, which is
+the release that installs them.
 
 ## Signing
 
@@ -832,11 +902,12 @@ The fastest loop, without touching a phone:
 
 1. Run the project from the editor. It reports version `0`/`0`, so any published
    release looks newer — as a new *app* build, since `binary_version` is
-   compared first. On Windows the menu offers **Update app**, downloads and
-   verifies the `.exe`, and stops at "Running from the editor — the new build
-   was saved to …". On Linux and macOS it reads "Version X needs a new build for
-   linux. Open the releases page to download it." (`macos` on a Mac), which
-   exercises only the check. Neither exercises a content update.
+   compared first. On Windows, and on Linux when the release has a Linux build,
+   the menu offers **Update app**, downloads and verifies the executable or its
+   zip, and stops at "Running from the editor — the new build was saved to …".
+   On macOS, and on Linux without a Linux build, it reads "Version X needs a new
+   build for macos. Open the releases page to download it.", which exercises
+   only the check. None of these exercises a content update.
 2. To test content updates, run a build whose `binary_version` matches the
    published release's and whose `content_version` is lower: install the
    release before the latest, or export one after `bash ci/prepare_build.sh` on

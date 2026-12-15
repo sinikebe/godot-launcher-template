@@ -74,6 +74,8 @@ func _initialize() -> void:
 	_test_kept_builds()
 	_test_builds_view()
 	_test_catalog_answers()
+	_test_app_build_install()
+	await _test_app_build_apply()
 	# The launcher scene needs the tree, which root enters only once _initialize() has
 	# returned: nothing added to it before then is made ready.
 	await process_frame
@@ -3680,6 +3682,7 @@ func _test_removal_pack() -> void:
 
 func _cleanup() -> void:
 	_wipe_staging()
+	_remove_tree(APP_DIR)
 	_wipe()
 	_wipe_chosen()
 	if FileAccess.file_exists(_us.CATALOG_CACHE_PATH):
@@ -3689,3 +3692,288 @@ func _cleanup() -> void:
 		for file in dir.get_files():
 			if file.begins_with("marker-") or file.begins_with("override-") or file.begins_with("chosen-") or file == "changelog.json":
 				dir.remove(file)
+
+
+# ---------------------------------------------------------------------------
+# Desktop app builds (#140)
+# ---------------------------------------------------------------------------
+
+const APP_DIR := "user://appbuild"
+
+
+func _sha_of(bytes: PackedByteArray) -> String:
+	var hashing := HashingContext.new()
+	hashing.start(HashingContext.HASH_SHA256)
+	if not bytes.is_empty():
+		hashing.update(bytes)
+	return hashing.finish().hex_encode()
+
+
+func _make_zip(path: String, entries: Dictionary) -> void:
+	var zip := ZIPPacker.new()
+	zip.open(path)
+	for name: String in entries:
+		zip.start_file(name)
+		var bytes: PackedByteArray = entries[name]
+		if not bytes.is_empty():
+			zip.write_file(bytes)
+		zip.close_file()
+	zip.close()
+
+
+func _read_bytes(path: String) -> PackedByteArray:
+	return FileAccess.get_file_as_bytes(path) if FileAccess.file_exists(path) else PackedByteArray()
+
+
+func _listed(path: String, bytes: PackedByteArray) -> Dictionary:
+	return {"path": path, "size": bytes.size(), "sha256": _sha_of(bytes)}
+
+
+## A folder holding an installed app build: its executable and one library.
+func _install_app_dir() -> String:
+	_remove_tree(APP_DIR)
+	DirAccess.make_dir_recursive_absolute(APP_DIR)
+	_write_bytes(APP_DIR.path_join("game.x86_64"), "old exe".to_utf8_buffer())
+	_write_bytes(APP_DIR.path_join("libfake.so"), "old lib".to_utf8_buffer())
+	return ProjectSettings.globalize_path(APP_DIR.path_join("game.x86_64"))
+
+
+func _leftovers(dir_path: String) -> Array:
+	var found: Array = []
+	var dir := DirAccess.open(dir_path)
+	if dir == null:
+		return found
+	for file in dir.get_files():
+		if file.ends_with(_us.NEW_SUFFIX) or file.ends_with(_us.OLD_SUFFIX):
+			found.append(file)
+	for sub in dir.get_directories():
+		for file: String in _leftovers(dir_path.path_join(sub)):
+			found.append(sub.path_join(file))
+	return found
+
+
+func _test_app_build_install() -> void:
+	# --- the paths an app build may install (the same rules as ci/package_app_build.py) ---
+	for good: String in ["libfake.so", "deps/dep.dll", "a b.dll", "lib.so.1", ".hidden"]:
+		eq(_us.install_path_problem(good), "", "installable path: " + good)
+	for bad: String in ["", "/abs.so", "a//b", "./a", "a/./b", "../a", "a/..", "a\\b", "c:x", "a*", "a?",
+			"a\"b", "a<b", "a>b", "a|b", "a\tb", "a\u007fb", "a.", "a ", "dir./x", "game.launcher-new",
+			"game.launcher-old"]:
+		check(not _us.install_path_problem(bad).is_empty(), "refused path: " + var_to_str(bad))
+
+	# --- the files a manifest entry lists ---
+	var lib := "new lib".to_utf8_buffer()
+	var package := {"file": "game-linux.zip", "url": "https://example.invalid/z", "sha256": "ab", "size": 1}
+	eq(_us.app_build_files({}), [], "no files key: the executable alone (a manifest from before #140)")
+	eq(_us.app_build_files({"files": []}), [], "an empty list: the executable alone")
+	var upper := _listed("libfake.so", lib)
+	upper["sha256"] = " " + str(upper["sha256"]).to_upper() + " "
+	upper["size"] = float(lib.size())
+	eq(_us.app_build_files({"files": [upper], "package": package}), [_listed("libfake.so", lib)],
+		"a listed file: its sha256 trimmed and lowercased, its size a whole number")
+	eq(_us.app_build_files({"files": [_listed("libfake.so", lib)]}), null,
+		"files with no package to bring them: nothing installs, not the executable alone")
+	var malformed := {
+		"files not a list": {"files": {"libfake.so": 1}},
+		"an item not an object": {"files": ["libfake.so"]},
+		"no path": {"files": [{"size": 1, "sha256": "a".repeat(64)}]},
+		"a path that is not text": {"files": [{"path": 3, "size": 1, "sha256": "a".repeat(64)}]},
+		"no sha256": {"files": [{"path": "a.so", "size": 1}]},
+		"a short sha256": {"files": [{"path": "a.so", "size": 1, "sha256": "a".repeat(63)}]},
+		"a size that is text": {"files": [{"path": "a.so", "size": "1", "sha256": "a".repeat(64)}]},
+		"a negative size": {"files": [{"path": "a.so", "size": -1, "sha256": "a".repeat(64)}]},
+		"an unsafe path": {"files": [{"path": "../a.so", "size": 1, "sha256": "a".repeat(64)}]},
+		"two paths Windows sees as one": {"files": [{"path": "A.so", "size": 1, "sha256": "a".repeat(64)},
+			{"path": "a.so", "size": 1, "sha256": "b".repeat(64)}]},
+	}
+	for what: String in malformed:
+		var entry: Dictionary = malformed[what]
+		entry["package"] = package
+		eq(_us.app_build_files(entry), null, "malformed files refused: " + what)
+
+	# --- how much the update prompt says it downloads ---
+	var kept_artifact: Dictionary = _us.pending_artifact
+	_us.pending_artifact = {"size": 10}
+	eq(_us.pending_download_size(), 10, "download size: the executable's, with no package")
+	_us.pending_artifact = {"size": 10, "package": {"size": 99}}
+	eq(_us.pending_download_size(), 99, "download size: the package's, when there is one")
+	_us.pending_artifact = {}
+	eq(_us.pending_download_size(), 0, "download size: 0 when the manifest gives none")
+	_us.pending_artifact = kept_artifact
+
+	# --- where each file goes: beside the executable, the executable last ---
+	eq(_us._app_build_targets("/games/x/game.x86_64", [{"path": "a.so"}, {"path": "deps/b.so"}]),
+		PackedStringArray(["/games/x/a.so", "/games/x/deps/b.so", "/games/x/game.x86_64"]),
+		"targets: every listed file beside the executable, the executable last")
+
+	# --- a package written beside the executable, then swapped in ---
+	DirAccess.make_dir_recursive_absolute(_bi.STAGING_DIR)
+	var exe := _install_app_dir()
+	var dir := exe.get_base_dir()
+	var new_exe := "new exe".to_utf8_buffer()
+	var dep := "dep".to_utf8_buffer()
+	var empty := PackedByteArray()
+	var files := [_listed("libfake.so", lib), _listed("deps/dep.so", dep), _listed("empty.dat", empty)]
+	var staged: String = _bi.STAGING_DIR.path_join("update-test.zip")
+	_make_zip(staged, {"game.x86_64": new_exe, "libfake.so": lib, "deps/dep.so": dep, "empty.dat": empty})
+	var targets: PackedStringArray = _us._app_build_targets(exe, files)
+	eq(_us._write_beside(staged, true, "game.x86_64", _sha_of(new_exe), new_exe.size(), exe, files), "",
+		"package: every file written beside the executable")
+	for item: Dictionary in files:
+		eq(_sha_of(_read_bytes(dir.path_join(item["path"]) + _us.NEW_SUFFIX)), item["sha256"],
+			"package: written as .launcher-new: " + str(item["path"]))
+	eq(_read_bytes(exe + _us.NEW_SUFFIX), new_exe, "package: the executable written as .launcher-new")
+	check(FileAccess.get_unix_permissions(exe + _us.NEW_SUFFIX) & FileAccess.UNIX_EXECUTE_OWNER != 0,
+		"package: the new executable is marked executable")
+	eq(_read_bytes(exe), "old exe".to_utf8_buffer(), "package: nothing replaced before the swap")
+	eq(_read_bytes(dir.path_join("libfake.so")), "old lib".to_utf8_buffer(),
+		"package: the old library untouched before the swap")
+	check(FileAccess.file_exists(staged), "package: the download is kept until the build is in")
+
+	_write_bytes(dir.path_join("libfake.so") + _us.OLD_SUFFIX, "stale".to_utf8_buffer())
+	check(_us._swap_in(targets), "swap: every file swapped in")
+	eq(_read_bytes(exe), new_exe, "swap: the new executable is in place")
+	eq(_read_bytes(dir.path_join("libfake.so")), lib, "swap: the new library replaced the old one")
+	eq(_read_bytes(dir.path_join("deps/dep.so")), dep, "swap: a library in a subfolder is added")
+	check(FileAccess.file_exists(dir.path_join("empty.dat")), "swap: an empty file is added")
+	eq(_leftovers(dir), [], "swap: no .launcher-new or .launcher-old left behind, a stale one included")
+
+	# --- a swap that fails partway puts the build back as it was ---
+	exe = _install_app_dir()
+	dir = exe.get_base_dir()
+	_write_bytes(dir.path_join("libfake.so") + _us.NEW_SUFFIX, lib)
+	_write_bytes(dir.path_join("added.so") + _us.NEW_SUFFIX, dep)
+	# No game.x86_64.launcher-new: the last rename fails.
+	targets = PackedStringArray([dir.path_join("libfake.so"), dir.path_join("added.so"), exe])
+	check(not _us._swap_in(targets), "rollback: a failed rename fails the swap")
+	eq(_read_bytes(exe), "old exe".to_utf8_buffer(), "rollback: the executable is the old one")
+	eq(_read_bytes(dir.path_join("libfake.so")), "old lib".to_utf8_buffer(), "rollback: the old library is back")
+	check(not FileAccess.file_exists(dir.path_join("added.so")), "rollback: a file the swap added is removed")
+	eq(_leftovers(dir), [], "rollback: no .launcher-new or .launcher-old left behind")
+
+	# --- a package that does not match the manifest writes nothing usable ---
+	var corrupted := "The download is corrupted (checksum mismatch) and was discarded."
+	var cases := {
+		"a library that differs": {"game.x86_64": new_exe, "libfake.so": "other".to_utf8_buffer()},
+		"a library missing": {"game.x86_64": new_exe},
+		"the executable missing": {"libfake.so": lib},
+		"another executable": {"game.x86_64": "other".to_utf8_buffer(), "libfake.so": lib},
+	}
+	for what: String in cases:
+		exe = _install_app_dir()
+		_make_zip(staged, cases[what])
+		files = [_listed("libfake.so", lib)]
+		targets = _us._app_build_targets(exe, files)
+		eq(_us._write_beside(staged, true, "game.x86_64", _sha_of(new_exe), new_exe.size(), exe, files),
+			corrupted, "package refused: " + what)
+		check(not FileAccess.file_exists(staged), "package refused, and removed: " + what)
+		_us._remove_new_files(targets)
+		eq(_leftovers(exe.get_base_dir()), [], "package refused, nothing left once removed: " + what)
+		eq(_read_bytes(exe), "old exe".to_utf8_buffer(), "package refused, the executable untouched: " + what)
+	exe = _install_app_dir()
+	_write_bytes(staged, "not a zip".to_utf8_buffer())
+	eq(_us._write_beside(staged, true, "game.x86_64", _sha_of(new_exe), new_exe.size(), exe, []), corrupted,
+		"not a zip: refused")
+	check(not FileAccess.file_exists(staged), "not a zip: removed")
+	_make_zip(staged, {"game.x86_64": new_exe})
+	eq(_us._write_beside(staged, true, "game.x86_64", _sha_of(new_exe), new_exe.size() + 1, exe, []), corrupted,
+		"an executable of another size than the manifest's: refused")
+	_make_zip(staged, {"game.x86_64": new_exe})
+	eq(_us._write_beside(staged, true, "game.x86_64", _sha_of(new_exe), -1, exe, []), "",
+		"no size in the manifest: the checksum alone decides")
+	_us._remove_new_files(_us._app_build_targets(exe, []))
+
+	# --- a folder it cannot write to is the player's to update by hand ---
+	exe = _install_app_dir()
+	_write_bytes(exe.get_base_dir().path_join("blocker"), "a file, not a folder".to_utf8_buffer())
+	files = [_listed("blocker/x.so", lib)]
+	_make_zip(staged, {"game.x86_64": new_exe, "blocker/x.so": lib})
+	var cannot_write: String = _us._write_beside(staged, true, "game.x86_64", _sha_of(new_exe), new_exe.size(),
+		exe, files)
+	check(cannot_write.contains("cannot be written to"), "a file it cannot write: says the folder is not writable")
+	check(FileAccess.file_exists(staged), "a file it cannot write: the good download is kept")
+
+	# --- the executable alone ---
+	exe = _install_app_dir()
+	var lone: String = _bi.STAGING_DIR.path_join("update-test.x86_64")
+	_write_bytes(lone, new_exe)
+	eq(_us._write_beside(lone, false, "game.x86_64", _sha_of(new_exe), new_exe.size(), exe, []), "",
+		"executable alone: written beside")
+	eq(_read_bytes(exe + _us.NEW_SUFFIX), new_exe, "executable alone: written as .launcher-new")
+	check(FileAccess.get_unix_permissions(exe + _us.NEW_SUFFIX) & FileAccess.UNIX_EXECUTE_OWNER != 0,
+		"executable alone: marked executable")
+	check(_us._swap_in(_us._app_build_targets(exe, [])), "executable alone: swapped in")
+	eq(_read_bytes(exe), new_exe, "executable alone: in place")
+	eq(_read_bytes(exe.get_base_dir().path_join("libfake.so")), "old lib".to_utf8_buffer(),
+		"executable alone: what it does not list is left alone")
+	DirAccess.remove_absolute(lone)
+	DirAccess.remove_absolute(staged)
+
+	# --- the Windows helper: the same steps, the paths as arguments ---
+	var script := "\n".join(_us._windows_swap_script())
+	check(script.begins_with("param([int]$OwnerPid, [string]$Executable, [string]$Targets)"),
+		"windows helper: takes its paths as arguments")
+	for part: String in ["$Targets.Split('|')", "-LiteralPath ($t + '.launcher-new') -Destination $t",
+			"-LiteralPath $t -Destination ($t + '.launcher-old')", "Start-Process -FilePath $Executable"]:
+		check(script.contains(part), "windows helper: " + part)
+	check(not script.contains("%s"), "windows helper: every suffix filled in")
+
+	# --- the app build downloads a launch sweeps ---
+	var real_binary: int = _bi.binary_version
+	_bi.binary_version = 4
+	_wipe_staging()
+	var installed := [_staging_file("update-3.zip"), _staging_file("update-4.x86_64")]
+	var newer := [_staging_file("update-5.zip"), _staging_file("update-5.x86_64")]
+	var strangers := [_staging_file("update-5.zip.7.part"), _staging_file("update-x.zip"),
+		_staging_file("update--1.zip"), _staging_file("notes.zip"), _staging_file("update-3.tar")]
+	eq(_us.APP_BUILD_DOWNLOAD_MAX_AGE, _bi.STAGING_MAX_AGE_SECONDS, "app build sweep: the same age limit as BuildInfo's")
+	_us._sweep_app_build_downloads()
+	for path: String in installed:
+		check(not FileAccess.file_exists(path), "app build sweep: one this app build is at or past: " + path.get_file())
+	for path: String in newer:
+		check(FileAccess.file_exists(path), "app build sweep: a fresh one for a newer build stays: " + path.get_file())
+	for path: String in strangers:
+		check(FileAccess.file_exists(path), "app build sweep: leaves alone: " + path.get_file())
+	_us._sweep_app_build_downloads(_oldest_mtime(newer) + _us.APP_BUILD_DOWNLOAD_MAX_AGE)
+	for path: String in newer:
+		check(FileAccess.file_exists(path), "app build sweep: exactly a day old, kept: " + path.get_file())
+	_us._sweep_app_build_downloads(_newest_mtime(newer) + _us.APP_BUILD_DOWNLOAD_MAX_AGE + 1)
+	for path: String in newer:
+		check(not FileAccess.file_exists(path), "app build sweep: idle past a day, swept: " + path.get_file())
+	for path: String in strangers:
+		check(FileAccess.file_exists(path), "app build sweep: still leaves alone: " + path.get_file())
+	_wipe_staging()
+	_bi.binary_version = real_binary
+	_remove_tree(APP_DIR)
+
+
+## The whole apply, as far as the editor goes: it stops before touching the editor's
+## own executable.
+func _test_app_build_apply() -> void:
+	var new_exe := "new exe".to_utf8_buffer()
+	var lib := "new lib".to_utf8_buffer()
+	DirAccess.make_dir_recursive_absolute(_bi.STAGING_DIR)
+	var staged: String = _bi.STAGING_DIR.path_join("update-77.zip")
+	_make_zip(staged, {"game.x86_64": new_exe, "libfake.so": lib})
+	var zip_bytes := _read_bytes(staged)
+	_us.pending_kind = "binary"
+	_us.pending_version = 77
+	_us.pending_artifact = {"file": "game.x86_64", "url": "https://example.invalid/game.x86_64",
+		"sha256": _sha_of(new_exe), "size": new_exe.size(), "files": [_listed("libfake.so", lib)],
+		"package": {"file": "game-linux.zip", "url": "https://example.invalid/game-linux.zip",
+			"sha256": _sha_of(zip_bytes), "size": zip_bytes.size()}}
+	var result: int = await _us._apply_desktop_binary()
+	eq(result, _us.State.UNAVAILABLE, "apply from the editor: stops before installing")
+	check(_us.last_error.contains("update-77.zip"),
+		"apply: a verified package already downloaded is used, not fetched again: " + _us.last_error)
+	check(FileAccess.file_exists(staged), "apply from the editor: the package is kept")
+
+	_us.pending_artifact["files"] = [{"path": "../escape.so", "size": 1, "sha256": "a".repeat(64)}]
+	result = await _us._apply_desktop_binary()
+	eq(result, _us.State.FAILED, "apply: a manifest listing a file it cannot install fails")
+	eq(_us.last_error, "The update manifest lists files this app cannot install.", "apply: and says why")
+
+	_us._clear_pending()
+	_us.state = _us.State.IDLE
+	_us.last_error = ""
+	_wipe_staging()

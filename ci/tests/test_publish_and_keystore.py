@@ -282,6 +282,31 @@ class PublishRelease(PublishBase):
         self.assertIn("(https://github.com/me/game/releases/latest/download/LauncherDemo.exe)", text)
         self.assertNotIn("Branch build", text)
 
+    def test_a_desktop_build_with_files_beside_it_is_linked_as_its_zip(self):
+        # #140: the executable alone would start without its libraries.
+        (self.release / "LauncherDemo-windows.zip").write_bytes(b"zip")
+        (self.release / "LauncherDemo.x86_64").write_bytes(b"elf")
+        (self.release / "LauncherDemo-linux.zip").write_bytes(b"zip")
+        self.publish(LINUX_NAME="LauncherDemo.x86_64")
+        text = self.notes_text()
+        base = "https://github.com/me/game/releases/latest/download"
+        self.assertIn("**Windows** — [LauncherDemo-windows.zip](%s/LauncherDemo-windows.zip)" % base, text)
+        self.assertIn("**Linux** — [LauncherDemo-linux.zip](%s/LauncherDemo-linux.zip)" % base, text)
+        self.assertNotIn("(%s/LauncherDemo.exe)" % base, text)
+
+    def test_a_linux_build_alone_is_linked_with_how_to_run_it(self):
+        (self.release / "LauncherDemo.x86_64").write_bytes(b"elf")
+        self.publish(LINUX_NAME="LauncherDemo.x86_64")
+        text = self.notes_text()
+        self.assertIn("**Linux** — [LauncherDemo.x86_64](https://github.com/me/game/releases/latest/download/LauncherDemo.x86_64)", text)
+        self.assertIn("chmod +x LauncherDemo.x86_64", text)
+
+    def test_no_linux_line_without_a_linux_build(self):
+        for env in ({}, {"LINUX_NAME": "LauncherDemo.x86_64"}):
+            with self.subTest(env=env):
+                self.publish(**env)
+                self.assertNotIn("**Linux**", self.notes_text())
+
     def test_a_branch_build_links_through_its_own_tag_never_through_latest(self):
         self.publish(TAG="branch-dev", RELEASE_BRANCH="dev")
         text = self.notes_text()

@@ -17,6 +17,20 @@ pairing one release's checksum with another release's bytes and failing.
 
 Every artifact is hashed here, and the app refuses to install a download whose
 SHA-256 does not match.
+
+A desktop app build is the executable plus whatever its export left beside it, such
+as a GDExtension's libraries (#140). package_app_build.py puts those in
+<stem>-<platform>.zip next to the executable, and this finds the zip by that name:
+the platform's binary entry gets a "package" (the zip, hashed like any artifact)
+and "files" (each file in it other than the executable, with its own size and
+SHA-256). A desktop binary with no zip gets "files": [], which says the build is
+the executable alone. An app that predates #140 reads only "url", and installs the
+executable as it always did.
+
+Those files reach installed apps only with a new app build. So a release that keeps
+the previous release's binary_version must keep its files too: one that changes
+them stops here, saying what changed, rather than ship a build whose installed apps
+keep the files they have.
 """
 
 from __future__ import annotations
@@ -28,9 +42,14 @@ import json
 import pathlib
 import sys
 import urllib.parse
+import zipfile
 
 SCHEMA_VERSION = 1
 VALID_KINDS = ("binary", "content")
+# The platforms whose app build is an executable with files beside it (#140).
+DESKTOP_PLATFORMS = ("windows", "linux")
+# Suffixes the launcher gives a file while it swaps an app build in.
+RESERVED_SUFFIXES = (".launcher-new", ".launcher-old")
 
 # The manifest is fetched on every launch, so the changelog it carries is capped.
 MAX_CHANGELOG_ENTRIES = 20
@@ -40,12 +59,16 @@ MAX_CHANGELOG_ENTRIES = 20
 MAX_CHANGES_PER_ENTRY = 20
 
 
-def sha256_of(path: pathlib.Path) -> str:
+def sha256_of_stream(handle) -> str:
     digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
+    for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+        digest.update(chunk)
     return digest.hexdigest()
+
+
+def sha256_of(path: pathlib.Path) -> str:
+    with path.open("rb") as handle:
+        return sha256_of_stream(handle)
 
 
 def parse_artifact(raw: str) -> tuple[str, str, pathlib.Path]:
@@ -60,6 +83,108 @@ def parse_artifact(raw: str) -> tuple[str, str, pathlib.Path]:
     if not resolved.is_file():
         raise SystemExit(f"artifact not found: {resolved}")
     return kind, platform, resolved
+
+
+def unsafe_reason(path: str) -> str:
+    """Why [path] cannot be installed beside an executable, or "" when it can.
+
+    Kept in step with package_app_build.py and the launcher's update_service.gd,
+    which refuses the same paths: this script runs without the others on its path.
+    """
+    if not path or path.startswith("/"):
+        return "it is not a relative path"
+    for part in path.split("/"):
+        if part in ("", ".", ".."):
+            return "it has an empty, '.' or '..' part"
+        if any(c in part for c in '\\:*?"<>|') or any(ord(c) < 32 or ord(c) == 127 for c in part):
+            return "it has a character Windows does not allow in a file name"
+        if part.endswith((".", " ")):
+            return "a part ends with '.' or a space, which Windows drops"
+    if path.endswith(RESERVED_SUFFIXES):
+        return "it ends like a file the launcher leaves while it swaps a build in"
+    return ""
+
+
+def describe_package(entry: dict, platform: str, path: pathlib.Path, base_url: str) -> None:
+    """Adds "package" and "files" to a desktop binary [entry], from the zip
+    package_app_build.py left beside its executable at [path], if there is one."""
+    zip_path = path.with_name(f"{path.stem}-{platform}.zip")
+    if not zip_path.is_file():
+        entry["files"] = []
+        return
+    entry["package"] = {
+        "file": zip_path.name,
+        "url": f"{base_url}/{zip_path.name}",
+        "size": zip_path.stat().st_size,
+        "sha256": sha256_of(zip_path),
+    }
+    files = []
+    found_executable = False
+    with zipfile.ZipFile(zip_path) as archive:
+        for info in archive.infolist():
+            if info.is_dir():
+                continue
+            reason = unsafe_reason(info.filename)
+            if reason:
+                raise SystemExit(f"{zip_path.name} holds {info.filename!r}, which cannot be installed: {reason}")
+            with archive.open(info) as handle:
+                digest = sha256_of_stream(handle)
+            if info.filename == path.name:
+                if digest != entry["sha256"]:
+                    raise SystemExit(f"{zip_path.name} holds another {path.name} than the one published beside it")
+                found_executable = True
+                continue
+            files.append({"path": info.filename, "size": info.file_size, "sha256": digest})
+    if not found_executable:
+        raise SystemExit(f"{zip_path.name} does not hold {path.name}, the executable it is the app build of")
+    entry["files"] = sorted(files, key=lambda item: item["path"])
+
+
+def check_files_kept(artifacts: dict, previous: object, binary_version: int) -> None:
+    """Stops a release that changes the files beside an executable without a new
+    binary_version: installed apps get those files only with a new app build."""
+    if not isinstance(previous, dict) or previous.get("binary_version") != binary_version:
+        return
+    previous_binaries = previous.get("artifacts", {})
+    previous_binaries = previous_binaries.get("binary", {}) if isinstance(previous_binaries, dict) else {}
+    if not isinstance(previous_binaries, dict):
+        return
+    problems = []
+    for platform, entry in sorted(artifacts["binary"].items()):
+        before = previous_binaries.get(platform)
+        # No list before: the previous release came from a pipeline older than #140,
+        # or published no app build for this platform. Its installed apps have
+        # whatever files their own install gave them, and nothing here can tell.
+        if "files" not in entry or not isinstance(before, dict) or not isinstance(before.get("files"), list):
+            continue
+        # The main pack of a build exported with binary_format/embed_pck off is
+        # <stem>.pck beside the executable. It changes with the content on every
+        # release, and content packs, not app builds, carry content.
+        main_pack = f"{pathlib.PurePath(entry['file']).stem}.pck"
+        now = {f["path"]: f["sha256"] for f in entry["files"] if f["path"] != main_pack}
+        then = {
+            str(f.get("path")): str(f.get("sha256"))
+            for f in before["files"]
+            if isinstance(f, dict) and f.get("path") != main_pack
+        }
+        if now == then:
+            continue
+        added = sorted(set(now) - set(then))
+        removed = sorted(set(then) - set(now))
+        changed = sorted(p for p in set(now) & set(then) if now[p] != then[p])
+        what = "; ".join(
+            f"{label}: {', '.join(paths)}"
+            for label, paths in (("added", added), ("removed", removed), ("changed", changed))
+            if paths
+        )
+        problems.append(f"binary:{platform}: the files beside the executable changed ({what})")
+    if problems:
+        raise SystemExit(
+            "\n".join(problems)
+            + f"\nbinary_version is still {binary_version}, as in the previous release, so apps already "
+            "installed would keep the files they have: they get these only with a new app build. Raise "
+            "binary_version in version.json."
+        )
 
 
 def load_json(path: pathlib.Path | None) -> object:
@@ -151,6 +276,10 @@ def main() -> int:
             "size": path.stat().st_size,
             "sha256": sha256_of(path),
         }
+        if kind == "binary" and platform in DESKTOP_PLATFORMS:
+            describe_package(artifacts[kind][platform], platform, path, base_url)
+
+    check_files_kept(artifacts, load_json(args.previous_manifest), args.binary_version)
 
     released_at = (
         datetime.datetime.now(datetime.timezone.utc)

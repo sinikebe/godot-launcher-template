@@ -192,6 +192,17 @@ jobs:
           mkdir -p build/windows
           ~/godot/godot --headless --path . --export-release "Windows Desktop" build/windows/${{ steps.version.outputs.exe_name }}
 
+      - name: Export Linux executable
+        # Only for a game with an export preset named "Linux": without one there is no
+        # Linux app build, and Linux players keep content packs and the releases page.
+        run: |
+          if grep -qx 'name="Linux"' export_presets.cfg; then
+            mkdir -p build/linux
+            ~/godot/godot --headless --path . --export-release "Linux" build/linux/${{ steps.version.outputs.linux_name }}
+          else
+            echo "No export preset named \"Linux\", so no Linux app build."
+          fi
+
       - name: Export content packs
         # Two packs, split by texture compression rather than by OS: mobile needs
         # ETC2, desktop needs S3TC/BPTC, so one shared pack would ship the wrong
@@ -208,8 +219,8 @@ jobs:
         # texture_format/* flags and custom_features. A game that adds a macOS
         # preset with etc2_astc, or a Linux preset with its own custom_features,
         # breaks it and would be publishing the wrong bytes under those keys --
-        # nothing here would notice. This repository defines no Linux or macOS
-        # preset, so there is nothing to diverge; a game that adds one should
+        # nothing here would notice. ci.yml compares the "Linux" preset's pack with
+        # this one on every pull request; a game that adds a macOS preset should
         # diff its pack against this one.
         run: |
           mkdir -p build/content
@@ -220,12 +231,23 @@ jobs:
         run: |
           mkdir -p build/release
           cp build/android/${{ steps.version.outputs.apk_name }} build/release/
-          cp build/windows/${{ steps.version.outputs.exe_name }} build/release/
+          # The executable, and a zip of it with whatever the export left beside it, such
+          # as a GDExtension's libraries (#140).
+          python3 ci/package_app_build.py --platform windows --export-dir build/windows \
+            --executable "${{ steps.version.outputs.exe_name }}" --release-dir build/release
+          if [[ -f "build/linux/${{ steps.version.outputs.linux_name }}" ]]; then
+            python3 ci/package_app_build.py --platform linux --export-dir build/linux \
+              --executable "${{ steps.version.outputs.linux_name }}" --release-dir build/release
+          fi
           cp build/content/content-android.pck build/release/
           cp build/content/content-desktop.pck build/release/
 
       - name: Build update manifest
         run: |
+          LINUX_APP=()
+          if [[ -f "build/release/${{ steps.version.outputs.linux_name }}" ]]; then
+            LINUX_APP=(--artifact "binary:linux:build/release/${{ steps.version.outputs.linux_name }}")
+          fi
           python3 ci/make_manifest.py \
             --changes-file build/notes/changes.json \
             --previous-manifest build/notes/previous.json \
@@ -241,6 +263,7 @@ jobs:
             --artifact "content:windows:build/release/content-desktop.pck" \
             --artifact "content:linux:build/release/content-desktop.pck" \
             --artifact "content:macos:build/release/content-desktop.pck" \
+            ${LINUX_APP[@]+"${LINUX_APP[@]}"} \
             --out build/release/manifest.json
 
       - name: Publish release
@@ -253,6 +276,7 @@ jobs:
           GAME_NAME: ${{ steps.version.outputs.game_name }}
           APK_NAME: ${{ steps.version.outputs.apk_name }}
           EXE_NAME: ${{ steps.version.outputs.exe_name }}
+          LINUX_NAME: ${{ steps.version.outputs.linux_name }}
           BINARY_VERSION: ${{ steps.version.outputs.binary_version }}
           CONTENT_VERSION: ${{ steps.version.outputs.content_version }}
           SIGNING_KIND: ${{ steps.keystore.outputs.kind }}

@@ -57,12 +57,23 @@ jobs:
         run: |
           mkdir -p build/release
           cp build/android/${{ steps.version.outputs.apk_name }} build/release/
-          cp build/windows/${{ steps.version.outputs.exe_name }} build/release/
+          # The executable, and a zip of it with whatever the export left beside it, such
+          # as a GDExtension's libraries (#140).
+          python3 ci/package_app_build.py --platform windows --export-dir build/windows \
+            --executable "${{ steps.version.outputs.exe_name }}" --release-dir build/release
+          if [[ -f "build/linux/${{ steps.version.outputs.linux_name }}" ]]; then
+            python3 ci/package_app_build.py --platform linux --export-dir build/linux \
+              --executable "${{ steps.version.outputs.linux_name }}" --release-dir build/release
+          fi
           cp build/content/content-android.pck build/release/
           cp build/content/content-desktop.pck build/release/
 
       - name: Build update manifest
         run: |
+          LINUX_APP=()
+          if [[ -f "build/release/${{ steps.version.outputs.linux_name }}" ]]; then
+            LINUX_APP=(--artifact "binary:linux:build/release/${{ steps.version.outputs.linux_name }}")
+          fi
           python3 ci/make_manifest.py \
             --changes-file build/notes/changes.json \
             --previous-manifest build/notes/previous.json \
@@ -78,6 +89,7 @@ jobs:
             --artifact "content:windows:build/release/content-desktop.pck" \
             --artifact "content:linux:build/release/content-desktop.pck" \
             --artifact "content:macos:build/release/content-desktop.pck" \
+            ${LINUX_APP[@]+"${LINUX_APP[@]}"} \
             --out build/release/manifest.json
 
       - name: Publish release
@@ -90,18 +102,20 @@ jobs:
           GAME_NAME: ${{ steps.version.outputs.game_name }}
           APK_NAME: ${{ steps.version.outputs.apk_name }}
           EXE_NAME: ${{ steps.version.outputs.exe_name }}
+          LINUX_NAME: ${{ steps.version.outputs.linux_name }}
           BINARY_VERSION: ${{ steps.version.outputs.binary_version }}
           CONTENT_VERSION: ${{ steps.version.outputs.content_version }}
           SIGNING_KIND: ${{ steps.keystore.outputs.kind }}
         run: bash ci/publish_release.sh
 """
 
-ASSEMBLE_EXE = "cp build/windows/${{ steps.version.outputs.exe_name }} build/release/\n"
+ASSEMBLE_EXE = ('          python3 ci/package_app_build.py --platform windows --export-dir build/windows \\\n'
+                '            --executable "${{ steps.version.outputs.exe_name }}" --release-dir build/release\n')
 MANIFEST_MACOS = '            --artifact "content:macos:build/release/content-desktop.pck" \\\n'
 
 
 class Rehearsal(Sandbox):
-    SCRIPTS = ("release_dry_run.sh", "publish_release.sh", "make_manifest.py")
+    SCRIPTS = ("release_dry_run.sh", "publish_release.sh", "make_manifest.py", "package_app_build.py")
 
     def setUp(self):
         super().setUp()
@@ -152,6 +166,96 @@ class Rehearsal(Sandbox):
             "LauncherDemo.exe", "SHA256SUMS", "content-android.pck", "content-desktop.pck",
             "launcher-demo.apk", "manifest.json"]))
         self.assertFalse(self.gh_log.exists(), "the real gh must never be reached")
+
+    # -- desktop app builds with files beside the executable (#140) ---------
+    def add_desktop_files(self):
+        (self.root / "build" / "windows" / "libfoo.windows.x86_64.dll").write_bytes(b"windows library")
+        (self.root / "build" / "windows" / "deps").mkdir()
+        (self.root / "build" / "windows" / "deps" / "dep.dll").write_bytes(b"dependency")
+        (self.root / "build" / "linux").mkdir()
+        (self.root / "build" / "linux" / "LauncherDemo.x86_64").write_bytes(b"linux binary")
+        (self.root / "build" / "linux" / "libfoo.linux.x86_64.so").write_bytes(b"linux library")
+
+    def test_a_linux_build_and_libraries_are_published_zipped_and_listed(self):
+        self.add_desktop_files()
+        result = self.rehearse()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), sorted([
+            "LauncherDemo.exe", "LauncherDemo-windows.zip", "LauncherDemo.x86_64", "LauncherDemo-linux.zip",
+            "SHA256SUMS", "content-android.pck", "content-desktop.pck", "launcher-demo.apk", "manifest.json"]))
+        manifest = json.loads((self.out / "manifest.json").read_text(encoding="utf-8"))
+        windows = manifest["artifacts"]["binary"]["windows"]
+        self.assertEqual(windows["package"]["file"], "LauncherDemo-windows.zip")
+        self.assertEqual([f["path"] for f in windows["files"]], ["deps/dep.dll", "libfoo.windows.x86_64.dll"])
+        linux = manifest["artifacts"]["binary"]["linux"]
+        self.assertEqual(linux["file"], "LauncherDemo.x86_64")
+        self.assertEqual([f["path"] for f in linux["files"]], ["libfoo.linux.x86_64.so"])
+        # The rehearsal itself fails when the notes do not link each zip.
+        self.assertIn("asked for a latest release with 9 assets", result.stdout)
+
+    def test_a_release_yml_from_before_140_still_rehearses(self):
+        # ci/ is synced into a game; .github/workflows/ is copied by hand, later. Its old
+        # steps copy the executable alone and name no Linux build, and must still pass.
+        workflow = self.root / ".github" / "workflows" / "release.yml"
+        text = workflow.read_text(encoding="utf-8")
+        start = text.index("          # The executable, and a zip")
+        end = text.index("          cp build/content/content-android.pck")
+        text = text[:start] + "          cp build/windows/${{ steps.version.outputs.exe_name }} build/release/\n" + text[end:]
+        start = text.index("          LINUX_APP=()")
+        end = text.index("          python3 ci/make_manifest.py")
+        text = text[:start] + text[end:]
+        text = text.replace('            ${LINUX_APP[@]+"${LINUX_APP[@]}"} \\\n', "")
+        text = text.replace("          LINUX_NAME: ${{ steps.version.outputs.linux_name }}\n", "")
+        self.assertNotIn("linux_name", text)
+        self.assertNotIn("package_app_build", text)
+        workflow.write_text(text, encoding="utf-8")
+        self.add_desktop_files()
+        result = self.rehearse()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        manifest = json.loads((self.out / "manifest.json").read_text(encoding="utf-8"))
+        windows = manifest["artifacts"]["binary"]["windows"]
+        self.assertEqual(windows["files"], [])
+        self.assertNotIn("package", windows)
+        self.assertNotIn("linux", manifest["artifacts"]["binary"])
+        self.assertIn("asked for a latest release with 6 assets", result.stdout)
+
+    def test_a_linux_build_alone_is_linked_as_its_executable(self):
+        (self.root / "build" / "linux").mkdir()
+        (self.root / "build" / "linux" / "LauncherDemo.x86_64").write_bytes(b"linux binary")
+        result = self.rehearse()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        manifest = json.loads((self.out / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["artifacts"]["binary"]["linux"]["files"], [])
+        self.assertIn("asked for a latest release with 7 assets", result.stdout)
+
+    def test_notes_that_do_not_link_the_zip_fail_the_check(self):
+        self.add_desktop_files()
+        self.break_file("ci/publish_release.sh", 'if [[ -f "$RELEASE_DIR/$WINDOWS_ZIP" ]]; then', "if false; then")
+        result = self.rehearse()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("do not link LauncherDemo-windows.zip", result.stderr)
+
+    def test_a_manifest_whose_files_are_not_what_the_zip_holds_fails_the_check(self):
+        self.add_desktop_files()
+        self.break_file("ci/make_manifest.py", 'entry["files"] = sorted(files, key=lambda item: item["path"])',
+                        'entry["files"] = sorted(files, key=lambda item: item["path"])[1:]')
+        result = self.rehearse()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("are not what LauncherDemo-windows.zip holds", result.stderr)
+
+    def test_a_package_with_the_wrong_hash_fails_the_check(self):
+        self.add_desktop_files()
+        self.break_file("ci/make_manifest.py", '"sha256": sha256_of(zip_path),', '"sha256": "0" * 64,')
+        result = self.rehearse()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("package sha256 does not match", result.stderr)
+
+    def test_a_zip_the_manifest_does_not_name_fails_the_check(self):
+        self.add_desktop_files()
+        self.break_file("ci/make_manifest.py", "    if not zip_path.is_file():\n", "    if True:\n")
+        result = self.rehearse()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("has no package, but LauncherDemo-windows.zip is in the release directory", result.stderr)
 
     def test_publish_output_is_marked_so_it_cannot_be_read_as_a_real_publish(self):
         result = self.rehearse()
@@ -585,10 +689,14 @@ class KeepInStep(unittest.TestCase):
         return match.group(1)
 
     def test_every_file_release_yml_collects_is_one_ci_yml_exports(self):
-        collected = re.findall(r"cp (build/\S+) build/release/", self.normalise(self.step(self.release, "Assemble release directory")))
-        self.assertGreaterEqual(len(collected), 4)
+        assemble = self.normalise(self.step(self.release, "Assemble release directory"))
+        collected = re.findall(r"cp (build/\S+) build/release/", assemble)
+        # A desktop app build goes in through package_app_build.py (#140).
+        collected += ["%s/%s" % (folder, name) for folder, name in re.findall(
+            r'--export-dir (build/\S+) \\\n\s*--executable "(\S+)"', assemble)]
+        self.assertGreaterEqual(len(collected), 5)
         exports = self.normalise(self.step(self.ci, "Export Android APK") + self.step(self.ci, "Export Windows executable")
-                                 + self.step(self.ci, "Export content packs"))
+                                 + self.step(self.ci, "Export Linux executable") + self.step(self.ci, "Export content packs"))
         for path in collected:
             self.assertIn(path, exports, "release.yml collects %s but ci.yml's export steps do not produce it" % path)
 

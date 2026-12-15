@@ -647,7 +647,7 @@ class PrepareBuild(PrepareHelpers):
         self.prepare(GITHUB_OUTPUT=str(target))
         got = dict(line.split("=", 1) for line in target.read_text(encoding="utf-8").splitlines())
         self.assertEqual(sorted(got), sorted([
-            "game_name", "game_slug", "apk_name", "exe_name", "version_name", "binary_version",
+            "game_name", "game_slug", "apk_name", "exe_name", "linux_name", "version_name", "binary_version",
             "content_version", "commit", "built_at", "release_branch", "tag"]))
         self.assertEqual(got["game_slug"], "launcher-demo")
         self.assertEqual(got["binary_version"], "7")
@@ -656,7 +656,7 @@ class PrepareBuild(PrepareHelpers):
         self.assertRegex(built_at, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         self.assertEqual(got, {
             "game_name": "Launcher Demo", "game_slug": "launcher-demo", "apk_name": "launcher-demo.apk",
-            "exe_name": "LauncherDemo.exe", "version_name": "0.1.0", "binary_version": "7",
+            "exe_name": "LauncherDemo.exe", "linux_name": "LauncherDemo.x86_64", "version_name": "0.1.0", "binary_version": "7",
             "content_version": "2", "commit": self.git("rev-parse", "--short=8", "HEAD"),
             "release_branch": "", "tag": "v0.1.0+2"})
 

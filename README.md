@@ -2,8 +2,8 @@
 
 A drop-in main menu for Godot 4.7 games that **keeps the game up to date by
 itself**: it pulls a content pack and restarts, and when a release needs a new
-app build, it installs the new APK in place on Android and swaps the `.exe` on
-Windows.
+app build, it installs the new APK in place on Android and swaps in the new
+build on Windows and Linux.
 
 Skin it from one resource file. Pull launcher improvements into every game you
 own with a scheduled job.
@@ -31,11 +31,12 @@ own with a scheduled job.
 
 - **Self-updating builds.** Content packs are published for Android, Windows,
   Linux and macOS. A new *binary* installs itself on Android, which swaps the APK
-  in place, and on Windows, which swaps its own `.exe`. The pipeline builds the
-  app itself only for Android and Windows: if you ship on Linux or macOS, export
-  those builds yourself. They take content packs, and say so plainly when a
-  release needs a new binary. Every download is checked against a SHA-256 before
-  it is installed.
+  in place, and on Windows and Linux, which swap in the new executable together
+  with whatever the export put beside it, such as a GDExtension's libraries. The
+  pipeline builds the app itself for Android and Windows, and for Linux once your
+  project has a preset named `Linux`. If you ship on macOS, export that build
+  yourself: it takes content packs, and says so plainly when a release needs a new
+  binary. Every download is checked against a SHA-256 before it is installed.
 - **Two update tracks.** A content update is a `.pck` of your game's resources
   with no engine inside, so it is far smaller than the app (the demo's is about
   80 KB, against a 50 MB APK), and it applies on restart. Only genuine binary
@@ -46,8 +47,10 @@ own with a scheduled job.
   numbers](docs/UPDATES.md#the-two-version-numbers).
 - **Patch notes**, generated from your commit subjects, shown before the download
   and readable at any time, including offline.
-- **A release pipeline.** One merge to `main` builds the APK, the Windows `.exe`
-  and both content packs, then publishes them with the manifest the app polls.
+- **A release pipeline.** One merge to `main` builds the APK, the Windows `.exe`,
+  the Linux build if there is a `Linux` preset, and both content packs, then
+  publishes them with the manifest the app polls. A build with libraries beside
+  its executable is also published as a zip of them all.
   See [Releasing](#releasing).
 - **Branch builds.** A push to `dev` publishes a prerelease that installs beside
   the real app and updates itself from that branch, so a change reaches a device
@@ -61,6 +64,7 @@ Install the demo and watch it update itself before you commit to anything:
 |---|---|
 | Android | [**launcher-demo.apk**](https://github.com/sinikebe/godot-launcher-template/releases/latest/download/launcher-demo.apk) |
 | Windows | [**LauncherDemo.exe**](https://github.com/sinikebe/godot-launcher-template/releases/latest/download/LauncherDemo.exe) |
+| Linux | [**LauncherDemo.x86_64**](https://github.com/sinikebe/godot-launcher-template/releases/latest/download/LauncherDemo.x86_64) (`chmod +x` it first) |
 
 It is this repository, built by the same workflows a game gets, polling this
 repository for its own updates. Whatever it does there, your game will do.
@@ -153,9 +157,15 @@ them:
   `android.permission.REQUEST_INSTALL_PACKAGES` in
   `permissions/custom_permissions`. Without the first the app cannot check
   for updates, and without the second it cannot install one.
-- `Windows Desktop`: `binary_format/embed_pck=true`. The release publishes
-  the `.exe` alone, so a build that keeps its data in a separate `.pck` ships
-  without it.
+- `Windows Desktop`: `binary_format/embed_pck=true`. A build that keeps its
+  data in a separate `.pck` ships it beside the `.exe`, in the zip, but then
+  every release changes that file, and only players who download the zip get it.
+
+A third preset is optional: one called exactly `Linux`, with the same filters as
+`Windows Desktop` and `binary_format/embed_pck=true`, as the template's file has.
+With it, the release also exports and publishes the Linux build, and installed
+Linux builds update themselves. Without it, nothing changes: Linux players run a
+build you export yourself, on content packs.
 
 Copying the template's file over yours would replace your own settings.
 
@@ -394,11 +404,12 @@ release that needs a new app build reads *New app version available*, with
 **Update app**, which shows its notes and downloads it. On Android the APK goes
 to the system installer; the first time, Android sends the player to allow
 installs from your game, and the button becomes **Install**. On Windows the
-game downloads the new `.exe`, closes, and reopens on it, so the `.exe` has to
-sit in a folder the player can write to: anywhere else, such as Program Files,
-the game closes and stays on the old version. On Linux and macOS, which get no
-app build from this pipeline, the bar says the release needs a new build and
-the button reads **Open releases page** instead of **Update app**. While the
+game downloads the new build, closes, and reopens on it; on Linux it swaps the
+new build in and restarts on it. Either way the folder the game sits in has to
+be one the player can write to: anywhere else, such as Program Files, the bar
+says so and offers **Open releases page**. On macOS, and on Linux when the
+release has no Linux build, the bar says the release needs a new build and the
+button reads **Open releases page** instead of **Update app**. While the
 bar checks or downloads, its button reads **Cancel**: a cancelled check says so,
 and a cancelled download goes back to its offer, to be taken up later. Play
 works throughout, and a download carries on into the game unless cancelled. It

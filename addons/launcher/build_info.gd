@@ -561,7 +561,7 @@ func _sweep_content_dir(keep_path: String) -> void:
 ## Removes what a launch can prove is dead from [constant STAGING_DIR]. It cannot simply empty
 ## it: a second copy of the app may be downloading into it, an APK may still be open in the
 ## system installer, and the Windows helper script waits up to a minute for this process to
-## exit before it copies update-N.exe. Two rules decide:
+## exit before it swaps the new build in. Two rules decide:
 ##  - update-N.apk / update-N.exe with N at or below this binary's own version: that update is
 ##    installed, so nothing will read the file again.
 ##  - anything else this launcher writes there (a .part, apply_update.ps1, an update for a

@@ -50,8 +50,19 @@ const CATALOG_CACHE_PATH := "user://launcher_catalog.json"
 const SUPPORTED_CATALOG_SCHEMA := 1
 ## The most builds a player may keep on the device (#133). BuildInfo spares no more.
 const MAX_KEPT_BUILDS := 10
-## Platforms with no automatic binary update: no CI export, no in-place swap.
+## Platforms whose app build a game may not publish at all: a release with no binary entry
+## for them sends the player to the releases page, rather than saying CI is behind. Linux
+## installs its app build itself when the game publishes one (#140); macOS never does.
 const MANUAL_BINARY_PLATFORMS: Array[String] = ["linux", "macos"]
+## The suffixes an app build's files carry beside the executable while it is swapped in
+## (#140): each new file is written as <name>.launcher-new first, and the file it replaces
+## is moved to <name>.launcher-old until every file is in place.
+const NEW_SUFFIX := ".launcher-new"
+const OLD_SUFFIX := ".launcher-old"
+## How long an app build download for a newer build may sit untouched in the staging
+## directory before a launch removes it: BuildInfo.STAGING_MAX_AGE_SECONDS, which older
+## apps were built without.
+const APP_BUILD_DOWNLOAD_MAX_AGE := 86400
 
 enum State {
 	IDLE,             ## Nothing has been checked yet this session.
@@ -154,6 +165,7 @@ func _ready() -> void:
 	# Read now, so a list the game's lower kept_builds cuts down is written cut down, and the
 	# next launch frees that space, whether or not anything opens the Builds dialog (#133).
 	_kept_record()
+	_sweep_app_build_downloads()
 
 
 func _process(_delta: float) -> void:
@@ -657,9 +669,9 @@ func _apply_binary() -> State:
 		_busy = false
 		return _hand_off_to_installer()
 
-	if OS.get_name() == "Windows":
+	if OS.get_name() in ["Windows", "Linux"]:
 		var generation := _generation
-		var result := await _apply_windows_binary(url)
+		var result := await _apply_desktop_binary()
 		if generation != _generation:
 			return state
 		_busy = false
@@ -1795,7 +1807,7 @@ func _write_json(path: String, data: Variant) -> bool:
 ## only verified bytes reach dest. A transfer whose end was already on its way
 ## when cancel() stopped it removes its own file, which must never be the one a
 ## newer attempt is filling.
-func _download_verified(url: String, dest: String, missing := "") -> State:
+func _download_verified(url: String, dest: String, missing := "", checksum := "") -> State:
 	if url.is_empty():
 		return _fail(tr("The manifest entry has no download URL."))
 
@@ -1818,7 +1830,8 @@ func _download_verified(url: String, dest: String, missing := "") -> State:
 	if generation != _generation:
 		# Cancelled by a listener of that state change, which removed the file.
 		return state
-	var expected := str(pending_artifact.get("sha256", "")).strip_edges().to_lower()
+	var expected := (checksum if not checksum.is_empty() else str(pending_artifact.get("sha256", ""))) \
+		.strip_edges().to_lower()
 	if expected.is_empty():
 		# Refuse to install something we cannot authenticate.
 		DirAccess.remove_absolute(part)
@@ -1847,12 +1860,18 @@ func _part_path(dest: String) -> String:
 
 ## True when [param path] already holds exactly the bytes the manifest expects.
 func _matches_pending_checksum(path: String) -> bool:
-	var expected := str(pending_artifact.get("sha256", "")).strip_edges().to_lower()
+	return _matches_checksum(path, pending_artifact)
+
+
+## True when [param path] holds exactly the bytes [param artifact], a manifest entry,
+## describes.
+func _matches_checksum(path: String, artifact: Dictionary) -> bool:
+	var expected := str(artifact.get("sha256", "")).strip_edges().to_lower()
 	if expected.is_empty() or not FileAccess.file_exists(path):
 		return false
 	# A pack kept on the device (#133) is checked against the manifest's size first: a
 	# cheap answer for one cut short, before reading all of it.
-	var size: Variant = pending_artifact.get("size")
+	var size: Variant = artifact.get("size")
 	if _is_number(size) and int(size) > 0 and _file_size(path) != int(size):
 		return false
 	return FileAccess.get_sha256(path).to_lower() == expected
@@ -1997,60 +2016,342 @@ func restart_app() -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Windows in-place update
+# Desktop app builds (#140)
 # ---------------------------------------------------------------------------
+#
+# A desktop app build is its executable and whatever its export put beside it, such as
+# a GDExtension's libraries, which Godot cannot load from a pack. The manifest lists
+# them as "files" and carries them in a "package", a zip of the executable and those
+# files (ci/package_app_build.py). Without a package the build is the executable alone,
+# downloaded from "url", as before #140.
+#
+# Every file is written beside the running executable as <name>.launcher-new and checked
+# against the manifest first. Only then are they swapped in, each by two renames, with
+# the files they replace kept as <name>.launcher-old until all are in place, and put back
+# if any rename fails: an executable never starts beside another build's libraries.
+# Linux swaps them at once, as a running file can be renamed and replaced there.
+# Windows cannot replace the running .exe, so a helper swaps them once this process
+# has exited, then starts the game again.
 
-## Downloads the new .exe and leaves a detached helper that swaps it in once
-## this process has exited -- a running .exe cannot overwrite itself.
-##
-## The Windows build is a single self-contained executable (the content pack is
-## embedded at export time), so "installing" it is one file copy.
-func _apply_windows_binary(url: String) -> State:
-	DirAccess.make_dir_recursive_absolute(BuildInfo.STAGING_DIR)
+## Why [param path] cannot be installed beside the executable, or "" when it can: a
+## relative path with "/" between its parts, none of them empty, "." or "..", and nothing
+## Windows reads differently from Linux. The release pipeline refuses the same paths
+## (unsafe_reason() in ci/package_app_build.py and ci/make_manifest.py).
+static func install_path_problem(path: String) -> String:
+	if path.is_empty() or path.begins_with("/"):
+		return "it is not a relative path"
+	for part: String in path.split("/"):
+		if part in ["", ".", ".."]:
+			return "it has an empty, '.' or '..' part"
+		for c: String in part:
+			if c in "\\:*?\"<>|" or c.unicode_at(0) < 32 or c.unicode_at(0) == 127:
+				return "it has a character Windows does not allow in a file name"
+		if part.ends_with(".") or part.ends_with(" "):
+			return "a part ends with '.' or a space, which Windows drops"
+	if path.ends_with(NEW_SUFFIX) or path.ends_with(OLD_SUFFIX):
+		return "it ends like a file the launcher leaves while it swaps a build in"
+	return ""
+
+
+## The files [param entry], a desktop binary entry, lists beside its executable, each
+## {path, size, sha256}; [] for an executable alone. null when the entry is malformed or
+## names a path that cannot be installed: nothing of it may be installed then.
+static func app_build_files(entry: Dictionary) -> Variant:
+	var listed: Variant = entry.get("files", [])
+	if not listed is Array:
+		return null
+	var files: Array = []
+	var seen := {}
+	for item: Variant in listed:
+		if not item is Dictionary:
+			return null
+		var path: Variant = item.get("path")
+		var sha: Variant = item.get("sha256")
+		var size: Variant = item.get("size")
+		if not path is String or not sha is String or not _is_number(size):
+			return null
+		# Case folded: Windows sees one file where Linux sees two.
+		if not install_path_problem(path).is_empty() or seen.has(str(path).to_lower()):
+			return null
+		if str(sha).strip_edges().length() != 64 or int(size) < 0:
+			return null
+		seen[str(path).to_lower()] = true
+		files.append({"path": path, "size": int(size), "sha256": str(sha).strip_edges().to_lower()})
+	var package: Variant = entry.get("package")
+	if not files.is_empty() and not package is Dictionary:
+		# Listed files with nothing to bring them: installing the executable alone would
+		# start it without them.
+		return null
+	return files
+
+
+## Downloads the app build the last check found, writes it beside the executable and
+## swaps it in. Called on Windows and Linux.
+func _apply_desktop_binary() -> State:
+	# Read once, before anything is renamed: on Linux the path of the running file is
+	# read from /proc each time, and follows it to its .launcher-old name.
+	var executable := OS.get_executable_path()
+	var files: Variant = app_build_files(pending_artifact)
+	if files == null:
+		return _fail(tr("The update manifest lists files this app cannot install."))
+	var package: Variant = pending_artifact.get("package")
+	var source := pending_artifact
 	var staged := BuildInfo.STAGING_DIR.path_join("update-%d.exe" % pending_version)
+	if package is Dictionary:
+		source = package
+		staged = BuildInfo.STAGING_DIR.path_join("update-%d.zip" % pending_version)
+	elif OS.get_name() == "Linux":
+		staged = BuildInfo.STAGING_DIR.path_join("update-%d.x86_64" % pending_version)
+	DirAccess.make_dir_recursive_absolute(BuildInfo.STAGING_DIR)
 
-	var generation := _generation
-	var download_state := await _download_verified(url, staged)
-	if generation != _generation or download_state != State.VERIFYING:
-		return download_state
+	# A download kept from an attempt that went no further is used again, once checked.
+	if not _matches_checksum(staged, source):
+		var generation := _generation
+		var download_state := await _download_verified(str(source.get("url", "")), staged, "",
+			str(source.get("sha256", "")))
+		if generation != _generation or download_state != State.VERIFYING:
+			return download_state
 
 	if OS.has_feature("editor"):
+		# The executable here is the editor's own.
 		return _finish(State.UNAVAILABLE,
 			tr("Running from the editor — the new build was saved to %s.") %
 				ProjectSettings.globalize_path(staged))
 
-	if not _spawn_windows_swap(staged, OS.get_executable_path()):
-		return _fail(tr("Could not start the updater. The new build is at %s.") %
-			ProjectSettings.globalize_path(staged))
+	var targets := _app_build_targets(executable, files as Array)
+	var problem := _write_beside(staged, package is Dictionary, str(pending_artifact.get("file", "")),
+		str(pending_artifact.get("sha256", "")),
+		int(pending_artifact["size"]) if _is_number(pending_artifact.get("size")) else -1, executable, files as Array)
+	if not problem.is_empty():
+		_remove_new_files(targets)
+		manual_download_needed = true
+		return _finish(State.UNAVAILABLE, problem)
 
+	if OS.get_name() == "Windows":
+		if not _spawn_windows_swap(targets, executable):
+			_remove_new_files(targets)
+			return _fail(tr("Could not start the updater. The new build is at %s.") %
+				ProjectSettings.globalize_path(staged))
+		get_tree().quit()
+		return _finish(State.INSTALL_HANDOFF, "")
+
+	if not _swap_in(targets):
+		manual_download_needed = true
+		return _finish(State.UNAVAILABLE,
+			tr("Could not replace the game's files. Download the new build from the releases page."))
+	if OS.create_process(executable, []) <= 0:
+		return _finish(State.UNAVAILABLE, tr("The new app build is installed. Start the game again to run it."))
 	get_tree().quit()
 	return _finish(State.INSTALL_HANDOFF, "")
 
 
-func _spawn_windows_swap(source_exe: String, target_exe: String) -> bool:
+## How many bytes taking up the pending update downloads: a desktop app build with files
+## beside its executable comes as its package, the zip of them all (#140).
+func pending_download_size() -> int:
+	var package: Variant = pending_artifact.get("package")
+	var size: Variant = package.get("size") if package is Dictionary else pending_artifact.get("size")
+	return int(size) if _is_number(size) else 0
+
+
+## Sweeps update-N.zip and update-N.x86_64 from the staging directory by the rules
+## BuildInfo._sweep_staging_dir() applies to update-N.exe (#140): gone once this app
+## build is at N or past it, or once one has sat untouched for a day. BuildInfo is built
+## into the app, and apps from before #140 know no other names. [param now] is for tests.
+func _sweep_app_build_downloads(now: int = -1) -> void:
+	var dir := DirAccess.open(BuildInfo.STAGING_DIR)
+	if dir == null:
+		return
+	if now < 0:
+		now = int(Time.get_unix_time_from_system())
+	for file in dir.get_files():
+		if not file.begins_with("update-") or file.get_extension() not in ["zip", "x86_64"]:
+			continue
+		var number := file.get_basename().trim_prefix("update-")
+		if not number.is_valid_int() or int(number) < 0:
+			continue
+		var modified := int(FileAccess.get_modified_time(BuildInfo.STAGING_DIR.path_join(file)))
+		# 0 means the time could not be read: keep the file rather than guess its age.
+		var idle := modified > 0 and now - modified > APP_BUILD_DOWNLOAD_MAX_AGE
+		if int(number) <= BuildInfo.binary_version or idle:
+			dir.remove(file)
+
+
+## The absolute path of each file of the app build beside [param executable], the
+## executable last: a swap that stops partway has then not replaced it.
+static func _app_build_targets(executable: String, files: Array) -> PackedStringArray:
+	var targets := PackedStringArray()
+	for item: Dictionary in files:
+		targets.append(executable.get_base_dir().path_join(str(item["path"])))
+	targets.append(executable)
+	return targets
+
+
+## Writes the app build in [param staged] beside [param executable], each file as
+## <name>.launcher-new, checking each against the manifest. [param staged] is the zip of
+## it when [param is_package], else the executable alone. Returns what went wrong, for
+## the player, or "" when every file is written; what it wrote is left for the caller.
+func _write_beside(staged: String, is_package: bool, executable_name: String, executable_sha: String,
+		executable_size: int, executable: String, files: Array) -> String:
+	var cannot_write := tr("This game's folder cannot be written to, so the new build cannot install itself. Download it from the releases page.")
+	var corrupted := tr("The download is corrupted (checksum mismatch) and was discarded.")
+	var wanted: Array = []
+	for item: Dictionary in files:
+		wanted.append([str(item["path"]), executable.get_base_dir().path_join(str(item["path"])),
+			str(item["sha256"]), int(item["size"])])
+	wanted.append([executable_name, executable, executable_sha.strip_edges().to_lower(), executable_size])
+
+	if not is_package:
+		# The executable alone, already checked by its download.
+		if DirAccess.copy_absolute(staged, executable + NEW_SUFFIX) != OK:
+			return cannot_write
+		_make_executable(executable + NEW_SUFFIX)
+		return ""
+
+	var zip := ZIPReader.new()
+	if zip.open(staged) != OK:
+		DirAccess.remove_absolute(staged)
+		return corrupted
+	var held := {}
+	for name: String in zip.get_files():
+		held[name] = true
+	for want: Array in wanted:
+		if not held.has(want[0]):
+			zip.close()
+			DirAccess.remove_absolute(staged)
+			return corrupted
+		var bytes := zip.read_file(want[0])
+		var hashing := HashingContext.new()
+		hashing.start(HashingContext.HASH_SHA256)
+		if not bytes.is_empty():
+			# An empty chunk is an error to update(); an empty file hashes as nothing.
+			hashing.update(bytes)
+		if (want[3] >= 0 and bytes.size() != want[3]) or hashing.finish().hex_encode() != want[2]:
+			zip.close()
+			DirAccess.remove_absolute(staged)
+			return corrupted
+		var target: String = want[1] + NEW_SUFFIX
+		DirAccess.make_dir_recursive_absolute(target.get_base_dir())
+		var file := FileAccess.open(target, FileAccess.WRITE)
+		if file == null:
+			zip.close()
+			return cannot_write
+		file.store_buffer(bytes)
+		var written_ok := file.get_error() == OK
+		file.close()
+		if not written_ok:
+			zip.close()
+			return cannot_write
+		if want[1] == executable:
+			_make_executable(target)
+	zip.close()
+	return ""
+
+
+## Marks [param path] executable on Linux, as an unzipped or copied file is not.
+static func _make_executable(path: String) -> void:
+	if OS.get_name() != "Windows":
+		FileAccess.set_unix_permissions(path, FileAccess.UNIX_READ_OWNER | FileAccess.UNIX_WRITE_OWNER
+			| FileAccess.UNIX_EXECUTE_OWNER | FileAccess.UNIX_READ_GROUP | FileAccess.UNIX_EXECUTE_GROUP
+			| FileAccess.UNIX_READ_OTHER | FileAccess.UNIX_EXECUTE_OTHER)
+
+
+## Removes what _write_beside() wrote for [param targets].
+static func _remove_new_files(targets: PackedStringArray) -> void:
+	for target in targets:
+		if FileAccess.file_exists(target + NEW_SUFFIX):
+			DirAccess.remove_absolute(target + NEW_SUFFIX)
+
+
+## Swaps each target's <name>.launcher-new in, in order. Should a rename fail, puts back
+## every file it had replaced, removes what it had added, and returns false: the build
+## that was there stays whole. On Linux, from the running process.
+static func _swap_in(targets: PackedStringArray) -> bool:
+	var done: Array = []
+	var ok := true
+	for target in targets:
+		var had := FileAccess.file_exists(target)
+		if FileAccess.file_exists(target + OLD_SUFFIX):
+			DirAccess.remove_absolute(target + OLD_SUFFIX)
+		if had and DirAccess.rename_absolute(target, target + OLD_SUFFIX) != OK:
+			ok = false
+			break
+		done.append([target, had])
+		if DirAccess.rename_absolute(target + NEW_SUFFIX, target) != OK:
+			ok = false
+			break
+	if ok:
+		for item: Array in done:
+			if item[1]:
+				DirAccess.remove_absolute(item[0] + OLD_SUFFIX)
+		return true
+	done.reverse()
+	for item: Array in done:
+		var target: String = item[0]
+		if item[1]:
+			if FileAccess.file_exists(target + OLD_SUFFIX):
+				if FileAccess.file_exists(target):
+					DirAccess.remove_absolute(target)
+				DirAccess.rename_absolute(target + OLD_SUFFIX, target)
+		elif FileAccess.file_exists(target):
+			DirAccess.remove_absolute(target)
+	_remove_new_files(targets)
+	return false
+
+
+## The helper that swaps an app build in on Windows, once the game has exited: the same
+## steps as _swap_in(), then it starts the game again, on whichever build it ended with.
+## Paths come in as arguments, which reach PowerShell in full Unicode; "|", which no
+## Windows path holds, separates them.
+static func _windows_swap_script() -> PackedStringArray:
+	# $PID is a reserved automatic variable in PowerShell, hence $OwnerPid.
+	return PackedStringArray([
+		"param([int]$OwnerPid, [string]$Executable, [string]$Targets)",
+		"$ErrorActionPreference = 'Stop'",
+		"try { Wait-Process -Id $OwnerPid -Timeout 60 -ErrorAction SilentlyContinue } catch {}",
+		"Start-Sleep -Milliseconds 750",
+		"$list = $Targets.Split('|')",
+		"$done = New-Object System.Collections.ArrayList",
+		"try {",
+		"  foreach ($t in $list) {",
+		"    if (Test-Path -LiteralPath ($t + '%s')) { Remove-Item -LiteralPath ($t + '%s') -Force }" % [OLD_SUFFIX, OLD_SUFFIX],
+		"    $had = Test-Path -LiteralPath $t",
+		"    if ($had) { Move-Item -LiteralPath $t -Destination ($t + '%s') }" % OLD_SUFFIX,
+		"    [void]$done.Add(@($t, $had))",
+		"    Move-Item -LiteralPath ($t + '%s') -Destination $t" % NEW_SUFFIX,
+		"  }",
+		"  foreach ($d in $done) { if ($d[1]) { Remove-Item -LiteralPath ($d[0] + '%s') -Force -ErrorAction SilentlyContinue } }" % OLD_SUFFIX,
+		"} catch {",
+		"  for ($i = $done.Count - 1; $i -ge 0; $i--) {",
+		"    $t = $done[$i][0]",
+		"    try {",
+		"      if ($done[$i][1]) {",
+		"        if (Test-Path -LiteralPath ($t + '%s')) {" % OLD_SUFFIX,
+		"          if (Test-Path -LiteralPath $t) { Remove-Item -LiteralPath $t -Force }",
+		"          Move-Item -LiteralPath ($t + '%s') -Destination $t" % OLD_SUFFIX,
+		"        }",
+		"      } elseif (Test-Path -LiteralPath $t) { Remove-Item -LiteralPath $t -Force }",
+		"    } catch {}",
+		"  }",
+		"  foreach ($t in $list) { Remove-Item -LiteralPath ($t + '%s') -Force -ErrorAction SilentlyContinue }" % NEW_SUFFIX,
+		"}",
+		"Start-Process -FilePath $Executable -WorkingDirectory (Split-Path -Parent $Executable)",
+	])
+
+
+func _spawn_windows_swap(targets: PackedStringArray, executable: String) -> bool:
 	var script_res_path := BuildInfo.STAGING_DIR.path_join("apply_update.ps1")
 	var script := FileAccess.open(script_res_path, FileAccess.WRITE)
 	if script == null:
 		return false
-	# $PID is a reserved automatic variable in PowerShell, hence $OwnerPid.
-	var lines := PackedStringArray([
-		"param([int]$OwnerPid, [string]$Source, [string]$Target)",
-		"$ErrorActionPreference = 'Stop'",
-		"try { Wait-Process -Id $OwnerPid -Timeout 60 -ErrorAction SilentlyContinue } catch {}",
-		"Start-Sleep -Milliseconds 750",
-		"Copy-Item -LiteralPath $Source -Destination $Target -Force",
-		"Remove-Item -LiteralPath $Source -Force -ErrorAction SilentlyContinue",
-		"Start-Process -FilePath $Target -WorkingDirectory (Split-Path -Parent $Target)",
-	])
-	script.store_string("\r\n".join(lines) + "\r\n")
+	script.store_string("\r\n".join(_windows_swap_script()) + "\r\n")
 	script.close()
 
 	return OS.create_process("powershell.exe", [
 		"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
 		"-File", ProjectSettings.globalize_path(script_res_path),
 		"-OwnerPid", str(OS.get_process_id()),
-		"-Source", ProjectSettings.globalize_path(source_exe),
-		"-Target", target_exe,
+		"-Executable", executable,
+		"-Targets", "|".join(targets),
 	]) > 0
 
 
