@@ -31,10 +31,13 @@ cd "$ROOT"
 # /releases/latest/download/<name>, which only resolves for a fixed name.
 # One value per line, because a game name may contain spaces.
 mapfile -t _DERIVED < <(python3 - <<'PYEOF'
-import json, re
+import json, re, sys, unicodedata
 
 with open("version.json", encoding="utf-8") as fh:
     name = str(json.load(fh).get("game_name", "Game")).strip() or "Game"
+# A line break would split the name across the lines read back below.
+if any(unicodedata.category(c) in ("Cc", "Zl", "Zp") for c in name):
+    sys.exit(1)
 slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "game"
 exe = re.sub(r"[^A-Za-z0-9]+", "", name) or "Game"
 print(name)
@@ -44,6 +47,14 @@ print(f"{exe}.exe")
 print(f"{exe}.x86_64")
 PYEOF
 )
+# apk_name, exe_name and linux_name are pasted into release.yml's run: blocks, so each
+# must be exactly what the lines above make of a one-line name. Checked here, as a
+# failure inside <( ) does not stop this script, and before any file is touched.
+if (( ${#_DERIVED[@]} != 5 )) || [[ ! "${_DERIVED[2]}" =~ ^[a-z0-9-]+\.apk$ ]] \
+	|| [[ ! "${_DERIVED[3]}" =~ ^[A-Za-z0-9]+\.exe$ ]] || [[ ! "${_DERIVED[4]}" =~ ^[A-Za-z0-9]+\.x86_64$ ]]; then
+	echo "::error::game_name in version.json must be one line, with no control characters." >&2
+	exit 1
+fi
 GAME_NAME="${_DERIVED[0]}"
 GAME_SLUG="${_DERIVED[1]}"
 APK_NAME="${_DERIVED[2]}"

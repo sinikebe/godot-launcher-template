@@ -484,12 +484,15 @@ func _interpret_manifest() -> State:
 	# downloading a content pack that the install would immediately supersede.
 	if remote_binary > BuildInfo.binary_version:
 		var binary_artifact := _artifact_for(artifacts, "binary", platform)
+		if not binary_artifact.is_empty() and not _runs_on_this_machine(platform, binary_artifact):
+			# A build for another architecture is none at all for this player.
+			binary_artifact = {}
 		if binary_artifact.is_empty():
 			# tr() before %, not after: auto-translation only ever sees the finished
 			# string, which matches no msgid once a version number is in it.
 			if platform in MANUAL_BINARY_PLATFORMS:
-				# Nothing is "not published yet" here: CI never builds this platform
-				# and the app cannot swap itself in place, so send the player to the
+				# Nothing is "not published yet" here: CI builds no app for macOS, nor
+				# for Linux without a "Linux" export preset, so send the player to the
 				# release page rather than imply the build is merely late.
 				manual_download_needed = true
 				return _finish(State.UNAVAILABLE,
@@ -516,6 +519,17 @@ func _interpret_manifest() -> State:
 	pending_artifact = {}
 	pending_version = 0
 	return _finish(State.UP_TO_DATE, "")
+
+
+## Whether [param entry], the app build published for [param platform], runs on this
+## machine. A Linux executable's extension names its architecture: Godot exports
+## Game.x86_64 or Game.arm64, and the release pipeline publishes Game.x86_64. A player on
+## a build exported by hand for another architecture is sent to the releases page rather
+## than swapped onto one that cannot start (#140).
+static func _runs_on_this_machine(platform: String, entry: Dictionary) -> bool:
+	if platform != "linux":
+		return true
+	return str(entry.get("file", "")).get_extension() == Engine.get_architecture_name()
 
 
 func _artifact_for(artifacts: Dictionary, kind: String, platform: String) -> Dictionary:
@@ -2061,7 +2075,8 @@ static func app_build_files(entry: Dictionary) -> Variant:
 	if not listed is Array:
 		return null
 	var files: Array = []
-	var seen := {}
+	# The executable is among the files the swap renames.
+	var seen := {str(entry.get("file", "")).to_lower(): true}
 	for item: Variant in listed:
 		if not item is Dictionary:
 			return null

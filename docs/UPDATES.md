@@ -6,7 +6,7 @@ Everything follows from splitting "what changed" into two questions.
 
 | | Bumped | Delivered as | Lives in |
 |---|---|---|---|
-| `binary_version` | By hand, in [`version.json`](../version.json) | A new APK / EXE | `version.json` |
+| `binary_version` | By hand, in [`version.json`](../version.json) | A new app build: APK, `.exe`, Linux build | `version.json` |
 | `content_version` | Automatically, every release | A `.pck` content pack | Commit count on `main` |
 
 **Bump `binary_version`** when the change cannot possibly ride inside a `.pck`:
@@ -279,7 +279,9 @@ never starts beside another build's libraries. The `.launcher-old` files are rem
 once all are in place.
 
 - **Linux** renames the files from the running game, which the system allows, then
-  starts the new executable and quits.
+  starts the new executable and quits. It installs only a build whose executable's
+  extension names its own architecture: the pipeline publishes `<Game>.x86_64`, so a
+  player on a build you exported for arm64 is sent to the releases page instead.
 - **Windows** cannot rename a running `.exe`, so the app writes a small PowerShell
   helper, `user://staging/apply_update.ps1`, and quits. The helper waits up to a
   minute for the game to exit, does the same renames, and starts the game again, on
@@ -381,7 +383,9 @@ To adopt this in a game that already ships:
    template's `release.yml` and `ci.yml` into `.github/workflows/`, as the sync's
    pull request says to.
 2. Optionally add a `Linux` export preset, with the same filters as `Windows Desktop`
-   and `binary_format/embed_pck=true`, to have CI build and publish Linux too.
+   and `binary_format/embed_pck=true`, to have CI build and publish Linux too. A
+   preset already named `Linux`, Godot's default name, turns this on by itself;
+   rename it to keep Linux off.
 3. Release without raising `binary_version`. Players get the new launcher in that
    release's content pack.
 4. Once it has reached them, raise `binary_version` in a later release. The new
@@ -906,8 +910,8 @@ The fastest loop, without touching a phone:
    the menu offers **Update app**, downloads and verifies the executable or its
    zip, and stops at "Running from the editor — the new build was saved to …".
    On macOS, and on Linux without a Linux build, it reads "Version X needs a new
-   build for macos. Open the releases page to download it.", which exercises
-   only the check. None of these exercises a content update.
+   build for macos. Open the releases page to download it." (`linux` on Linux),
+   which exercises only the check. None of these exercises a content update.
 2. To test content updates, run a build whose `binary_version` matches the
    published release's and whose `content_version` is lower: install the
    release before the latest, or export one after `bash ci/prepare_build.sh` on

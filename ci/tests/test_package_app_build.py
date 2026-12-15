@@ -97,6 +97,18 @@ class PackageAppBuild(unittest.TestCase):
                 self.assertIn("cannot be installed beside the executable", result.stderr)
                 path.unlink()
 
+    def test_two_files_that_differ_only_in_case_stop_it(self):
+        (self.export / "Lib.dll").write_bytes(b"one")
+        (self.export / "lib.dll").write_bytes(b"two")
+        result = self.run_script()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("differs only in case", result.stderr)
+        (self.export / "Lib.dll").unlink()
+        (self.export / "game.EXE").write_bytes(b"three")
+        result = self.run_script()
+        self.assertNotEqual(result.returncode, 0, "the executable's own name counts too")
+        self.assertIn("differs only in case", result.stderr)
+
     def test_a_symbolic_link_stops_it(self):
         (self.export / "link.dll").symlink_to(self.export / "Game.exe")
         result = self.run_script()

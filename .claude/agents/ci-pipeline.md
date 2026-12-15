@@ -22,10 +22,16 @@ convention:
    binary so the app can show its own changelog with no network.
 3. `ci/prepare_build.sh` — writes `build_version.gd` and stamps the Android
    version into `export_presets.cfg`. Workspace-only; never committed.
-4. Export APK / EXE / content packs.
-5. `ci/make_manifest.py` — hashes every artifact, writes the manifest the app
-   polls.
-6. `ci/publish_release.sh` — creates or refreshes the GitHub release.
+4. Export APK / EXE / content packs, and the Linux build when
+   `export_presets.cfg` has a preset named exactly `Linux`.
+5. `ci/package_app_build.py` — copies each desktop executable into
+   `build/release/` and zips it with whatever its export left beside it, as
+   `<stem>-<platform>.zip` (#140). **Must run before step 6**: `make_manifest.py`
+   finds the zip by that name beside the executable, and lists its files.
+6. `ci/make_manifest.py` — hashes every artifact, writes the manifest the app
+   polls, and stops a release whose desktop files changed without a
+   `binary_version` bump.
+7. `ci/publish_release.sh` — creates or refreshes the GitHub release.
 
 ## Things that will bite you
 

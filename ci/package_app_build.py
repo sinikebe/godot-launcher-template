@@ -87,6 +87,9 @@ def main() -> int:
         raise SystemExit(f"::error::{executable} does not exist: the {args.platform} export did not produce it.")
 
     others: list[str] = []
+    # Windows sees one file where Linux sees two that differ only in case, and the
+    # launcher refuses such a list, on every platform.
+    seen = {args.executable.lower()}
     for path in sorted(args.export_dir.rglob("*")):
         if path.is_symlink():
             raise SystemExit(f"::error::{path} is a symbolic link; an app build holds only plain files.")
@@ -96,6 +99,10 @@ def main() -> int:
         reason = unsafe_reason(relative)
         if reason:
             raise SystemExit(f"::error::{path} cannot be installed beside the executable: {reason}.")
+        if relative.lower() in seen:
+            raise SystemExit(f"::error::{path} differs only in case from another file of the build, "
+                             "which Windows cannot tell apart and the launcher refuses.")
+        seen.add(relative.lower())
         others.append(relative)
 
     args.release_dir.mkdir(parents=True, exist_ok=True)

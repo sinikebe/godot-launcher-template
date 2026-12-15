@@ -3785,6 +3785,8 @@ func _test_app_build_install() -> void:
 		"an unsafe path": {"files": [{"path": "../a.so", "size": 1, "sha256": "a".repeat(64)}]},
 		"two paths Windows sees as one": {"files": [{"path": "A.so", "size": 1, "sha256": "a".repeat(64)},
 			{"path": "a.so", "size": 1, "sha256": "b".repeat(64)}]},
+		"the executable's own name": {"file": "Game.x86_64", "files": [{"path": "game.X86_64", "size": 1,
+			"sha256": "a".repeat(64)}]},
 	}
 	for what: String in malformed:
 		var entry: Dictionary = malformed[what]
@@ -3908,6 +3910,33 @@ func _test_app_build_install() -> void:
 		"executable alone: what it does not list is left alone")
 	DirAccess.remove_absolute(lone)
 	DirAccess.remove_absolute(staged)
+
+	# --- a Linux build for another architecture is not installed over this one ---
+	var arch := Engine.get_architecture_name()
+	check(_us._runs_on_this_machine("linux", {"file": "Game." + arch}), "a Linux build for this machine's architecture runs here")
+	var other_arch := "arm64" if arch != "arm64" else "x86_64"
+	check(not _us._runs_on_this_machine("linux", {"file": "Game." + other_arch}), "a Linux build for another architecture does not")
+	check(not _us._runs_on_this_machine("linux", {"file": "Game"}), "a Linux build that names no architecture does not")
+	check(_us._runs_on_this_machine("windows", {"file": "Game.exe"}), "Windows builds are not judged by their name")
+	if _bi.platform_key() == "linux":
+		for file: String in ["Game." + arch, "Game." + other_arch]:
+			_reset_build(2)
+			_us.manual_download_needed = false
+			_us.manifest = {"schema": 1, "version_name": "9.0", "binary_version": _bi.binary_version + 1,
+				"content_version": 2, "artifacts": {"binary": {"linux": {"file": file, "url": DOWNLOADS + "x/" + file,
+					"sha256": "a".repeat(64), "size": 1, "files": []}}}}
+			_us._interpret_manifest()
+			if file.get_extension() == arch:
+				eq(_us.state, _us.State.BINARY_READY, "a Linux app build for this machine is offered")
+			else:
+				eq(_us.state, _us.State.UNAVAILABLE, "a Linux app build for another architecture is not offered")
+				check(_us.manual_download_needed, "the player is sent to the releases page instead")
+		_us._clear_pending()
+		_us.manifest = {}
+		_us.manual_download_needed = false
+		_us.state = _us.State.IDLE
+		_us.last_error = ""
+		_reset_build(2)
 
 	# --- the Windows helper: the same steps, the paths as arguments ---
 	var script := "\n".join(_us._windows_swap_script())

@@ -329,6 +329,13 @@ class AppBuildFiles(unittest.TestCase):
                 self.write_zip("Game-windows.zip", {"Game.exe": b"exe bytes", bad: b"x"})
                 self.assertIn("cannot be installed", self.fails("--artifact", "binary:windows:%s" % exe))
 
+    def test_a_zip_holding_two_paths_windows_sees_as_one_is_refused(self):
+        exe = self.exe()
+        self.write_zip("Game-windows.zip", {"Game.exe": b"exe bytes", "Lib.dll": b"a", "lib.dll": b"b"})
+        self.assertIn("different case", self.fails("--artifact", "binary:windows:%s" % exe))
+        self.write_zip("Game-windows.zip", {"Game.exe": b"exe bytes", "GAME.EXE": b"b"})
+        self.assertIn("different case", self.fails("--artifact", "binary:windows:%s" % exe))
+
     # -- a release that changes the files must change binary_version ---------
     def previous(self, files, binary_version=2, platform="windows"):
         path = self.tmp / "previous.json"

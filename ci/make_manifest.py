@@ -120,6 +120,7 @@ def describe_package(entry: dict, platform: str, path: pathlib.Path, base_url: s
     }
     files = []
     found_executable = False
+    seen: set[str] = set()
     with zipfile.ZipFile(zip_path) as archive:
         for info in archive.infolist():
             if info.is_dir():
@@ -127,6 +128,11 @@ def describe_package(entry: dict, platform: str, path: pathlib.Path, base_url: s
             reason = unsafe_reason(info.filename)
             if reason:
                 raise SystemExit(f"{zip_path.name} holds {info.filename!r}, which cannot be installed: {reason}")
+            # The launcher refuses two paths Windows sees as one (#140).
+            if info.filename.lower() in seen:
+                raise SystemExit(f"{zip_path.name} holds {info.filename!r} twice, or twice in different case, "
+                                 "which cannot be installed")
+            seen.add(info.filename.lower())
             with archive.open(info) as handle:
                 digest = sha256_of_stream(handle)
             if info.filename == path.name:

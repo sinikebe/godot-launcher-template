@@ -102,7 +102,8 @@ with what you should see at each step. The short version:
 4. Commit, push, and enable *Settings → Actions → General → Allow GitHub
    Actions to create and approve pull requests*.
 
-The first push builds an APK, a Windows `.exe` and the update manifest, and
+The first push builds an APK, a Windows `.exe`, a Linux build if the project
+has a `Linux` preset (the template's has), and the update manifest, and
 publishes them as a release.
 
 Before other people install it, [set up Android
@@ -158,14 +159,17 @@ them:
   `permissions/custom_permissions`. Without the first the app cannot check
   for updates, and without the second it cannot install one.
 - `Windows Desktop`: `binary_format/embed_pck=true`. A build that keeps its
-  data in a separate `.pck` ships it beside the `.exe`, in the zip, but then
-  every release changes that file, and only players who download the zip get it.
+  data in a separate `.pck` ships it beside the `.exe`, in the zip: every
+  release then changes that file, and a player who downloads the bare `.exe` by
+  hand goes without it.
 
 A third preset is optional: one called exactly `Linux`, with the same filters as
 `Windows Desktop` and `binary_format/embed_pck=true`, as the template's file has.
 With it, the release also exports and publishes the Linux build, and installed
 Linux builds update themselves. Without it, nothing changes: Linux players run a
-build you export yourself, on content packs.
+build you export yourself, on content packs. `Linux` is also the name Godot gives
+a new Linux preset, so a project that already has one turns this on as soon as it
+takes the new workflows; rename the preset to keep it off.
 
 Copying the template's file over yours would replace your own settings.
 
@@ -209,8 +213,8 @@ copies by hand before your first release:
   Set `play_scene` to the scene that used to be your main scene, or Play has
   nothing to start. Set `game_title` and `tagline`, and clear `extra_buttons`
   unless you want the demo's Settings button.
-- **`version.json`**: set `game_name`. The APK, the `.exe` and the release are
-  all named from it.
+- **`version.json`**: set `game_name`. The APK, the `.exe`, the Linux build,
+  their zips and the release are all named from it.
 - **`export_presets.cfg`**, if it came from the template: set
   `package/unique_name` to your own Android package id, and
   `package/name`, `application/product_name` and
