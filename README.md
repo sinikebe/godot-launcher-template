@@ -420,7 +420,9 @@ says so and offers **Open releases page**. On macOS, and on Linux when the
 release has no Linux build for the player's processor, the bar says the release
 needs a new build and the button reads **Open releases page** instead of **Update app**. While the
 bar checks or downloads, its button reads **Cancel**: a cancelled check says so,
-and a cancelled download goes back to its offer, to be taken up later. Play
+and a cancelled download goes back to its offer, to be taken up later. A press
+does what the button read when it began: should the check end while it is held,
+releasing it does nothing, and the update waits for a press of its own. Play
 works throughout, and a download carries on into the game unless cancelled. It
 moves only while the app runs, though: in the background it waits, and if the
 server gives up on the connection meanwhile, the download fails and starts

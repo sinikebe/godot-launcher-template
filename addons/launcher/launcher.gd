@@ -185,6 +185,9 @@ var _divider_connections: Array = []
 var _action_template: Button = null
 ## The same as [member _row_connections], from %DialogRowAction.
 var _action_connections: Array = []
+## What the update button offered when a press of it began, as _update_action() says it,
+## or "" (#144).
+var _update_press_action := ""
 ## What is wrong with the screen, as logged. See _screen_problem().
 var _screen_problems := PackedStringArray()
 ## The SCREEN_HOOKS the screen has, and that take what the launcher passes them.
@@ -338,7 +341,9 @@ func _ready() -> void:
 		_quit_button.pressed.connect(_unless_busy.bind(_on_quit_pressed))
 	_notes_button.pressed.connect(_unless_busy.bind(_show_history))
 	_builds_button.pressed.connect(_unless_busy.bind(_show_builds))
-	_update_button.pressed.connect(_unless_busy.bind(_on_update_pressed))
+	_update_button.button_down.connect(_on_update_button_down)
+	_update_button.pressed.connect(_on_update_button_pressed)
+	_update_button.button_up.connect(_on_update_button_up)
 	_overlay_primary.pressed.connect(_on_overlay_primary)
 	_overlay_secondary.pressed.connect(_on_overlay_secondary)
 	# The launcher's own size is the screen's: _fit_overlay() measures against it.
@@ -1055,21 +1060,60 @@ func _on_quit_pressed() -> void:
 	get_tree().quit()
 
 
+## Notes what the update button offers as a press of it begins (#144).
+func _on_update_button_down() -> void:
+	_update_press_action = _update_action()
+
+
+## A press of the update button does what the button offered when the press under way went
+## down, or nothing: a check that ends while it is held must not turn Cancel, or Check for
+## updates, into a download nobody asked for (#144). Nor a shortcut pressed meanwhile, which
+## Godot sends as a press of its own: the gesture's release would come after it. With no
+## press under way, as for one made by code, it does what the button offers now.
+func _on_update_button_pressed() -> void:
+	if not _update_press_action.is_empty() and _update_press_action != _update_action():
+		return
+	_unless_busy(_on_update_pressed)
+
+
+## Ends the press under way, released, slid off or interrupted: Godot sends button_up after
+## the release's pressed, and alone for one that never presses.
+func _on_update_button_up() -> void:
+	_update_press_action = ""
+
+
+## What a press of the update button does with the updater as it is now: "cancel",
+## "check", "restart", "install", "releases", or "download:<state>:<version>", saying which
+## update. _on_update_pressed() acts on it.
+func _update_action() -> String:
+	if UpdateService.is_busy():
+		return "cancel"
+	match UpdateService.state:
+		UpdateService.State.CONTENT_READY, UpdateService.State.BINARY_READY:
+			return "download:%d:%d" % [UpdateService.state, UpdateService.pending_version]
+		UpdateService.State.NEEDS_PERMISSION:
+			return "install"
+		UpdateService.State.RESTART_REQUIRED:
+			return "restart"
+		UpdateService.State.UNAVAILABLE when UpdateService.manual_download_needed:
+			return "releases"
+	return "check"
+
+
 ## The update button is the single entry point: it checks, then downloads, then
 ## restarts, depending on where the updater currently is -- and while it is busy,
 ## cancels.
 func _on_update_pressed() -> void:
-	if UpdateService.is_busy():
-		UpdateService.cancel()
-		return
-	match UpdateService.state:
-		UpdateService.State.CONTENT_READY, UpdateService.State.BINARY_READY:
+	match _update_action().get_slice(":", 0):
+		"cancel":
+			UpdateService.cancel()
+		"download":
 			await _prompt_update()
-		UpdateService.State.NEEDS_PERMISSION:
+		"install":
 			await UpdateService.retry_install()
-		UpdateService.State.RESTART_REQUIRED:
+		"restart":
 			_prompt_restart()
-		UpdateService.State.UNAVAILABLE when UpdateService.manual_download_needed:
+		"releases":
 			if not UpdateService.open_releases_page():
 				await UpdateService.check_for_updates()
 		_:
