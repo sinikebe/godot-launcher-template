@@ -191,9 +191,24 @@ for instance: it tries again each time it opens.
 ### The bar says "… needs app build N, and this is app build M."
 
 The build was made for another `binary_version`, and a content pack runs only on
-the app build it was made for. The button reads **Open releases page**, which
-leads to that build's release. On Android a branch's app is a separate app, and
-an older APK never installs over a newer one.
+the app build it was made for. On Windows, Linux and Android the launcher installs
+that app build for it ([A build that needs another app build](UPDATES.md#a-build-that-needs-another-app-build)),
+unless one of these holds, and then the button reads **Open releases page**, which
+leads to that build's release:
+
+- `switch_app_builds` is off in the config.
+- The game runs on macOS, the web or iOS.
+- The build's manifest has no app build this app can install: none for this
+  platform, a Linux build for another processor, one without a checksum, or one
+  listing files the launcher refuses.
+
+### Android says "App not installed" after a switch to another build
+
+The build needs an older app build than the one installed, and Android refuses to
+install an older app over a newer one unless the game gives every build the same
+`versionCode`. The build can then only be installed once the app is uninstalled,
+which deletes its saves. A branch's app is a separate app, and installs beside the
+release app instead.
 
 ### The bar says "… has been removed from the releases."
 

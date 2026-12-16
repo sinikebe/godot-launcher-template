@@ -50,6 +50,17 @@ with `unsafe_reason()` in `ci/package_app_build.py` and `ci/make_manifest.py`. L
 reads `OS.get_executable_path()` from /proc each time, so it is read once, before
 the first rename.
 
+**A switch to another build's app build leaves this app clean (#137).** The app
+build switched to runs its own build, and BuildInfo mounts a staged pack newer than an
+app build's own content without asking which app build it was made for. So
+`_leave_for_app_build()` removes `update_state.json` and `build_selection.json` just
+before the swap or the installer, never earlier (not in the editor, not on a download
+that fails), and `_restore_files()` puts them back when the Linux swap or the Windows
+helper fails to start. An ordinary app update (`_app_switch` empty) and an Android app
+installed beside this one leave both alone. `_app_switch` must never outlive the
+pending app build: `_clear_pending()` and `_interpret_manifest()` reset it, so an
+ordinary update is never taken for a switch.
+
 **A staged pack at or below `base_content_version` is stale.** It was superseded
 by a binary update that carries its own, newer content. Mounting it rolls
 content backwards. Discard and sweep. The one exception is a build the tester
@@ -129,8 +140,11 @@ removes nothing before the next launch and can be undone until then, and its row
 wait `_confirm_delay_msec` once the page opens, as a confirm button does. Before
 it promises a download, the confirm page reads the build's manifest through
 `inspect_build()` (an untracked request that changes no state); a build made for
-another app build gets a page whose only action opens its release page, and one the
-manifest otherwise rules out a page with only Back, never a choose button. The
+another app build gets a page whose only action opens its release page, unless
+`inspect_build()` answers `app_switch` (#137): then the page says which app build is
+installed, its size, that it is not pinned, and, for another branch's build, that it
+is another app with saves of its own. One the manifest otherwise rules out gets a page
+with only Back, never a choose button. The
 confirm button stays disabled until the manifest has answered and the page has been
 up for `_confirm_delay_msec`, since the second click of a double-click on a row
 lands where that button is; `_on_overlay_primary()` ignores a disabled button. When

@@ -122,6 +122,10 @@ var _kept: Variant = null
 var _pending_choice: Dictionary = {}
 ## True while _switch_to() runs, so cancel() knows what it is stopping.
 var _switching := false
+## While pending_kind is "binary" for a build that needs another app build (#137):
+## {branch, tag, version_name, other_app}, the build whose app build is pending. {} for an
+## ordinary app update.
+var _app_switch: Dictionary = {}
 ## True once a choice made this session is recorded, or ended, and waits for the next
 ## launch to take effect. A check until then would be about the build still mounted.
 var _choice_awaits_restart := false
@@ -357,11 +361,42 @@ func _mounted_record() -> Dictionary:
 ## Where BuildInfo keeps chosen builds, read from its own constants so the two cannot
 ## disagree, or "" from a binary without them.
 func _builds_dir() -> String:
+	return _build_info_constant("BUILDS_DIR")
+
+
+## BuildInfo's constant [param name], or "" from a binary without it.
+func _build_info_constant(name: String) -> String:
 	var script := BuildInfo.get_script() as Script
 	if script == null:
 		return ""
 	var constants := script.get_script_constant_map()
-	return str(constants.get("BUILDS_DIR", ""))
+	return str(constants.get(name, ""))
+
+
+## Whether a build that needs another app build can be switched to in the app (#137): the
+## game leaves LauncherConfig.switch_app_builds on, and this platform installs app builds
+## in the app, as Windows, Linux and Android do. Otherwise the launcher says which app build
+## the build needs and offers its release page. A config from before the field switches.
+func switches_app_builds() -> bool:
+	var config := BuildInfo.config
+	if "switch_app_builds" in config and not bool(config.get("switch_app_builds")):
+		return false
+	return BuildInfo.is_android() or OS.get_name() in ["Windows", "Linux"]
+
+
+## Whether a build of [param branch] that needs another app build comes with another app
+## (#137). A branch build is an app of its own: on Windows and Linux it keeps its own saves
+## and settings, and on Android it is installed beside the release app, not over it. A build
+## of the app's own stream comes with this app.
+func is_other_app(branch: String) -> bool:
+	return branch != own_stream_branch()
+
+
+## The switch the pending app build is for (#137): {branch, tag, version_name, other_app}
+## while the update pending is a build's app build, its catalog branch, its tag, and whether
+## it is another app (is_other_app()); {} for an ordinary app update, and with nothing pending.
+func pending_app_switch() -> Dictionary:
+	return _app_switch.duplicate() if pending_kind == "binary" else {}
 
 
 ## Whether [param object] has a method [param method] that takes [param argc]
@@ -473,6 +508,7 @@ func _settle_check(serial: int, response: Dictionary) -> State:
 
 ## Works out what the manifest in [member manifest] means for this build.
 func _interpret_manifest() -> State:
+	_app_switch = {}
 	var schema := int(manifest.get("schema", 0))
 	if schema > SUPPORTED_SCHEMA:
 		# Neither cached nor shown: a feed this build cannot read must not replace the history it
@@ -719,7 +755,9 @@ func _hand_off_to_installer() -> State:
 		return _finish(State.NEEDS_PERMISSION,
 			tr("Allow %s to install unknown apps, then tap Install.") % BuildInfo.config.game_title)
 
+	var left := _leave_for_app_build()
 	if not AndroidBridge.install_apk(_verified_apk_path):
+		_restore_files(left)
 		# The APK sits in private storage, so there is nothing the user could
 		# open by hand. Send them to the release page instead -- a browser
 		# download lands somewhere they can install from.
@@ -967,19 +1005,22 @@ func inspect_build(build: Dictionary) -> Dictionary:
 
 func _inspected(build: Dictionary, response: Dictionary) -> Dictionary:
 	var read := _read_chosen_manifest(build, response)
+	if read.has("binary"):
+		return {"ok": true, "refused": false, "size": _app_build_size(read["binary"]), "on_device": false,
+				"app_build": int(read["app_build"]), "app_switch": true, "error": ""}
 	if read.has("app_build"):
 		return {"ok": true, "refused": false, "size": 0, "on_device": false, "app_build": int(read["app_build"]),
-				"error": ""}
+				"app_switch": false, "error": ""}
 	if read.has("state"):
 		# An answer the switch would refuse in the same way. A transfer that failed says
 		# nothing about the build: the switch reads it again.
 		var refused := bool(response.ok) or int(response.code) == 404
 		return {"ok": false, "refused": refused, "size": 0, "on_device": false, "app_build": 0,
-				"error": str(read["error"])}
+				"app_switch": false, "error": str(read["error"])}
 	var size: Variant = (read["artifact"] as Dictionary).get("size")
 	var bytes := int(size) if _is_number(size) else 0
 	return {"ok": true, "refused": false, "size": bytes, "on_device": _has_pack(build, bytes),
-			"app_build": BuildInfo.binary_version, "error": ""}
+			"app_build": BuildInfo.binary_version, "app_switch": false, "error": ""}
 
 
 ## Opens the release page of [param build], a catalog entry: where a build made for
@@ -1098,6 +1139,7 @@ func _switch_to(choice: Dictionary) -> State:
 	_switching = true
 	_pending_choice = choice
 	pending_kind = "chosen"
+	_app_switch = {}
 	_set_state(State.CHECKING)
 	if _settled_serial == serial:
 		# Cancelled by a listener of that state change.
@@ -1122,6 +1164,15 @@ func _settle_choice(serial: int, generation: int, choice: Dictionary, response: 
 	if read.has("state"):
 		_clear_pending()
 		return _settle_problem(read)
+	if read.has("binary"):
+		_take_app_switch(choice, read)
+		var outcome := await _apply_binary()
+		# A switch that went no further than the download, or the check of what was
+		# downloaded, is over, as a content switch is: the build is chosen again. One handed
+		# to Android's installer stays pending, for retry_install().
+		if generation == _generation and outcome in [State.FAILED, State.UNAVAILABLE]:
+			_clear_pending()
+		return outcome
 	pending_artifact = read["artifact"]
 	pending_version = int(read["content_version"])
 
@@ -1259,6 +1310,10 @@ func _settle_chosen_offer(serial: int, choice: Dictionary, response: Dictionary)
 	# The bar's offer reads these, as for an update of the app's own stream. Not cached:
 	# the app's changelog cache is its own stream's.
 	manifest = read["manifest"]
+	if read.has("binary"):
+		# The branch has moved to another app build (#137): offered as an app update is.
+		_take_app_switch(choice, read)
+		return _finish(State.BINARY_READY, "")
 	pending_kind = "chosen"
 	pending_artifact = read["artifact"]
 	pending_version = int(read["content_version"])
@@ -1269,7 +1324,9 @@ func _settle_chosen_offer(serial: int, choice: Dictionary, response: Dictionary)
 ## Reads the manifest of [param build] from [param response]: {manifest, artifact,
 ## content_version} when this app can switch to it, or {state, error} saying why not.
 ## A build made for another app build adds app_build and release_page, which
-## _settle_problem() hands to open_releases_page().
+## _settle_problem() hands to open_releases_page(); or, when this app can install that app
+## build itself (#137), is {manifest, app_build, binary, content_version, version_name}, binary
+## being the manifest's entry for this platform.
 func _read_chosen_manifest(build: Dictionary, response: Dictionary) -> Dictionary:
 	var tag := str(build.get("tag", ""))
 	var label := _describe_build(build, tag)
@@ -1289,10 +1346,14 @@ func _read_chosen_manifest(build: Dictionary, response: Dictionary) -> Dictionar
 	if int(schema) > SUPPORTED_SCHEMA:
 		return {"state": State.UNAVAILABLE,
 			"error": tr("This build is too old to understand the update feed. Please reinstall from GitHub.")}
-	# A pack mounts only on the app build it was made for. Another one cannot be had in
-	# the app: on Android a branch's app is another app, and an older one never installs
-	# over a newer one.
+	# A pack mounts only on the app build it was made for. Another one is installed in the
+	# app when it can be (#137), and that app build carries the build's own content.
 	if int(binary) != BuildInfo.binary_version:
+		var entry := _app_build_entry(parsed)
+		if not entry.is_empty():
+			var name: Variant = parsed.get("version_name")
+			return {"manifest": parsed, "app_build": int(binary), "binary": entry, "content_version": int(content),
+					"version_name": name if name is String else str(build.get("version_name", ""))}
 		return {"state": State.UNAVAILABLE, "app_build": int(binary), "release_page": _build_release_page(build),
 			"error": tr("%s needs app build %d, and this is app build %d. Open its release page to get it.") % [
 				label, int(binary), BuildInfo.binary_version]}
@@ -1306,6 +1367,72 @@ func _read_chosen_manifest(build: Dictionary, response: Dictionary) -> Dictionar
 		# Refuse before downloading what could not be authenticated.
 		return {"state": State.FAILED, "error": tr("The manifest is missing a checksum for this download.")}
 	return {"manifest": parsed, "artifact": artifact, "content_version": int(content)}
+
+
+## Makes the app build in [param read], the manifest of [param choice]'s build, the pending
+## update (#137). Installing it is installing an app update: that app build carries the build's
+## own content, so it runs that build once it starts.
+func _take_app_switch(choice: Dictionary, read: Dictionary) -> void:
+	var branch := str(choice["branch"])
+	_pending_choice = choice
+	pending_kind = "binary"
+	pending_artifact = read["binary"]
+	pending_version = int(read["app_build"])
+	_app_switch = {"branch": branch, "tag": str((choice["build"] as Dictionary).get("tag", "")),
+			"version_name": str(read["version_name"]), "other_app": is_other_app(branch)}
+	# Where it can be had by hand, should installing it here fail.
+	_manual_download_url = _build_release_page(choice["build"])
+
+
+## Drops what this app has staged and chosen, just before another build's app build is
+## swapped in for it or handed to the installer (#137). That app build runs its own build.
+## BuildInfo mounts a staged pack newer than an app build's own content without asking which
+## app build it was made for, so one left for this app build could mount on that one, here or
+## when the player comes back to this app. A choice made on this app build would be refused
+## with an error at that one's launch, or mounted again on coming back, though the player
+## left it. Nothing on an ordinary app update, whose stream's content only moves forward, nor
+## for an Android app installed beside this one, which leaves this one as it is. Returns the
+## files it removed, for _restore_files() should installing fail.
+func _leave_for_app_build() -> Dictionary:
+	if _app_switch.is_empty() or (BuildInfo.is_android() and bool(_app_switch.get("other_app", false))):
+		return {}
+	var removed := {}
+	for path: String in [_build_info_constant("STATE_PATH"), _build_info_constant("SELECTION_PATH")]:
+		if path.is_empty() or not FileAccess.file_exists(path):
+			continue
+		removed[path] = FileAccess.get_file_as_bytes(path)
+		DirAccess.remove_absolute(path)
+	return removed
+
+
+## Puts back the files _leave_for_app_build() removed, as they were.
+static func _restore_files(removed: Dictionary) -> void:
+	for path: String in removed:
+		var file := FileAccess.open(path, FileAccess.WRITE)
+		if file != null:
+			file.store_buffer(removed[path])
+			file.close()
+
+
+## The app build that [param parsed], a build's manifest, publishes for this platform, when
+## this app can install it in place of its own (#137); {} when switching app builds is off,
+## or there is none this app could install, and the build's release page is the way to it.
+## Checked as an app update's would be before anything is downloaded: a Linux build for
+## another processor, a checksum missing, or files listed that cannot be installed rule it out.
+func _app_build_entry(parsed: Dictionary) -> Dictionary:
+	if not switches_app_builds():
+		return {}
+	var platform := BuildInfo.platform_key()
+	var artifacts: Variant = parsed.get("artifacts", {})
+	var entry := _artifact_for(artifacts if artifacts is Dictionary else {}, "binary", platform)
+	if entry.is_empty() or not _runs_on_this_machine(platform, entry):
+		return {}
+	if not entry.get("url") is String or not entry.get("sha256") is String \
+			or str(entry["sha256"]).strip_edges().length() != 64:
+		return {}
+	if not BuildInfo.is_android() and app_build_files(entry) == null:
+		return {}
+	return entry
 
 
 func _settle_problem(read: Dictionary) -> State:
@@ -1512,8 +1639,11 @@ func running_branch_listed() -> bool:
 	return not _catalog_branch(running_branch()).is_empty()
 
 
-## The catalog branch of the build that pending_kind "chosen" offers, or "".
+## The catalog branch of the build that pending_kind "chosen" offers, or whose app build
+## pending_kind "binary" is (#137), or "".
 func pending_branch() -> String:
+	if pending_kind == "binary" and not _app_switch.is_empty():
+		return str(_app_switch["branch"])
 	return str(_pending_choice.get("branch", "")) if pending_kind == "chosen" else ""
 
 
@@ -1583,6 +1713,7 @@ func _clear_pending() -> void:
 	pending_artifact = {}
 	pending_version = 0
 	_pending_choice = {}
+	_app_switch = {}
 
 
 # ---------------------------------------------------------------------------
@@ -2160,8 +2291,10 @@ func _apply_desktop_binary() -> State:
 		manual_download_needed = true
 		return _finish(State.UNAVAILABLE, problem)
 
+	var left := _leave_for_app_build()
 	if OS.get_name() == "Windows":
 		if not _spawn_windows_swap(targets, executable):
+			_restore_files(left)
 			_remove_new_files(targets)
 			return _fail(tr("Could not start the updater. The new build is at %s.") %
 				ProjectSettings.globalize_path(staged))
@@ -2169,6 +2302,7 @@ func _apply_desktop_binary() -> State:
 		return _finish(State.INSTALL_HANDOFF, "")
 
 	if not _swap_in(targets):
+		_restore_files(left)
 		manual_download_needed = true
 		return _finish(State.UNAVAILABLE,
 			tr("Could not replace the game's files. Download the new build from the releases page."))
@@ -2184,8 +2318,14 @@ func _apply_desktop_binary() -> State:
 ## How many bytes taking up the pending update downloads: a desktop app build with files
 ## beside its executable comes as its package, the zip of them all (#140).
 func pending_download_size() -> int:
-	var package: Variant = pending_artifact.get("package")
-	var size: Variant = package.get("size") if package is Dictionary else pending_artifact.get("size")
+	return _app_build_size(pending_artifact)
+
+
+## How many bytes downloading [param entry] takes: its package's size when it has one, as a
+## desktop app build with files beside its executable does (#140), its own otherwise.
+static func _app_build_size(entry: Dictionary) -> int:
+	var package: Variant = entry.get("package")
+	var size: Variant = package.get("size") if package is Dictionary else entry.get("size")
 	return int(size) if _is_number(size) else 0
 
 
@@ -2694,6 +2834,8 @@ func status_text() -> String:
 					_pending_choice.get("branch", "?"), manifest.get("version_name", pending_version)]
 			return tr("Content update available (v%s).") % manifest.get("version_name", pending_version)
 		State.BINARY_READY:
+			if not _app_switch.is_empty():
+				return tr("New build on %s available (v%s).") % [_app_switch["branch"], _app_switch["version_name"]]
 			return tr("New app version available (v%s).") % manifest.get("version_name", pending_version)
 		State.RESTART_REQUIRED:
 			if _choice_awaits_restart:

@@ -1128,8 +1128,10 @@ func _set_text(button: BaseButton, text: String) -> void:
 
 ## Shows what the update actually contains before spending a download on it.
 func _prompt_update() -> void:
-	if UpdateService.pending_notes_text().is_empty():
-		# Nothing worth reading; don't make anyone dismiss an empty dialog.
+	# Nothing worth reading; don't make anyone dismiss an empty dialog. Unless the update
+	# is another app, with saves of its own, which is never installed unsaid (#137).
+	if UpdateService.pending_notes_text().is_empty() \
+			and not bool(UpdateService.pending_app_switch().get("other_app", false)):
 		await UpdateService.apply_pending_update()
 		return
 	_say_update_prompt()
@@ -1144,10 +1146,17 @@ func _say_update_prompt() -> void:
 	var summary := (tr("New app build · %s") if is_binary else tr("Content update · %s")) % size
 	if not UpdateService.pending_branch().is_empty():
 		summary = tr("Build on %s · %s") % [UpdateService.pending_branch(), size]
+	var lines := PackedStringArray([summary])
+	# The branch's newest build needs another app build, which is another app (#137).
+	var app_switch := UpdateService.pending_app_switch()
+	if bool(app_switch.get("other_app", false)):
+		lines.append(_other_app_line(str(app_switch["branch"])))
+	if not notes.is_empty():
+		lines.append(notes)
 
 	_show_overlay(
 		tr("What's new in v%s") % UpdateService.manifest.get("version_name", "?"),
-		"%s\n\n%s" % [summary, notes],
+		"\n\n".join(lines),
 		tr("Update now") if is_binary else tr("Download"),
 		Callable(self, "_do_apply"),
 		tr("Later"), _say_update_prompt)
@@ -1260,7 +1269,8 @@ func _inspect_build(view: Dictionary) -> void:
 	# For another app build the button becomes Open release page: a new page, which waits
 	# its moment as a new page does, and a press meant for Switch must not open a browser
 	# instead. Back says nothing new.
-	var other_app := bool(result.get("ok", false)) and int(result.get("app_build", 0)) != BuildInfo.binary_version
+	var other_app := bool(result.get("ok", false)) and int(result.get("app_build", 0)) != BuildInfo.binary_version \
+			and not bool(result.get("app_switch", false))
 	var on_primary := get_viewport().gui_get_focus_owner() == _overlay_primary
 	if other_app:
 		_delay_confirm(view)
@@ -1524,13 +1534,18 @@ func _say_confirm() -> void:
 		var build_name := UpdateService.build_name(build, _listed_branch(branch_name).get("builds", []))
 		var running := str(build.get("tag", "")) == UpdateService.chosen_tag()
 		var inspect: Dictionary = _builds_view.get("inspect", {})
+		# A build that needs another app build, which this app can install (#137).
+		var app_switch := bool(inspect.get("ok", false)) and bool(inspect.get("app_switch", false)) \
+				and int(inspect.get("app_build", 0)) != BuildInfo.binary_version
+		var other_app := app_switch and UpdateService.is_other_app(branch_name)
 		if bool(inspect.get("refused", false)):
 			# Its manifest answered, and the switch would refuse it for the same reason.
 			_show_overlay(tr("Build not available"), str(inspect.get("error", "")),
 				tr("Back"), _go_builds.bind(back), "", _say_builds)
 			_overlay_back = _go_builds.bind(back)
 			return
-		if bool(inspect.get("ok", false)) and int(inspect.get("app_build", 0)) != BuildInfo.binary_version:
+		if bool(inspect.get("ok", false)) and int(inspect.get("app_build", 0)) != BuildInfo.binary_version \
+				and not app_switch:
 			# Nothing to confirm: it cannot run on this app build. Its release page has it.
 			_show_overlay(tr("Another app build needed"),
 				tr("%s needs app build %d, and this is app build %d. Open its release page to get it.") % [
@@ -1550,10 +1565,16 @@ func _say_confirm() -> void:
 			primary = tr("Follow")
 		else:
 			title = (tr("Pin %s?") if running else tr("Switch to %s?")) % build_name
-			lines.append(tr("The game runs this build until you choose another. Update checks only say when a newer one is out."))
+			if app_switch:
+				# Its app build runs it as that app's own build, which updates as that app does.
+				lines.append(tr("The game runs this build. It is not pinned: it comes with an app build of its own, whose update checks offer the newest build on %s.") % branch_name)
+			else:
+				lines.append(tr("The game runs this build until you choose another. Update checks only say when a newer one is out."))
 			primary = tr("Pin") if running else tr("Switch")
 		if running:
 			lines.append(tr("It is running already, so nothing is downloaded."))
+		elif app_switch:
+			lines.append_array(_app_switch_lines(branch_name, int(inspect["app_build"]), int(inspect.get("size", 0))))
 		elif bool(inspect.get("on_device", false)):
 			lines.append(tr("It is on this device already: it is checked, then the game restarts to run it. Should the check fail, it is downloaded again."))
 		elif inspect.is_empty():
@@ -1564,7 +1585,9 @@ func _say_confirm() -> void:
 			if not bool(inspect.get("ok", false)):
 				lines.append(tr("This build could not be checked: %s") % str(inspect.get("error", "")))
 			lines.append(tr("Its content is downloaded and checked, then the game restarts to run it."))
-		if running:
+		if other_app:
+			pass  # Its saves are its own, as _app_switch_lines() says.
+		elif running:
 			lines.append(tr("Your saves are not touched."))
 		elif UpdateService.is_older_than_running(build):
 			lines.append(tr("This build is older than the one running now. Your saves are not touched, but it may not read saves that a newer build made."))
@@ -1596,6 +1619,31 @@ func _do_choose(branch: String, build: Dictionary, follow: bool) -> void:
 	if UpdateService.state == UpdateService.State.UNAVAILABLE \
 			and UpdateService.manual_download_needed and not _overlay_open:
 		_say_other_app_build()
+
+
+## What switching to a build of [param branch] that needs app build [param app_build] does
+## (#137): that app build, [param size] bytes, is downloaded, checked and installed.
+func _app_switch_lines(branch: String, app_build: int, size: int) -> PackedStringArray:
+	var lines := PackedStringArray()
+	if BuildInfo.is_android():
+		lines.append(tr("It needs app build %d, and this is app build %d. The app, %s, is downloaded and checked, then Android asks you to install it.") % [
+			app_build, BuildInfo.binary_version, _format_bytes(size)])
+		if not UpdateService.is_other_app(branch) and app_build < BuildInfo.binary_version:
+			lines.append(tr("Android may refuse to install an older app build over this one. It can then only be installed once this app is uninstalled, which deletes its saves."))
+	else:
+		lines.append(tr("It needs app build %d, and this is app build %d. The app, %s, is downloaded and checked, then it replaces this one and the game restarts on it.") % [
+			app_build, BuildInfo.binary_version, _format_bytes(size)])
+	if UpdateService.is_other_app(branch):
+		lines.append(_other_app_line(branch))
+	return lines
+
+
+## What becomes of saves when the app build a build of [param branch] needs is another app,
+## a branch's (#137).
+func _other_app_line(branch: String) -> String:
+	if BuildInfo.is_android():
+		return tr("It is the %s app, which Android installs beside this one. Open it to play this build.") % branch
+	return tr("It is the %s app, which keeps its own saves and settings. This app's saves stay on this device, for when you come back to it.") % branch
 
 
 func _say_other_app_build() -> void:
