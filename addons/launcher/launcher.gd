@@ -1339,19 +1339,41 @@ func _inspect_build(view: Dictionary) -> void:
 
 ## Runs the update check the confirmation of Install latest on the app's own stream offers
 ## what it finds from (#143), unless the last one offers an update still: the bar's own,
-## which the page then offers. A check under way already is waited for.
+## which the page then offers. A check under way already is waited for; a download under
+## way is not stopped to check, which the page asks first.
 func _check_stream(view: Dictionary) -> void:
-	if UpdateService.is_busy() and UpdateService.state == UpdateService.State.CHECKING:
-		await UpdateService.check_completed
-	elif not UpdateService.stream_update_offered():
-		await _stream_checker.call()
-	view["check"] = {"state": UpdateService.state}
+	var outcome := "busy"
+	if not UpdateService.is_busy() or UpdateService.is_checking_stream():
+		if UpdateService.is_checking_stream():
+			await UpdateService.check_completed
+		elif not UpdateService.stream_update_offered():
+			await _stream_checker.call()
+		outcome = _stream_outcome()
+	view["check"] = {"outcome": outcome,
+		"version": UpdateService.pending_version if outcome == "offer" else 0}
 	if not _still_showing(view):
 		return
-	# What there is to confirm has only now been said: it waits its moment, as a new page does.
-	if UpdateService.stream_update_offered():
-		_delay_confirm(view)
+	# The page says something else now: it waits its moment, as a new page does, and a
+	# press meant for Install must not open a browser, nor try again, instead.
+	var on_primary := get_viewport().gui_get_focus_owner() == _overlay_primary
+	_delay_confirm(view)
 	_resay_builds(view)
+	if outcome != "offer" and on_primary and _overlay_secondary.visible:
+		_overlay_secondary.grab_focus()
+
+
+## What the update check of the app's own stream came to, as its confirmation says it.
+func _stream_outcome() -> String:
+	if UpdateService.stream_update_offered():
+		return "offer"
+	match UpdateService.state:
+		UpdateService.State.UP_TO_DATE:
+			return "current"
+		UpdateService.State.FAILED:
+			return "failed"
+		UpdateService.State.UNAVAILABLE:
+			return "manual" if UpdateService.manual_download_needed else "other"
+	return "other"
 
 
 ## Keeps [param view], a confirmation, from being confirmed until it has been in front of
@@ -1642,47 +1664,10 @@ func _say_confirm() -> void:
 	var back := {"page": "builds", "branch": branch_name, "focus": str(_builds_view.get("row", "follow"))}
 	if str(_builds_view.get("from", "")) == "branches":
 		back = {"page": "branches", "focus": str(_builds_view.get("back_focus", FOCUS_RETURN))}
-	var waiting := false
 	if kind == "update":
-		# Install latest on the app's own stream, with nothing chosen (#143): its usual update,
-		# said as the update check found it before anything is offered.
-		var newest: Dictionary = _builds_view.get("build", {})
-		var checked: Dictionary = _builds_view.get("check", {})
-		title = tr("Install the latest on %s?") % branch_name
-		primary = tr("Install")
-		if checked.is_empty():
-			lines.append(tr("Checking for updates…"))
-			waiting = true
-		elif UpdateService.stream_update_offered():
-			var size := UpdateService.pending_download_size()
-			var app_build := int(UpdateService.manifest.get("binary_version", BuildInfo.binary_version))
-			lines.append(tr("The update check offers v%s.") % str(UpdateService.manifest.get("version_name", UpdateService.pending_version)))
-			if UpdateService.state == UpdateService.State.BINARY_READY:
-				lines.append_array(_app_switch_lines(branch_name, app_build, size))
-			else:
-				lines.append(tr("Its content, %s, is downloaded and checked, then the game restarts to run it.") % _format_bytes(size))
-			lines.append(tr("Your saves are not touched."))
-			action = Callable(self, "_do_install_stream_update")
-		elif UpdateService.state == UpdateService.State.UNAVAILABLE and UpdateService.manual_download_needed:
-			title = tr("Another app build needed")
-			lines.append(UpdateService.last_error)
-			primary = tr("Open release page")
-			action = Callable(UpdateService, "open_releases_page")
-		else:
-			title = tr("Nothing to install")
-			if UpdateService.state == UpdateService.State.UP_TO_DATE:
-				lines.append(tr("The update check offers nothing newer than %s, which runs now.") % UpdateService.running_build_label())
-				# A catalog ahead of what the stream releases, a prerelease say.
-				if not newest.is_empty() and int(newest.get("content_version", 0)) > BuildInfo.content_version:
-					lines.append(tr("%s, the latest build on %s in the list, is not offered to this app as an update yet.") % [
-						UpdateService.build_name(newest, _listed_branch(branch_name).get("builds", [])), branch_name])
-			else:
-				lines.append(UpdateService.status_text())
-				if not UpdateService.last_error.is_empty() and UpdateService.state == UpdateService.State.FAILED:
-					lines.append(UpdateService.last_error)
-			primary = tr("Back")
-			action = _go_builds.bind(back)
-	elif kind == "return":
+		_say_stream_update(back)
+		return
+	if kind == "return":
 		# Ending the choice: on a release app that is the default build; on a branch build,
 		# reached by following its own branch, the app's own build, which is not (#132).
 		var to_default := UpdateService.default_is_own_stream()
@@ -1784,7 +1769,7 @@ func _say_confirm() -> void:
 	_overlay_back = _overlay_secondary_action
 	# Not before the page has been in front of the player for a moment, nor before the
 	# build's manifest says what confirming it means.
-	_overlay_primary.disabled = not bool(_builds_view.get("armed", true)) or waiting \
+	_overlay_primary.disabled = not bool(_builds_view.get("armed", true)) \
 		or (_builds_view.has("inspect") and (_builds_view["inspect"] as Dictionary).is_empty())
 
 
@@ -1837,11 +1822,74 @@ func _explain_selection_error() -> void:
 		tr("OK"), Callable(self, "_hide_overlay"), "", _explain_selection_error)
 
 
+## The confirmation of Install latest on the app's own stream, with nothing chosen (#143):
+## its usual update, said as the update check found it before anything is offered, with Back
+## to [param back].
+func _say_stream_update(back: Dictionary) -> void:
+	var branch_name := str(_builds_view.get("branch", ""))
+	var newest: Dictionary = _builds_view.get("build", {})
+	var checked: Dictionary = _builds_view.get("check", {})
+	var title := tr("Install the latest on %s?") % branch_name
+	var go_back := _go_builds.bind(back)
+	var armed := bool(_builds_view.get("armed", true))
+	var lines := PackedStringArray()
+	match str(checked.get("outcome", "")):
+		"":
+			_show_overlay(title, tr("Checking for updates…"), tr("Install"), Callable(), tr("Back"), _say_builds)
+			_overlay_primary.disabled = true
+		"offer":
+			var size := UpdateService.pending_download_size()
+			lines.append(tr("The update check offers v%s.") % str(UpdateService.manifest.get("version_name", UpdateService.pending_version)))
+			if UpdateService.state == UpdateService.State.BINARY_READY:
+				var app_build := int(UpdateService.manifest.get("binary_version", BuildInfo.binary_version))
+				lines.append_array(_app_switch_lines(branch_name, app_build, size))
+			else:
+				lines.append(tr("Its content, %s, is downloaded and checked, then the game restarts to run it.") % _format_bytes(size))
+			lines.append(tr("Your saves are not touched."))
+			_show_overlay(title, "\n\n".join(lines), tr("Install"),
+				_do_install_stream_update.bind(int(checked.get("version", 0))), tr("Back"), _say_builds)
+			_overlay_primary.disabled = not armed or not UpdateService.stream_update_offered()
+		"busy":
+			_show_overlay(title, tr("A download is under way. Checking for the update stops it first."),
+				tr("Check for updates"), _stop_then_check_stream.bind(branch_name), tr("Back"), _say_builds)
+			_overlay_primary.disabled = not armed
+		"failed":
+			_show_overlay(tr("Update check failed"), UpdateService.last_error, tr("Try again"),
+				_stop_then_check_stream.bind(branch_name), tr("Back"), _say_builds)
+			_overlay_primary.disabled = not armed
+		"manual":
+			_show_overlay(tr("Another app build needed"), UpdateService.last_error, tr("Open release page"),
+				Callable(UpdateService, "open_releases_page"), tr("Back"), _say_builds)
+			_overlay_primary.disabled = not armed
+		_:
+			if UpdateService.state == UpdateService.State.UP_TO_DATE:
+				lines.append(tr("The update check offers nothing newer than %s, which runs now.") % UpdateService.running_build_label())
+				# A catalog ahead of what the stream releases, a prerelease say.
+				if not newest.is_empty() and int(newest.get("content_version", 0)) > BuildInfo.content_version:
+					lines.append(tr("%s, the latest build on %s in the list, is not offered to this app as an update yet.") % [
+						UpdateService.build_name(newest, _listed_branch(branch_name).get("builds", [])), branch_name])
+			else:
+				lines.append(UpdateService.status_text())
+			_show_overlay(tr("Nothing to install"), "\n\n".join(lines), tr("Back"), go_back, "", _say_builds)
+			_overlay_back = go_back
+			return
+	_overlay_secondary_action = go_back
+	_overlay_back = go_back
+
+
 ## Downloads the update of the app's own stream the confirmation offered (#143), if it is
-## offered still: never another, which the page did not say.
-func _do_install_stream_update() -> void:
-	if UpdateService.stream_update_offered():
+## offered still, at [param version]: never another, which the page did not say.
+func _do_install_stream_update(version: int) -> void:
+	if UpdateService.stream_update_offered() and UpdateService.pending_version == version:
 		await UpdateService.apply_pending_update()
+
+
+## Stops the download under way, if any, and opens the confirmation of Install latest on
+## [param branch_name] again, which checks for the update afresh (#143).
+func _stop_then_check_stream(branch_name: String) -> void:
+	if UpdateService.is_busy():
+		UpdateService.cancel()
+	_go_builds(_install_latest_view(_listed_branch(branch_name)))
 
 
 ## Ends a choice of build made this session for the next launch, by [param end], then offers
@@ -2142,22 +2190,25 @@ func _fill_overlay_list(items: Array, focus := "") -> void:
 			return
 
 
-## Keeps left and right from the list's rows inside the dialog: past a row's edge there is
-## only the screen behind it. Lines up the buttons beside rows (#143), each as wide as the
+## Keeps left and right from the rows of a list of one column inside the dialog: past a
+## row's edge there is only the screen behind it. Lines up the buttons beside rows (#143), each as wide as the
 ## widest; the launcher's own wraps its label beside rows of two lines, where two lines take
 ## no more height, and leave the rows the width.
 func _lay_out_list_buttons() -> void:
 	var asides: Array[Button] = []
 	var rows_tall := true
+	# A list of one column; in a grid, left and right are Godot's to find.
+	var column := _overlay_list is VBoxContainer
 	for child in _overlay_list.get_children():
 		if child.has_meta(&"overlay_pair"):
 			var row: Button = child.get_child(0)
 			var aside: Button = child.get_child(1)
 			asides.append(aside)
 			rows_tall = rows_tall and row.text.contains("\n")
-			_keep_focus_at(row, SIDE_LEFT)
-			_keep_focus_at(aside, SIDE_RIGHT)
-		elif child is Button and child.has_meta(&"overlay_item"):
+			if column:
+				_keep_focus_at(row, SIDE_LEFT)
+				_keep_focus_at(aside, SIDE_RIGHT)
+		elif column and child is Button and child.has_meta(&"overlay_item"):
 			_keep_focus_at(child, SIDE_LEFT)
 			_keep_focus_at(child, SIDE_RIGHT)
 	var widest := 0.0
@@ -2176,21 +2227,27 @@ func _keep_focus_at(control: Control, side: Side) -> void:
 		control.set_focus_neighbor(side, ^".")
 
 
-## The width [param button] needs to show its text: on one line, or, when it wraps, its
-## longest word.
+## The width [param button] needs to show its text: on one line, or, when it wraps, on two,
+## split where the wider line is narrowest. A word is never split.
 func _label_width(button: Button) -> float:
 	var text := button.text
-	if button.autowrap_mode == TextServer.AUTOWRAP_OFF or not text.contains(" "):
-		return button.get_combined_minimum_size().x
 	var mode := button.autowrap_mode
+	var words := text.split(" ", false)
+	# Measured on one line: a wrapping button asks for no width of its own.
 	button.autowrap_mode = TextServer.AUTOWRAP_OFF
-	var widest := 0.0
-	for word in text.split(" ", false):
-		button.text = word
-		widest = maxf(widest, button.get_combined_minimum_size().x)
+	var width := _one_line_width(button, text)
+	if mode != TextServer.AUTOWRAP_OFF and words.size() > 1:
+		for split in range(1, words.size()):
+			width = minf(width, maxf(_one_line_width(button, " ".join(words.slice(0, split))),
+				_one_line_width(button, " ".join(words.slice(split)))))
 	button.text = text
 	button.autowrap_mode = mode
-	return widest
+	return width
+
+
+func _one_line_width(button: Button, text: String) -> float:
+	button.text = text
+	return button.get_combined_minimum_size().x
 
 
 ## The rows of the overlay's list, in order, without its dividers: those it gave an

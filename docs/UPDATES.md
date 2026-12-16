@@ -884,26 +884,32 @@ branch, installs it without opening the branch (#143):
   checks, a build kept on the device used rather than downloaded again, and the
   restart prompt.
 - **On the app's own stream, with nothing chosen,** it is the usual update. The
-  page runs an update check first, or takes the offer the bar has already, and
-  says what it found as the update prompt does: a content update and its size,
+  page runs an update check first, waits for one under way, or takes the offer
+  the bar has already, and says what it found: a content update and its size,
   or an app build, its size, and that it replaces this app or goes to Android's
-  installer. **Install** downloads exactly that. A check that offers nothing says
+  installer. Its notes are in **What's new**. **Install** downloads that update,
+  at the version the page named, and no other. A check that offers nothing says
   so, and when the list names a newer build than the check offers, a
-  prerelease say, that it is not offered to this app as an update yet. Where
-  the app build must come from the release page, the page offers it.
+  prerelease say, that it is not offered to this app as an update yet. A check
+  that fails says why, with **Try again**. Where the app build must come from
+  the release page, the page offers it. A download under way is not stopped to
+  check until the player says so.
 - **On the app's own stream, with a build chosen,** it ends the choice, as
   **Return to default build** does on a release app: the game restarts on its
   own stream, whose update checks then offer what is newer. With a switch chosen
-  for the next launch but nothing chosen running, it drops that switch, then
-  offers the stream's update as above.
+  for the next launch but nothing chosen running, it drops that switch, and when
+  the stream's check then offers an update, opens that update's page.
 - **Nothing to install** is said on the button, which cannot be pressed:
   - *Latest running*: the branch's newest build runs now, or for the app's own
     stream, the catalog lists nothing newer than what it runs.
   - *After restart*: the restart due runs it, as an update downloaded for the
     app's own stream can.
   - *Restart first*: nothing can be installed before the restart due, which
-    does not run it: a choice ending on the own stream, whose update the checks
-    offer after the restart, or an app build installed already.
+    does not run it: a choice ending on the own stream, or an update of it
+    downloaded already that is older than the newest, after which the stream's
+    checks offer the newest; or an app build installed already. An update
+    downloaded is never checked for again before the restart, which would offer
+    it once more.
   - *Downloading…*: it is downloading now.
 
 `builds_install_latest = false` in the config shows no button: a branch is its

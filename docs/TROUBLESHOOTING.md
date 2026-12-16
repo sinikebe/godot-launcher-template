@@ -284,7 +284,8 @@ button that reads *Latest running*, *After restart*, *Restart first* or
 for what each means. *Restart first* clears once the game restarts.
 
 On the app's own stream the page says *Nothing to install* when the update check
-offers nothing newer. When the list names a newer build there, it is one the
+offers nothing newer, and *Update check failed* with the reason, and **Try
+again**, when it could not check. When the list names a newer build there, it is one the
 stream's releases do not offer as an update, such as a prerelease of the
 default branch.
 

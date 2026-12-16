@@ -2359,6 +2359,7 @@ func _test_install_latest_state() -> void:
 
 	# Downloading it now.
 	_us._busy = true
+	_us._switching = true
 	_us.state = _us.State.DOWNLOADING
 	_us._pending_choice = {"branch": "feature/a", "build": {"tag": "tag-a2"}}
 	_wipe_chosen()
@@ -2366,7 +2367,8 @@ func _test_install_latest_state() -> void:
 	_us._launch_record = {}
 	eq([_us.install_latest_state(main), _us.install_latest_state(feature)], ["", "busy"],
 		"install latest: a branch whose newest is downloading says so")
-	_us._pending_choice = {}
+	# The own stream's update downloading, a choice from an install handed to Android left over.
+	_us._switching = false
 	_us.pending_kind = "content"
 	eq([_us.install_latest_state(main), _us.install_latest_state(feature)], ["busy", ""],
 		"install latest: as does the own stream while its update downloads")
@@ -2374,14 +2376,25 @@ func _test_install_latest_state() -> void:
 	_us._busy = false
 	_us.state = _us.State.CONTENT_READY
 	_us.pending_artifact = {"url": DOWNLOADS + "x/content.pck", "sha256": "a".repeat(64), "size": 10}
-	check(_us.stream_update_offered(), "install latest: the own stream's update offered is one to take")
-	_us._pending_choice = {"branch": "feature/a", "build": {"tag": "tag-a2"}, "offer": true}
+	check(_us.stream_update_offered(), "install latest: the own stream's update offered is one to take, a stale choice or not")
+	_us.pending_kind = "chosen"
 	check(not _us.stream_update_offered(), "install latest: not a followed branch's build")
-	_us._pending_choice = {}
+	_us.pending_kind = "content"
 	_us._busy = true
 	check(not _us.stream_update_offered(), "install latest: nor one downloading already")
 	_us._busy = false
 	_us._clear_pending()
+	_us.state = _us.State.IDLE
+	# An update downloaded and staged for the restart: never checked for again before it.
+	var ahead := {"name": "main", "builds": [_cat_build("v7", 7)]}
+	_write_text("user://ci_staged_update.pck", "staged")
+	_bi.write_state({"content_version": 6, "branch": _us._release_branch(), "pack_path": "user://ci_staged_update.pck"})
+	eq([_us.install_latest_state(main), _us.install_latest_state(ahead)], ["next", "restart"],
+		"install latest: a staged update runs after the restart, and a newer one only after it")
+	_bi.clear_state()
+	DirAccess.remove_absolute("user://ci_staged_update.pck")
+	_us.state = _us.State.RESTART_REQUIRED
+	eq(_us.install_latest_state(ahead), "restart", "install latest: nor while a restart is due at all")
 	_us.state = _us.State.IDLE
 	# The app build replaced under this process: nothing installs before the restart.
 	_us._app_build_installed = true
@@ -3437,21 +3450,100 @@ func _test_install_latest() -> void:
 	check(launcher._overlay_body.text.contains(("It needs app build %d, and this is app build %d. The app, 4.0 KB, is downloaded and checked")
 		% [_bi.binary_version + 1, _bi.binary_version]), "install latest: an app build is said as one: " + launcher._overlay_body.text)
 	# An offer changed under the page is not taken: only what the page said.
-	_us._pending_choice = {"branch": "feature/a", "build": {"tag": "tag-a2"}, "offer": true}
+	_us.pending_version = 7
 	launcher._on_overlay_primary()
-	check(not _us.is_busy(), "install latest: an offer that is no longer the stream's is not downloaded")
+	check(not _us.is_busy(), "install latest: an offer other than the one the page said is not downloaded")
 	_us._clear_pending()
+	_us._finish(_us.State.IDLE, "")
 	# Nothing newer: said, with what the list has that the stream does not offer yet.
 	found["state"] = _us.State.UP_TO_DATE
 	launcher._go_builds({"page": "branches"})
 	(launcher._overlay_list.get_child(0).get_child(1) as Button).pressed.emit()
-	eq([launcher._overlay_title.text, launcher._overlay_primary.text], ["Nothing to install", "Back"],
-		"install latest: a check that offers nothing offers nothing")
+	eq([launcher._overlay_title.text, launcher._overlay_primary.text, launcher._overlay_secondary.visible],
+		["Nothing to install", "Back", false], "install latest: a check that offers nothing offers nothing, with one Back")
 	check(launcher._overlay_body.text.contains("v1.6 (build 6), the latest build on main in the list, is not offered to this app as an update yet."),
 		"install latest: and says the list is ahead: " + launcher._overlay_body.text)
 	launcher._on_overlay_primary()
 	eq([launcher._overlay_title.text, launcher.get_viewport().gui_get_focus_owner()],
 		["Builds", launcher._overlay_list.get_child(0).get_child(1)], "install latest: its Back goes back to the button")
+	_us._finish(_us.State.IDLE, "")
+	# A check that fails says so, once, and can be tried again.
+	found["state"] = _us.State.FAILED
+	launcher._stream_checker = func() -> int:
+		checks[0] += 1
+		_us._clear_pending()
+		return _us._fail("Could not connect to the update server.")
+	launcher._go_builds({"page": "branches"})
+	(launcher._overlay_list.get_child(0).get_child(1) as Button).pressed.emit()
+	eq([launcher._overlay_title.text, launcher._overlay_body.text, launcher._overlay_primary.text],
+		["Update check failed", "Could not connect to the update server.", "Try again"], "install latest: a failed check says so")
+	var tried: int = checks[0]
+	launcher._on_overlay_primary()
+	eq([checks[0], launcher._overlay_title.text], [tried + 1, "Update check failed"], "install latest: and Try again checks again")
+	_us._finish(_us.State.IDLE, "")
+	# A check under way already is waited for, not run again; and when its answer turns the
+	# page into another, that waits its moment, focus off the button it replaced.
+	launcher._stream_checker = func() -> int:
+		checks[0] += 1
+		return _us.state
+	_us._check_serial += 1
+	_us._busy = true
+	_us._set_state(_us.State.CHECKING)
+	launcher._confirm_delay_msec = 500
+	launcher._go_builds({"page": "branches"})
+	(launcher._overlay_list.get_child(0).get_child(1) as Button).pressed.emit()
+	var before: int = checks[0]
+	eq([launcher._overlay_body.text, launcher._overlay_primary.disabled], ["Checking for updates…", true],
+		"install latest: a check under way is waited for")
+	launcher._builds_view["armed"] = true
+	launcher._resay_builds(launcher._builds_view)
+	launcher._overlay_primary.grab_focus()
+	_us.manual_download_needed = true
+	_us._finish(_us.State.UNAVAILABLE, "This release needs a new app build.")
+	eq([checks[0], launcher._overlay_title.text, launcher._overlay_primary.text], [before, "Another app build needed", "Open release page"],
+		"install latest: its answer, a release page to open, is said without another check")
+	eq([launcher._overlay_primary.disabled, launcher.get_viewport().gui_get_focus_owner()], [true, launcher._overlay_secondary],
+		"install latest: whose button waits, focus on Back")
+	launcher._confirm_delay_msec = 0
+	_us.manual_download_needed = false
+	_us._finish(_us.State.IDLE, "")
+	# A download under way is not stopped to check before the player says so.
+	_us._busy = true
+	_us._switching = true
+	_us._pending_choice = {"branch": "feature/a", "build": {"tag": "tag-a2"}}
+	_us._set_state(_us.State.DOWNLOADING)
+	launcher._go_builds({"page": "branches"})
+	eq(_asides_of(launcher), [["Install latest", true], ["Downloading…", false]], "install latest: (a switch to feature/a downloading)")
+	var downloading_aside: Button = launcher._overlay_list.get_child(1).get_child(1)
+	var probe := Button.new()
+	probe.theme_type_variation = &"OverlayRowAction"
+	probe.text = "Downloading…"
+	launcher._overlay_list.add_child(probe)
+	var downloading_width := probe.get_combined_minimum_size().x
+	probe.free()
+	check(downloading_aside.custom_minimum_size.x >= downloading_width,
+		"install latest: a label of one word is as wide as the word (%s >= %s)" % [downloading_aside.custom_minimum_size.x, downloading_width])
+	(launcher._overlay_list.get_child(0).get_child(1) as Button).pressed.emit()
+	eq([launcher._overlay_title.text, launcher._overlay_primary.text, _us.is_busy()],
+		["Install the latest on main?", "Check for updates", true], "install latest: the page asks before stopping it")
+	_us._busy = false
+	_us._switching = false
+	_us._clear_pending()
+	_us._finish(_us.State.IDLE, "")
+	# A return that ends a switch due: the update its check finds is then offered on the page.
+	launcher._hide_overlay()
+	var offer := func() -> void:
+		_us.manifest = {"version_name": "1.6", "content_version": 6, "binary_version": _bi.binary_version}
+		_us.pending_kind = "content"
+		_us.pending_artifact = {"url": DOWNLOADS + "v6/content.pck", "sha256": "a".repeat(64), "size": 4096}
+		_us.pending_version = 6
+		_us._finish(_us.State.CONTENT_READY, "")
+	before = checks[0]
+	await launcher._do_return_then_install(offer, "main")
+	eq([launcher._overlay_title.text, launcher._overlay_primary.text, checks[0]], ["Install the latest on main?", "Install", before],
+		"install latest: after ending the switch, the update found is offered on its page")
+	launcher._hide_overlay()
+	_us._clear_pending()
 	_us._finish(_us.State.IDLE, "")
 	# A switch chosen for the next launch, with nothing running chosen: it is dropped first,
 	# then the stream's update offered as above.

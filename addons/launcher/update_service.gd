@@ -1926,10 +1926,15 @@ func install_latest_state(branch: Dictionary) -> String:
 	if not own:
 		return ""
 	# The app's own stream: at the content it runs, or has downloaded for its next launch.
-	# A catalog behind the stream's own releases has nothing newer to install.
+	# A catalog behind the stream's own releases has nothing newer to install. An update
+	# downloaded and staged is never checked for again before the restart: a check would
+	# offer it once more, comparing against the build still mounted.
 	if BuildInfo.content_version >= version:
 		return "running"
-	return "next" if _staged_own_version() >= version else ""
+	var staged := _staged_own_version()
+	if staged > BuildInfo.content_version or state == State.RESTART_REQUIRED:
+		return "next" if staged >= version else "restart"
+	return ""
 
 
 ## Whether the download under way is of [param tag], or, on the app's own stream
@@ -1937,18 +1942,25 @@ func install_latest_state(branch: Dictionary) -> String:
 func _downloading_newest(own: bool, tag: String) -> bool:
 	if not _busy or not (state == State.DOWNLOADING or state == State.VERIFYING):
 		return false
-	if not _pending_choice.is_empty():
+	if _switching:
 		return str((_pending_choice.get("build", {}) as Dictionary).get("tag", "")) == tag
-	return own and chosen_tag().is_empty() and pending_kind in ["content", "binary"]
+	return own and chosen_tag().is_empty() and pending_kind in ["content", "binary"] and _app_switch.is_empty()
 
 
 ## Whether the last update check offers an update of the app's own stream, with nothing
-## chosen: what Install latest on that stream installs (#143), and not a build of the
-## branch a chosen build follows, which choosing installs.
+## chosen: what Install latest on that stream installs (#143). Not a build of the branch a
+## chosen build follows, which choosing installs ("chosen"), nor an app build another
+## build needs (#137).
 func stream_update_offered() -> bool:
 	return (state == State.CONTENT_READY or state == State.BINARY_READY) and not _busy \
-		and pending_kind in ["content", "binary"] and _pending_choice.is_empty() and _app_switch.is_empty() \
+		and pending_kind in ["content", "binary"] and _app_switch.is_empty() \
 		and chosen_tag().is_empty() and not pending_artifact.is_empty()
+
+
+## Whether an update check of the app's own stream is under way, rather than the manifest
+## read that starts a switch of build.
+func is_checking_stream() -> bool:
+	return _busy and state == State.CHECKING and not _switching
 
 
 ## Whether the Builds dialog draws a line between its branches and its settings row:
