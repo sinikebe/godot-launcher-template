@@ -600,6 +600,15 @@ class PrepareBuild(PrepareHelpers):
                 self.assertEqual(self.snapshot(), before, "a refused name must not touch any file")
                 self.assertFalse((self.root / "pwned").exists())
 
+    def test_a_malformed_version_json_stops_with_its_own_error_not_the_game_name_one(self):
+        self.commit("broken", {"version.json": '{"game_name": "X", "version_name": "0.1.0", "binary_version": 7,}'})
+        before = self.snapshot()
+        result = self.run_script("prepare_build.sh")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("JSONDecodeError", result.stderr)
+        self.assertNotIn("::error::game_name", result.stderr)
+        self.assertEqual(self.snapshot(), before)
+
     def test_one_line_names_of_any_script_are_accepted(self):
         for name, exe in (("Café Ñandú: Episode 2!", "CafandEpisode2"), ("日本語", "Game"), ("Evil$(id)", "Evilid")):
             with self.subTest(name=name):

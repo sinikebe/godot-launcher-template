@@ -67,9 +67,10 @@ nothing checks until the player presses **Check for updates**.
 You are running from the Godot editor, or a locally exported build. Those report
 version `0`, so every release looks newer. That is deliberate — it makes the
 update path easy to exercise. Installed CI builds behave correctly. On macOS, and
-on Linux when the release has no Linux build, the bar says instead `Version <x>
-needs a new build for macos. Open the releases page to download it.` (`linux` on
-Linux), for the same reason: the editor's `binary_version` is 0.
+on Linux when the release has no Linux build for the player's processor, the bar
+says instead `Version <x> needs a new build for macos. Open the releases page to
+download it.` (`linux` on Linux), for the same reason: the editor's
+`binary_version` is 0.
 
 ### A player cannot reach "Update now" or "Download"
 

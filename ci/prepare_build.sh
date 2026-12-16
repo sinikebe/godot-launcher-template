@@ -29,14 +29,17 @@ cd "$ROOT"
 # Artifact names derive from the game's name so a project only states it once.
 # They must stay stable across releases: the app fetches them through
 # /releases/latest/download/<name>, which only resolves for a fixed name.
-# One value per line, because a game name may contain spaces.
-mapfile -t _DERIVED < <(python3 - <<'PYEOF'
+# One value per line, because a game name may contain spaces. Captured with $( ) so
+# that any failure here, a malformed version.json included, stops the script with
+# Python's own message: a failure inside <( ) would not stop it.
+_DERIVED_OUT="$(python3 - <<'PYEOF'
 import json, re, sys, unicodedata
 
 with open("version.json", encoding="utf-8") as fh:
     name = str(json.load(fh).get("game_name", "Game")).strip() or "Game"
 # A line break would split the name across the lines read back below.
 if any(unicodedata.category(c) in ("Cc", "Zl", "Zp") for c in name):
+    print("::error::game_name in version.json must be one line, with no control characters.", file=sys.stderr)
     sys.exit(1)
 slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "game"
 exe = re.sub(r"[^A-Za-z0-9]+", "", name) or "Game"
@@ -46,10 +49,11 @@ print(f"{slug}.apk")
 print(f"{exe}.exe")
 print(f"{exe}.x86_64")
 PYEOF
-)
+)"
+mapfile -t _DERIVED <<<"$_DERIVED_OUT"
 # apk_name, exe_name and linux_name are pasted into release.yml's run: blocks, so each
-# must be exactly what the lines above make of a one-line name. Checked here, as a
-# failure inside <( ) does not stop this script, and before any file is touched.
+# must be exactly what the lines above make of a one-line name. Checked again here,
+# before any file is touched.
 if (( ${#_DERIVED[@]} != 5 )) || [[ ! "${_DERIVED[2]}" =~ ^[a-z0-9-]+\.apk$ ]] \
 	|| [[ ! "${_DERIVED[3]}" =~ ^[A-Za-z0-9]+\.exe$ ]] || [[ ! "${_DERIVED[4]}" =~ ^[A-Za-z0-9]+\.x86_64$ ]]; then
 	echo "::error::game_name in version.json must be one line, with no control characters." >&2

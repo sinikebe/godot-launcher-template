@@ -334,7 +334,8 @@ and Linux. There is no equivalent for macOS, and CI publishes no macOS binary. N
 does it publish a Linux one for a game without a `Linux` export preset.
 
 A release that raises `binary_version` therefore ends on `UNAVAILABLE` on macOS, and
-on Linux when the manifest has no `linux` binary, but the app does not pretend CI is
+on Linux when the manifest has no `linux` binary or has one built for another
+processor (a player on arm64, for an x86_64 build), but the app does not pretend CI is
 behind. `UpdateService.manual_download_needed` is set, the status bar reads "Version
 X needs a new build for macos. Open the releases page to download it.", and the
 button reads **"Open releases page"** and opens it
