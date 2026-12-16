@@ -48,6 +48,12 @@ const SUPPORTED_SCHEMA := 1
 ## can be chosen is there with no network.
 const CATALOG_CACHE_PATH := "user://launcher_catalog.json"
 const SUPPORTED_CATALOG_SCHEMA := 1
+## The most of a catalog's branch title read (#138): a longer one is cut, so it cannot
+## take over the Builds dialog.
+const CATALOG_TITLE_MAX := 200
+## How far from now a build's release is said with its year in the Builds dialog (#138):
+## half a year, so last December's builds need none in January.
+const RELEASE_YEAR_AFTER := 183 * 86400
 ## The most builds a player may keep on the device (#133). BuildInfo spares no more.
 const MAX_KEPT_BUILDS := 10
 ## Platforms whose app build a game may not publish at all: a release with no binary entry
@@ -922,15 +928,23 @@ static func _percent_decoded(text: String) -> Variant:
 
 
 ## A branch's title as the catalog gives it, on one line, or "" when it gives none: a line
-## break or other control character is a space, so a title cannot add lines to its row.
+## break, a control character or any space is a space, so a title cannot add lines to its
+## row, and an invisible character that reorders or hides text is dropped. Its first
+## CATALOG_TITLE_MAX characters.
 static func _catalog_title(value: Variant) -> String:
 	if not value is String:
 		return ""
+	var text := (value as String).left(CATALOG_TITLE_MAX)
 	var title := ""
-	for i in (value as String).length():
-		var code := (value as String).unicode_at(i)
-		var breaks := code < 0x20 or (code >= 0x7f and code <= 0x9f) or code == 0x2028 or code == 0x2029
-		title += " " if breaks else String.chr(code)
+	for i in text.length():
+		var code := text.unicode_at(i)
+		if (code >= 0x200b and code <= 0x200f) or (code >= 0x202a and code <= 0x202e) \
+				or (code >= 0x2060 and code <= 0x2069) or code == 0xfeff or code == 0xad:
+			continue
+		var space := code < 0x20 or (code >= 0x7f and code <= 0xa0) or code == 0x1680 \
+				or (code >= 0x2000 and code <= 0x200a) or code == 0x2028 or code == 0x2029 \
+				or code == 0x202f or code == 0x205f or code == 0x3000
+		title += " " if space else String.chr(code)
 	return " ".join(title.split(" ", false))
 
 
@@ -1736,7 +1750,8 @@ func branch_detail(branch: Dictionary) -> String:
 		var released := release_time_text(str(newest.get("released_at", "")))
 		if not released.is_empty():
 			parts.append(released)
-	return " · ".join(parts)
+	# A no-break space before each dot, so a wrapped line never starts with one.
+	return "\u00a0· ".join(parts)
 
 
 ## [param build], a catalog entry, in short: "v<name>", or "build <n>" without a name.
@@ -1753,26 +1768,33 @@ func _short_build_name(build: Dictionary) -> String:
 ## when released_at is not a date this reads, its first ten characters: the UTC date.
 func release_time_text(released_at: String) -> String:
 	if _config_on("builds_local_time"):
-		var zone := Time.get_time_zone_from_system()
-		var bias: Variant = zone.get("bias", 0)
-		var local := _local_release_time(released_at, int(bias) if _is_number(bias) else 0,
-				int(Time.get_unix_time_from_system()))
+		var now := int(Time.get_unix_time_from_system())
+		var local := _local_release_time(released_at, _device_utc_offset(now), now)
 		if not local.is_empty():
 			return local
 	return released_at.left(10)
 
 
+## How many minutes the device's clock is ahead of UTC at [param now], daylight saving
+## included. From the local time rather than get_time_zone_from_system(), whose bias is
+## wrong in zones half an hour off the hour behind UTC, such as Newfoundland's.
+static func _device_utc_offset(now: int) -> int:
+	var local := Time.get_unix_time_from_datetime_dict(Time.get_datetime_dict_from_system(false))
+	return roundi((local - now) / 60.0)
+
+
 ## [param text], an ISO 8601 date and time, said in a time zone [param bias] minutes ahead
-## of UTC, "15 Dec, 15:35"; with its year when that is not the year at [param now]. A date
-## alone is that day, which no time zone moves: "15 Dec". A time without a zone is UTC.
-## "" when [param text] is neither.
+## of UTC, "15 Dec, 15:35"; with its year when it is more than half a year from
+## [param now], "15 Dec 2025, 15:35", so that last December's builds need no year in
+## January. A date alone is that day, which no time zone moves: "15 Dec". A time without a
+## zone is UTC. "" when [param text] is neither.
 func _local_release_time(text: String, bias: int, now: int) -> String:
 	var parsed := _parse_release_time(text)
 	if parsed.is_empty():
 		return ""
 	var has_time: bool = parsed["has_time"]
 	var moment := Time.get_datetime_dict_from_unix_time(int(parsed["unix"]) + (bias * 60 if has_time else 0))
-	var this_year := int(Time.get_datetime_dict_from_unix_time(now + bias * 60)["year"])
+	var with_year := absi(int(parsed["unix"]) - now) > RELEASE_YEAR_AFTER
 	var values := {
 		"day": int(moment["day"]),
 		"month": _month_name(int(moment["month"])),
@@ -1780,17 +1802,17 @@ func _local_release_time(text: String, bias: int, now: int) -> String:
 		"time": "%02d:%02d" % [int(moment["hour"]), int(moment["minute"])],
 	}
 	var pattern := ""
-	if has_time and int(moment["year"]) == this_year:
+	if has_time and not with_year:
 		# TRANSLATORS: when a build was released: {day} of the month, {month} its short name, {time} as 24-hour hh:mm. Reorder as your language does.
 		pattern = tr("{day} {month}, {time}")
 	elif has_time:
-		# TRANSLATORS: as "{day} {month}, {time}", for another year than this one.
+		# TRANSLATORS: as "{day} {month}, {time}", for a build more than half a year old.
 		pattern = tr("{day} {month} {year}, {time}")
-	elif int(moment["year"]) == this_year:
+	elif not with_year:
 		# TRANSLATORS: the day a build was released: {day} of the month, {month} its short name.
 		pattern = tr("{day} {month}")
 	else:
-		# TRANSLATORS: as "{day} {month}", for another year than this one.
+		# TRANSLATORS: as "{day} {month}", for a build more than half a year old.
 		pattern = tr("{day} {month} {year}")
 	return pattern.format(values)
 
@@ -1845,6 +1867,12 @@ func _month_name(month: int) -> String:
 		10: return tr("Oct", "month")
 		11: return tr("Nov", "month")
 		_: return tr("Dec", "month")
+
+
+## Whether the Builds dialog draws a line between its branches and its settings row: with
+## builds_divider, and a %DialogDivider to draw (#138).
+func shows_builds_divider() -> bool:
+	return _config_on("builds_divider")
 
 
 ## Whether the config's [param field] is on: off from an app built before the field, which

@@ -142,10 +142,17 @@ var background_stretch: int = 3
 @export var builds_show_newest: bool = true
 
 ## Builds says when each build was released as a date and time in the device's time zone,
-## "15 Dec, 15:35", rather than the UTC date the catalog gives, "2026-12-15" (#138). Off, it
-## shows that date, as before launcher 2.20.0. Needs an app built with launcher 2.20.0 or
-## later: an older one cannot read this field, and shows the date.
+## "15 Dec, 15:35", with its year when more than half a year away, rather than the UTC date
+## the catalog gives, "2026-12-15" (#138). Off, it shows that date, as before launcher
+## 2.20.0. Needs an app built with launcher 2.20.0 or later: an older one cannot read this
+## field, and shows the date.
 @export var builds_local_time: bool = true
+
+## Builds draws a line between its branches and its Kept on this device row, where the
+## screen's dialog has a %DialogDivider to draw it with, as the launcher's own does (#138).
+## Off, no line, as before launcher 2.20.0. Needs an app built with launcher 2.20.0 or
+## later: an older one cannot read this field, and draws none.
+@export var builds_divider: bool = true
 
 # ---------------------------------------------------------------------------
 @export_group("Theme")

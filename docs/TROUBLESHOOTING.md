@@ -256,14 +256,16 @@ The catalog lists it, but its `manifest_url` is not a release download of
 `content_version`, and a second entry with the same tag on one branch. A catalog served from
 `raw.githubusercontent.com` can also be up to five minutes old.
 
-### The Builds dialog shows no newest build, no time, or no title
+### The Builds dialog shows no newest build, no time, no line, or no title
 
-A branch's row says its newest build, and a build when it was released in the
-device's time, only on an app built with launcher 2.20.0 or later, with
-`builds_show_newest` and `builds_local_time` on (see
+A branch's row says its newest build, a build when it was released in the
+device's time, and a line sets the **Kept on this device** row apart, only on an
+app built with launcher 2.20.0 or later, with `builds_show_newest`,
+`builds_local_time` and `builds_divider` on (see
 [What the dialog lists](UPDATES.md#what-the-dialog-lists)). An older app shows
-the branch alone and the catalog's date until a `binary_version` bump reaches
-it. A time an hour off is a daylight-saving change since the build was
+the branch alone, the catalog's date and no line until a `binary_version` bump
+reaches it. A screen of your own draws the line only if its dialog has a
+`%DialogDivider`. A time an hour off is a daylight-saving change since the build was
 released: the device's offset now is used. On an app that shows times, a
 `released_at` shown as its first ten characters is one the launcher could not
 read: write it as `2026-12-15T15:35:00Z`, or `2026-12-15`. A title is shown

@@ -1354,6 +1354,16 @@ func _test_catalog() -> void:
 		"catalog titles: text on one line; none for a title that is its name, empty or not text, nor for a branch not listed")
 	eq([_us.branch_title(parsed["branches"][0]), _us.branch_title(parsed["branches"][1])], ["Stable", "dev"],
 		"catalog titles: a branch is named by its title, or by its name")
+	var odd_titles := {
+		"\u202eevil\u200b \ufeffname\u2066": "evil name",
+		"\u00a0\u3000\u2009": null,
+		"a\u00a0b\u202fc": "a b c",
+		"x".repeat(1000): "x".repeat(200),
+	}
+	for odd: String in odd_titles:
+		parsed = _us.parse_catalog(_json({"schema": 1, "titles": {"main": odd}, "branches": {"main": [_cat_build("v1", 1)]}}), REPO, "main")
+		eq(parsed["branches"][0].get("title", null), odd_titles[odd],
+			"catalog titles: invisible characters dropped, any space a space, cut at 200: %s" % JSON.stringify(odd.left(20)))
 	for not_a_map: Variant in [["Stable"], "Stable", 3, null]:
 		parsed = _us.parse_catalog(_json({"schema": 1, "titles": not_a_map, "branches": {"main": [_cat_build("v1", 1)]}}), REPO, "main")
 		eq([parsed["error"], parsed["branches"][0].has("title")], ["", false],
@@ -2215,21 +2225,23 @@ func _test_builds_rows() -> void:
 		["2026-12-15 15:35:07.123z", 0, "15 Dec, 15:35", "with a space, fractions of a second and a small z"],
 		["2026-12-15", 600, "15 Dec", "a date alone is that day, in any zone"],
 		["2026-12-15", -600, "15 Dec", "behind UTC too"],
-		["2025-03-02T08:00:00Z", 0, "2 Mar 2025, 08:00", "with its year when that is another"],
+		["2025-03-02T08:00:00Z", 0, "2 Mar 2025, 08:00", "with its year when more than half a year ago"],
 		["2025-03-02", 0, "2 Mar 2025", "a date alone too"],
-		["2027-01-01T00:30:00Z", 0, "1 Jan 2027, 00:30", "a time next year"],
+		["2026-06-15T08:00:00Z", 0, "15 Jun 2026, 08:00", "this year's too, past half a year"],
+		["2026-06-20", 0, "20 Jun", "but not within it"],
+		["2027-01-01T00:30:00Z", 0, "1 Jan, 00:30", "nor a time in the next year, a few days away"],
+		["2027-07-01", 0, "1 Jul 2027", "but one half a year ahead"],
 	]
 	for case: Array in cases:
 		eq(_us._local_release_time(case[0], case[1], now), case[2], "release time: %s" % case[3])
-	# The year is the device's: at 00:30 UTC on 1 January, an hour behind UTC it is still 2026.
-	var new_year := now + 15 * 86400 + 12 * 3600 + 1800
-	eq(_us._local_release_time("2026-12-31T22:00:00Z", -60, new_year), "31 Dec, 21:00",
-		"release time: the year is the one the device is in")
-	eq(_us._local_release_time("2026-12-31T22:00:00Z", 0, new_year), "31 Dec 2026, 22:00",
-		"release time: and not the one UTC has reached")
+	# In January, last December's builds need no year.
+	var january := now + 25 * 86400
+	eq(_us._local_release_time("2026-12-15T15:35:00Z", 0, january), "15 Dec, 15:35",
+		"release time: last month's build needs no year in a new one")
 	var months := []
 	for month in range(1, 13):
-		months.append(_us._local_release_time("2026-%02d-01" % month, 0, now))
+		var mid_month := Time.get_unix_time_from_datetime_dict({"year": 2026, "month": month, "day": 15, "hour": 0, "minute": 0, "second": 0})
+		months.append(_us._local_release_time("2026-%02d-01" % month, 0, mid_month))
 	eq(months, ["1 Jan", "1 Feb", "1 Mar", "1 Apr", "1 May", "1 Jun", "1 Jul", "1 Aug", "1 Sep", "1 Oct", "1 Nov", "1 Dec"],
 		"release time: every month by its short name")
 	for bad: String in ["", "yesterday", "2026-13-01", "2026-00-10", "2026-02-31", "2026-02-29", "2026-12-32",
@@ -2244,21 +2256,29 @@ func _test_builds_rows() -> void:
 	config.builds_local_time = true
 	eq(_us.release_time_text("not a date at all"), "not a date", "release time: one it cannot read is shown as before")
 	eq(_us.release_time_text(""), "", "release time: none, nothing")
-	eq(_us.release_time_text("2026-12-15"), "15 Dec" if Time.get_datetime_dict_from_system(true)["year"] == 2026 else "15 Dec 2026",
-		"release time: on, a date in the device's time")
+	var dec_15 := Time.get_unix_time_from_datetime_dict({"year": 2026, "month": 12, "day": 15, "hour": 0, "minute": 0, "second": 0})
+	var far: bool = absi(dec_15 - int(Time.get_unix_time_from_system())) > int(_us.RELEASE_YEAR_AFTER)
+	eq(_us.release_time_text("2026-12-15"), "15 Dec 2026" if far else "15 Dec", "release time: on, a date in the device's time")
 	check(not _us._config_on("no_such_field"), "release time: a field the app's config lacks is off")
+	# The device's offset from UTC, read from its local time: get_time_zone_from_system()'s
+	# bias is wrong in zones half an hour off the hour behind UTC (Newfoundland's, -03:30).
+	var system_now := int(Time.get_unix_time_from_system())
+	var local_minus_utc := Time.get_unix_time_from_datetime_dict(Time.get_datetime_dict_from_system(false)) \
+		- Time.get_unix_time_from_datetime_dict(Time.get_datetime_dict_from_system(true))
+	eq(_us._device_utc_offset(system_now), roundi(local_minus_utc / 60.0), "release time: in the device's own offset from UTC")
 
 	# A branch's second line: its name under a title, then its newest build.
 	var d: String = _us.release_time_text("2026-12-01T00:00:00Z")
 	var builds := [_cat_build("v6", 6), _cat_build("v5", 5)]
 	var plain := {"name": "main", "default": true, "builds": builds}
 	var titled := {"name": "76-some-feature", "title": "Some feature", "default": false, "builds": builds}
-	eq([_us.branch_detail(plain), _us.branch_detail(titled)], ["v1.6 · " + d, "76-some-feature · v1.6 · " + d],
+	eq([_us.branch_detail(plain), _us.branch_detail(titled)], ["v1.6\u00a0· " + d, "76-some-feature\u00a0· v1.6\u00a0· " + d],
 		"branch row: the newest build and when, under a title its name first")
 	var unnamed := _cat_build("u7", 7)
 	unnamed.erase("version_name")
 	unnamed.erase("released_at")
 	eq(_us.branch_detail({"name": "dev", "builds": [unnamed]}), "build 7", "branch row: a build with no name or date, by its number")
+	check(not _us.branch_detail(titled).contains(" ·"), "branch row: a wrapped line never starts with a dot")
 	eq(_us.branch_detail({"name": "dev", "builds": []}), "", "branch row: no builds, nothing")
 	config.builds_show_newest = false
 	eq([_us.branch_detail(plain), _us.branch_detail(titled)], ["", "76-some-feature"],
@@ -2772,9 +2792,12 @@ func _test_game_screen() -> void:
 	_write("user://ci_panel.tscn", PANEL_SCENE)
 	_write("user://ci_screen_full.tscn", FULL_SCREEN.replace("VERSION", str(version)))
 	_write("user://ci_screen_old.tscn", FULL_SCREEN.replace("VERSION", str(version + 1)))
-	# The same, with no %DialogDivider.
+	# The same, with no %DialogDivider, and with one that is a Button connected to the screen.
 	_write("user://ci_screen_no_divider.tscn", FULL_SCREEN.replace("VERSION", str(version))
 		.replace('[node name="DialogDivider"', '[node name="NotADivider"'))
+	_write("user://ci_screen_button_divider.tscn", FULL_SCREEN.replace("VERSION", str(version))
+		.replace('[node name="DialogDivider" type="ColorRect"', '[node name="DialogDivider" type="Button"')
+		+ '[connection signal="pressed" from="Dialog/DialogFrame/Box/DialogScroll/Content/DialogList/DialogDivider" to="." method="_on_row_pressed"]\n')
 	_write("user://ci_screen_bad.tscn", BAD_SCREEN)
 	_write("user://ci_screen_two_dialogs.tscn", TWO_DIALOGS_SCREEN)
 	_write("user://ci_screen_odd.tscn", ODD_SCREEN.replace("VERSION", str(version)))
@@ -2979,6 +3002,19 @@ func _test_game_screen() -> void:
 	launcher._fill_overlay_list([])
 	_close_launcher(launcher)
 
+	# A divider that is a Button is still not a row, and keeps what it is connected to.
+	launcher = _open_screen("user://ci_screen_button_divider.tscn")
+	screen = launcher._screen
+	launcher._fill_overlay_list([{"id": "a", "text": "A"}, {"divider": true}, {"id": "b", "text": "B"}])
+	listed = launcher._overlay_list.get_children()
+	list_rows = launcher._list_rows()
+	eq([listed.size(), list_rows, launcher._list_row("b")], [3, [listed[0], listed[2]], listed[2]],
+		"game screen: a Button divider is not one of the rows, and a row is found past it")
+	check(listed[1].is_connected("pressed", Callable(screen, "_on_row_pressed")) and launcher._divider_template.get_signal_connection_list("pressed").is_empty(),
+		"game screen: its copies are connected as it was in the editor, the template no longer")
+	launcher._fill_overlay_list([])
+	_close_launcher(launcher)
+
 	launcher = _open_screen("user://ci_screen_bad.tscn")
 	screen = launcher._screen
 	eq(screen.scene_file_path, "user://ci_screen_bad.tscn", "game screen: one with problems is still shown")
@@ -3081,7 +3117,7 @@ func _test_game_screen() -> void:
 	config.set("play_fade_seconds", saved[2])
 	quit_on_go_back = saved[3]
 	for file in ["ci_screen.gd", "ci_odd_screen.gd", "ci_row.gd", "ci_menu.tscn", "ci_other_menu.tscn", "ci_panel.tscn",
-			"ci_screen_full.tscn", "ci_screen_old.tscn", "ci_screen_no_divider.tscn", "ci_screen_bad.tscn", "ci_screen_two_dialogs.tscn",
+			"ci_screen_full.tscn", "ci_screen_old.tscn", "ci_screen_no_divider.tscn", "ci_screen_button_divider.tscn", "ci_screen_bad.tscn", "ci_screen_two_dialogs.tscn",
 			"ci_screen_odd.tscn", "ci_screen_scriptless.tscn", "ci_screen_node2d.tscn",
 			"ci_spare_args_screen.gd", "ci_screen_spare_args.tscn"]:
 		DirAccess.remove_absolute("user://" + file)
@@ -3394,7 +3430,7 @@ func _test_builds_dialog() -> void:
 	check(launcher._overlay.visible and launcher._builds_showing, "dialog: the branch list opens")
 	eq(launcher._overlay_title.text, "Builds", "dialog: titled")
 	var d: String = _us.release_time_text("2026-12-01T00:00:00Z")
-	eq(_list_of(launcher), [["main  —  default\nv1.6 · " + d, true], ["feature/a  —  running\nv1.8 · " + d, true],
+	eq(_list_of(launcher), [["main  —  default\nv1.6\u00a0· " + d, true], ["feature/a  —  running\nv1.8\u00a0· " + d, true],
 		["---", false], ["Kept on this device  —  up to 1 build", true]],
 		"dialog: the branches, the default first, the running one marked, each with its newest build; then, set apart, the builds kept on the device")
 	check(launcher._overlay_body.text.begins_with("Running v1.3 (build 3) from feature/a, pinned to it."),
@@ -3418,7 +3454,7 @@ func _test_builds_dialog() -> void:
 		"main": [_cat_build("v6", 6), _cat_build("v5", 5), _cat_build("v4", 4), _cat_build("v2", 2)],
 	}}), false)
 	launcher._go_builds({"page": "branches"})
-	eq(_list_of(launcher)[1], ["Feature A  —  running\nfeature/a · v1.8 · " + d, true],
+	eq(_list_of(launcher)[1], ["Feature A  —  running\nfeature/a\u00a0· v1.8\u00a0· " + d, true],
 		"dialog: a titled branch is listed by its title, with its name under it")
 	(launcher._overlay_list.get_child(1) as Button).pressed.emit()
 	eq(launcher._overlay_title.text, "Feature A", "dialog: its page is titled by it")
@@ -3432,8 +3468,14 @@ func _test_builds_dialog() -> void:
 	launcher._go_builds({"page": "branches"})
 	eq(_list_of(launcher), [["main  —  default", true], ["Feature A  —  running\nfeature/a", true], ["---", false],
 		["Kept on this device  —  up to 1 build", true]], "dialog: off, the branches say no build")
+	config.builds_divider = false
+	launcher._go_builds({"page": "branches"})
+	eq(_list_of(launcher), [["main  —  default", true], ["Feature A  —  running\nfeature/a", true],
+		["Kept on this device  —  up to 1 build", true]], "dialog: and with builds_divider off, no line")
+	config.builds_divider = true
 	config.builds_show_newest = true
 	config.builds_local_time = true
+	launcher._go_builds({"page": "branches"})
 	# Said again in another language, focus on the setting past the line stays there.
 	(launcher._overlay_list.get_child(3) as Button).grab_focus()
 	launcher._resaying = true
@@ -3715,7 +3757,7 @@ func _test_builds_dialog() -> void:
 	_us._take_catalog(_catalog({"dev": [_cat_build("d1", 7)], "main": [_cat_build("v6", 6), _cat_build("v5", 5)]}), false)
 	inspection["result"] = {"ok": true, "size": 2048, "app_build": _bi.binary_version, "error": ""}
 	launcher._go_builds({"page": "branches"})
-	eq(_list_of(launcher), [["main  —  default\nv1.6 · " + d, true], ["dev\nv1.7 · " + d, true], ["---", false],
+	eq(_list_of(launcher), [["main  —  default\nv1.6\u00a0· " + d, true], ["dev\nv1.7\u00a0· " + d, true], ["---", false],
 		["Kept on this device  —  up to 1 build", true]], "dialog: a branch build lists the catalog's branches only")
 	check(launcher._overlay_body.text.begins_with(
 		"Running build 5 from feature-old, following its latest build. feature-old is not in the build catalog."),

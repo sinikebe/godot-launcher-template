@@ -402,7 +402,8 @@ each time the launcher opens.
 | `kept_builds` | How many builds chosen in **Builds** stay on the device once the game switches away from them, so switching back needs no download: 1 by default, 0 to 10, across all branches. Players can change it in the dialog, and their choice wins. Needs an app built with launcher 2.17.0 or later. See [Keeping builds on the device](docs/UPDATES.md#keeping-builds-on-the-device) |
 | `switch_app_builds` | On, the default: a build chosen in **Builds** that needs another app build brings it, on Windows, Linux and Android. The switch downloads and checks that app build and installs it as an app update does. Off: the dialog offers that build's release page instead. Needs an app built with launcher 2.19.0 or later; an older one offers the release page. See [A build that needs another app build](docs/UPDATES.md#a-build-that-needs-another-app-build) |
 | `builds_show_newest` | On, the default: each branch in **Builds** says on a second line which build is its newest and when it was released, *v0.3.1 · 15 Dec, 14:02*. Off: the branch alone, as before launcher 2.20.0, with its name under a [title](docs/UPDATES.md#the-catalog) the catalog gives it. Needs an app built with launcher 2.20.0 or later; an older one shows the branch alone. See [What the dialog lists](docs/UPDATES.md#what-the-dialog-lists) |
-| `builds_local_time` | On, the default: **Builds** says when a build was released as a date and time in the device's time zone, *15 Dec, 15:35*. Off: the catalog's date, *2026-12-15*, as before launcher 2.20.0. Needs an app built with launcher 2.20.0 or later; an older one shows the catalog's date. See [What the dialog lists](docs/UPDATES.md#what-the-dialog-lists) |
+| `builds_local_time` | On, the default: **Builds** says when a build was released as a date and time in the device's time zone, *15 Dec, 15:35*, with the year when it is more than half a year away. Off: the catalog's date, *2026-12-15*, as before launcher 2.20.0. Needs an app built with launcher 2.20.0 or later; an older one shows the catalog's date. See [What the dialog lists](docs/UPDATES.md#what-the-dialog-lists) |
+| `builds_divider` | On, the default: a line in **Builds** sets the **Kept on this device** row apart from the branches, where the screen's dialog has a `%DialogDivider` to draw it with, as the launcher's own does. Off: no line, as before launcher 2.20.0. Needs an app built with launcher 2.20.0 or later; an older one draws none. See [What the dialog lists](docs/UPDATES.md#what-the-dialog-lists) |
 
 What a player sees, with `check_on_launch` on: the bar checks each time the
 launcher opens. A content update reads *Content update available*; **Download
@@ -429,7 +430,8 @@ show in the bar, and the button checks again.
 With `build_catalog_url` set, **Builds** lists the branches in your catalog,
 the default branch first, each by the title the catalog gives it or its name,
 with its newest build and when it was released, in the device's time. A line
-sets the **Kept on this device** row apart from them. A branch opens on its builds, newest first: **Follow the
+sets the **Kept on this device** row apart from them. Each of these can be
+turned off. A branch opens on its builds, newest first: **Follow the
 latest** takes each new build there as an update, and picking a build pins the
 game to it. Either asks first, saying what is downloaded and, for a build older
 than the app, that it may not read newer saves. The switch downloads and
