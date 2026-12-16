@@ -82,7 +82,7 @@ else changes.
 | `QuitButton` | any `BaseButton` | Quits when pressed | No Quit. On desktop the window still closes |
 | `UpdateBar` | any `CanvasItem` | Shows or hides it with `show_update_bar`, and turns it off when updates are off | The update parts are shown whatever those settings say |
 | `StatusLabel` | `Label` | Sets the update status: "Checking for updates…", "Downloading… 3.0 MB of 9.0 MB" | No status line |
-| `UpdateButton` | any `BaseButton` | Sets its text, if it has one, for each state ("Check for updates", "Download update", "Restart", "Cancel"…). When pressed, it does what that text said as the press began: should the bar change while the button is held, as when a check ends during the click, releasing it does nothing. The launcher connects its `button_down` for that. A button with no text, such as a `TextureButton`, can show the state from `_launcher_refreshed()`, reading `UpdateService.state` | Players cannot start an update from the launcher. `check_on_launch` still checks, but nothing can download what it finds |
+| `UpdateButton` | any `BaseButton` | Sets its text, if it has one, for each state ("Check for updates", "Download update", "Restart", "Cancel"…). When pressed, it does what that text said as the press began: should the bar change while the button is held, as when a check ends during the click, releasing it does nothing, and so does any other press until that one ends. The launcher connects its `button_down` and `button_up` for that. A press made by code, `pressed.emit()` with no press under way, does what the text says then. A button with no text, such as a `TextureButton`, can show the state from `_launcher_refreshed()`, reading `UpdateService.state` | Players cannot start an update from the launcher. `check_on_launch` still checks, but nothing can download what it finds |
 | `NotesButton` | any `BaseButton` | Shown when there are patch notes. Opens them when pressed. Its text, if it has one, is set to "What's new" | No patch notes |
 | `BuildsButton` | any `BaseButton` | Shown when testers can choose a build. Opens the Builds dialog when pressed. Its text, if it has one, is set to "Builds" | No Builds dialog |
 | `UpdateProgress` | any `Range` | Shown while downloading. `max_value` and `value` follow the download | Only the status line shows progress |
@@ -300,6 +300,12 @@ receives the pack sees it, whichever app build they have installed.
 
 Each version of the launcher's screen parts, and each part or hook added
 within one, with the launcher version that brought it.
+
+### Launcher 2.21.1, still version 1
+
+No part or hook changed. `%UpdateButton` does what it read when a press of it
+began, and nothing when that changed before the release (#144): the launcher
+now connects its `button_down` and `button_up` as well as its `pressed`.
 
 ### Launcher 2.21.0, still version 1
 

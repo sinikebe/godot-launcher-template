@@ -343,6 +343,7 @@ func _ready() -> void:
 	_builds_button.pressed.connect(_unless_busy.bind(_show_builds))
 	_update_button.button_down.connect(_on_update_button_down)
 	_update_button.pressed.connect(_on_update_button_pressed)
+	_update_button.button_up.connect(_on_update_button_up)
 	_overlay_primary.pressed.connect(_on_overlay_primary)
 	_overlay_secondary.pressed.connect(_on_overlay_secondary)
 	# The launcher's own size is the screen's: _fit_overlay() measures against it.
@@ -1064,20 +1065,26 @@ func _on_update_button_down() -> void:
 	_update_press_action = _update_action()
 
 
-## A press of the update button does what the button offered when it went down, or nothing:
-## a check that ends while it is held must not turn Cancel, or Check for updates, into a
-## download nobody asked for (#144). A press made by code, with no button_down before it,
-## does what the button offers now.
+## A press of the update button does what the button offered when the press under way went
+## down, or nothing: a check that ends while it is held must not turn Cancel, or Check for
+## updates, into a download nobody asked for (#144). Nor a shortcut pressed meanwhile, which
+## Godot sends as a press of its own: the gesture's release would come after it. With no
+## press under way, as for one made by code, it does what the button offers now.
 func _on_update_button_pressed() -> void:
-	var at_down := _update_press_action
-	_update_press_action = ""
-	if not at_down.is_empty() and at_down != _update_action():
+	if not _update_press_action.is_empty() and _update_press_action != _update_action():
 		return
 	_unless_busy(_on_update_pressed)
 
 
-## What a press of the update button does with the updater as it is now, as
-## _on_update_pressed() decides it; for a download, of which update.
+## Ends the press under way, released, slid off or interrupted: Godot sends button_up after
+## the release's pressed, and alone for one that never presses.
+func _on_update_button_up() -> void:
+	_update_press_action = ""
+
+
+## What a press of the update button does with the updater as it is now: "cancel",
+## "check", "restart", "install", "releases", or "download:<state>:<version>", saying which
+## update. _on_update_pressed() acts on it.
 func _update_action() -> String:
 	if UpdateService.is_busy():
 		return "cancel"
@@ -1097,17 +1104,16 @@ func _update_action() -> String:
 ## restarts, depending on where the updater currently is -- and while it is busy,
 ## cancels.
 func _on_update_pressed() -> void:
-	if UpdateService.is_busy():
-		UpdateService.cancel()
-		return
-	match UpdateService.state:
-		UpdateService.State.CONTENT_READY, UpdateService.State.BINARY_READY:
+	match _update_action().get_slice(":", 0):
+		"cancel":
+			UpdateService.cancel()
+		"download":
 			await _prompt_update()
-		UpdateService.State.NEEDS_PERMISSION:
+		"install":
 			await UpdateService.retry_install()
-		UpdateService.State.RESTART_REQUIRED:
+		"restart":
 			_prompt_restart()
-		UpdateService.State.UNAVAILABLE when UpdateService.manual_download_needed:
+		"releases":
 			if not UpdateService.open_releases_page():
 				await UpdateService.check_for_updates()
 		_:

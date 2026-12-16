@@ -3641,6 +3641,7 @@ func _test_update_button_press() -> void:
 	button.button_down.emit()
 	offer.call()
 	button.pressed.emit()
+	button.button_up.emit()
 	var after_cancel := [_us.is_busy(), _us.state]
 	if _us.is_busy():
 		_us.cancel()
@@ -3652,13 +3653,25 @@ func _test_update_button_press() -> void:
 	_start_check()
 	offer.call()
 	button.pressed.emit()
+	button.button_up.emit()
 	var after_check := [_us.is_busy(), _us.state]
 	if _us.is_busy():
 		_us.cancel()
 	eq(after_check, [false, _us.State.CONTENT_READY], "update button: nor a press of Check for updates")
+	# Download pressed on one update, released on another: neither is downloaded.
+	button.button_down.emit()
+	_us.pending_version = 7
+	button.pressed.emit()
+	button.button_up.emit()
+	var after_other := [_us.is_busy(), _us.state]
+	if _us.is_busy():
+		_us.cancel()
+	_us.pending_version = 6
+	eq(after_other, [false, _us.State.CONTENT_READY], "update button: nor a press of Download on an update another replaced")
 	# A deliberate press of Download update still downloads.
 	button.button_down.emit()
 	button.pressed.emit()
+	button.button_up.emit()
 	var after_download := [_us.is_busy(), _us.state]
 	if _us.is_busy():
 		_us.cancel()
@@ -3669,8 +3682,35 @@ func _test_update_button_press() -> void:
 	_start_check()
 	button.button_down.emit()
 	button.pressed.emit()
+	button.button_up.emit()
 	eq([_us.is_busy(), _us.state == _us.State.CHECKING], [false, false], "update button: Cancel during the check still cancels it")
+	# A shortcut pressed while a press of Cancel is held: neither it nor the release downloads.
+	_us._finish(_us.State.IDLE, "")
+	_start_check()
+	button.button_down.emit()
+	offer.call()
+	button.pressed.emit()
+	var after_shortcut := [_us.is_busy(), _us.state]
+	button.pressed.emit()
+	button.button_up.emit()
+	var after_held := [_us.is_busy(), _us.state]
+	if _us.is_busy():
+		_us.cancel()
+	eq([after_shortcut, after_held], [[false, _us.State.CONTENT_READY], [false, _us.State.CONTENT_READY]],
+		"update button: a press during a held press of Cancel, nor that press's release, downloads")
+	# A press abandoned, slid off or interrupted, leaves nothing behind for the next.
+	_us._clear_pending()
+	_us._finish(_us.State.IDLE, "")
+	button.button_down.emit()
+	button.button_up.emit()
+	offer.call()
+	button.pressed.emit()
+	var after_abandoned := [_us.is_busy(), _us.state]
+	if _us.is_busy():
+		_us.cancel()
+	eq(after_abandoned, [true, _us.State.DOWNLOADING], "update button: a press after an abandoned one acts on what it reads")
 	# A press with no button_down before it, as a screen's code may make, acts on the state now.
+	_us._clear_pending()
 	_us._finish(_us.State.IDLE, "")
 	offer.call()
 	button.pressed.emit()
