@@ -154,6 +154,14 @@ var background_stretch: int = 3
 ## later: an older one cannot read this field, and draws none.
 @export var builds_divider: bool = true
 
+## Each branch in Builds has an Install latest button beside it, which installs the
+## branch's newest build, following the branch, without opening its list of builds (#143).
+## It asks first, as choosing a build does. On the app's own stream it is the usual update.
+## Off, a branch is only its row, which opens its builds, as before launcher 2.21.0. Needs
+## an app built with launcher 2.21.0 or later: an older one cannot read this field, and
+## shows no button.
+@export var builds_install_latest: bool = true
+
 # ---------------------------------------------------------------------------
 @export_group("Theme")
 

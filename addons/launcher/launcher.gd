@@ -76,6 +76,7 @@ const PARTS := {
 	"DialogSecondary": "Button",
 	"DialogRow": "Button",
 	"DialogDivider": "Control",
+	"DialogRowAction": "Button",
 }
 
 ## The methods a screen's script can have for the launcher to call, as it calls them.
@@ -122,6 +123,10 @@ const FOCUS_RETURN := "@return"
 ## The Builds dialog's branch list, focused on its row for the builds kept on the device
 ## (#133): where Back from that page lands.
 const FOCUS_KEPT_BUILDS := "@kept"
+
+## The id of the Install latest button beside a branch in the Builds dialog (#143), before
+## the branch's name: where Back from its confirmation lands. No branch name has a colon.
+const FOCUS_INSTALL := "@install:"
 
 ## The limits the Builds dialog offers for the builds kept on the device (#133), besides the
 ## one in force, should the game have set another.
@@ -174,6 +179,12 @@ var _divider_template: Control = null
 var _row_connections: Array = []
 ## The same, from %DialogDivider.
 var _divider_connections: Array = []
+## %DialogRowAction, the button beside a row of a dialog's list, such as Install latest beside
+## each branch in the Builds dialog (#143), or null: then a button of the theme's
+## OverlayRowAction variation.
+var _action_template: Button = null
+## The same as [member _row_connections], from %DialogRowAction.
+var _action_connections: Array = []
 ## What is wrong with the screen, as logged. See _screen_problem().
 var _screen_problems := PackedStringArray()
 ## The SCREEN_HOOKS the screen has, and that take what the launcher passes them.
@@ -651,6 +662,12 @@ func _take_dialog() -> void:
 		_divider_template.get_parent().remove_child(_divider_template)
 		_divider_template.unique_name_in_owner = false
 		_detached.append(_divider_template)
+	_action_template = _part(_screen, "DialogRowAction")
+	if _action_template != null:
+		_action_connections = _take_connections(_action_template)
+		_action_template.get_parent().remove_child(_action_template)
+		_action_template.unique_name_in_owner = false
+		_detached.append(_action_template)
 
 
 ## The launcher's own dialog, for a screen whose %Dialog it cannot use. On a layer of
@@ -1374,11 +1391,14 @@ func _say_branches() -> void:
 			# Its title or name, then on a line of its own what is in it (#138).
 			var text := _with_marks(UpdateService.branch_title(branch), marks)
 			var detail := UpdateService.branch_detail(branch)
-			items.append({
+			var item := {
 				"id": branch_name,
 				"text": text if detail.is_empty() else text + "\n" + detail,
 				"action": _go_builds.bind({"page": "builds", "branch": branch_name}),
-			})
+			}
+			if UpdateService.shows_install_latest():
+				item["aside"] = _install_latest_item(branch)
+			items.append(item)
 	# Offline too: the limit needs no list.
 	if UpdateService.can_keep_builds():
 		# A setting, set apart from the branches (#138).
@@ -1409,6 +1429,41 @@ func _return_view(from: String) -> Dictionary:
 		return {"page": "confirm", "kind": "return", "from": from}
 	return {"page": "confirm", "kind": "follow", "return": true, "from": from, "row": "follow",
 		"branch": UpdateService.default_branch(), "build": UpdateService.default_build()}
+
+
+## The Install latest button beside [param branch]'s row (#143), or what keeps it from
+## being pressed: its newest build running, or the restart due running it.
+func _install_latest_item(branch: Dictionary) -> Dictionary:
+	var text := tr("Install latest")
+	var state := UpdateService.install_latest_state(branch)
+	match state:
+		"running":
+			text = tr("Latest running")
+		"next":
+			# TRANSLATORS: on the Install latest button, when the restart due runs that build.
+			text = tr("After restart")
+	return {
+		"id": FOCUS_INSTALL + str(branch["name"]),
+		"text": text,
+		"disabled": not state.is_empty(),
+		"action": _go_builds.bind(_install_latest_view(branch)),
+	}
+
+
+## The confirmation Install latest opens for [param branch] (#143), whose Back lands on that
+## button again. Its newest build, followed as Follow the latest on its page does. On the
+## app's own stream that is going back to it, or with nothing chosen, its usual update.
+func _install_latest_view(branch: Dictionary) -> Dictionary:
+	var branch_name := str(branch["name"])
+	var back := FOCUS_INSTALL + branch_name
+	var builds: Array = branch.get("builds", [])
+	if branch_name == UpdateService.own_stream_branch():
+		if UpdateService.chosen_tag().is_empty() and UpdateService.pending_switch().is_empty():
+			return {"page": "confirm", "kind": "update", "from": "branches", "back_focus": back,
+				"branch": branch_name, "build": builds[0] if not builds.is_empty() else {}}
+		return {"page": "confirm", "kind": "return", "from": "branches", "back_focus": back, "branch": branch_name}
+	return {"page": "confirm", "kind": "follow", "install": true, "from": "branches", "back_focus": back,
+		"branch": branch_name, "build": builds[0] if not builds.is_empty() else {}, "row": "follow"}
 
 
 ## What runs now, and what a restart that is due will change.
@@ -1554,8 +1609,20 @@ func _say_confirm() -> void:
 	# Back to the row this came from.
 	var back := {"page": "builds", "branch": branch_name, "focus": str(_builds_view.get("row", "follow"))}
 	if str(_builds_view.get("from", "")) == "branches":
-		back = {"page": "branches", "focus": FOCUS_RETURN}
-	if kind == "return":
+		back = {"page": "branches", "focus": str(_builds_view.get("back_focus", FOCUS_RETURN))}
+	if kind == "update":
+		# Install latest on the app's own stream, with nothing chosen (#143): its usual update.
+		var newest: Dictionary = _builds_view.get("build", {})
+		title = tr("Install the latest on %s?") % branch_name
+		if newest.is_empty():
+			lines.append(tr("The game checks for an update, downloads and checks it, then asks to restart to run it."))
+		else:
+			lines.append(tr("The game checks for an update, downloads and checks it, then asks to restart to run it. The latest build on %s is %s.") % [
+				branch_name, UpdateService.build_name(newest, _listed_branch(branch_name).get("builds", []))])
+		lines.append(tr("Your saves are not touched."))
+		primary = tr("Install")
+		action = Callable(self, "_do_update_now")
+	elif kind == "return":
 		# Ending the choice: on a release app that is the default build; on a branch build,
 		# reached by following its own branch, the app's own build, which is not (#132).
 		var to_default := UpdateService.default_is_own_stream()
@@ -1604,9 +1671,11 @@ func _say_confirm() -> void:
 			lines.append(tr("The game follows %s, the default branch: it runs %s, the latest build there, and each update check offers the newest one there.") % [branch_name, build_name])
 			primary = tr("Return")
 		elif kind == "follow":
-			title = tr("Follow %s?") % branch_name
+			# Install latest asks as Follow the latest does, for what it does (#143).
+			var install := bool(_builds_view.get("install", false))
+			title = (tr("Install the latest on %s?") if install else tr("Follow %s?")) % branch_name
 			lines.append(tr("The game runs %s, the latest build on %s, and each update check offers the newest one there.") % [build_name, branch_name])
-			primary = tr("Follow")
+			primary = tr("Install") if install else tr("Follow")
 		else:
 			title = (tr("Pin %s?") if running else tr("Switch to %s?")) % build_name
 			if app_switch:
@@ -1704,6 +1773,12 @@ func _explain_selection_error() -> void:
 		tr("OK"), Callable(self, "_hide_overlay"), "", _explain_selection_error)
 
 
+func _do_update_now() -> void:
+	if UpdateService.is_busy():
+		UpdateService.cancel()
+	await UpdateService.update_now()
+
+
 func _do_return() -> void:
 	if UpdateService.is_busy():
 		UpdateService.cancel()
@@ -1779,7 +1854,7 @@ func _show_overlay(title: String, body: String, primary_text: String,
 	_builds_showing = false
 	_kept_list_focus = -1
 	_kept_list_focus_id = ""
-	if _resaying and focused != null and focused.get_parent() == _overlay_list:
+	if _resaying and focused != null and _overlay_list.is_ancestor_of(focused):
 		_kept_list_focus = _list_rows().find(focused)
 		_kept_list_focus_id = str(focused.get_meta(&"overlay_item", ""))
 	_fill_overlay_list([])
@@ -1949,20 +2024,32 @@ func _fill_overlay_list(items: Array, focus := "") -> void:
 		if bool(item.get("divider", false)):
 			_add_list_divider()
 			continue
-		var button := _new_list_row()
-		button.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
-		button.text = str(item["text"])
-		button.disabled = bool(item.get("disabled", false))
-		# A swipe that starts on a row must reach the dialog's scroll, or a touch screen could
-		# not scroll a list made of rows. Past its deadzone the scroll cancels the press.
-		button.mouse_filter = Control.MOUSE_FILTER_PASS
-		button.focus_entered.connect(_reveal_list_item.bind(button))
-		button.set_meta(&"overlay_item", str(item.get("id", "")))
-		var action: Callable = item.get("action", Callable())
-		if action.is_valid():
-			button.pressed.connect(action)
-		_overlay_list.add_child(button)
+		var button := _fill_list_button(_new_list_row(), item)
+		if not item.has("aside"):
+			_overlay_list.add_child(button)
+			continue
+		# A button beside the row, such as Install latest beside a branch (#143): the two in
+		# a box of their own, the row taking what width the button leaves it.
+		var pair := HBoxContainer.new()
+		pair.set_meta(&"overlay_pair", true)
+		pair.mouse_filter = Control.MOUSE_FILTER_PASS
+		if _overlay_list is BoxContainer:
+			pair.add_theme_constant_override("separation", _overlay_list.get_theme_constant("separation"))
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pair.add_child(button)
+		pair.add_child(_fill_list_button(_new_row_action(), item["aside"]))
+		_overlay_list.add_child(pair)
 	_overlay_list.visible = not items.is_empty()
+	# Every button beside a row as wide as the widest, so the rows line up.
+	var asides: Array[Button] = []
+	for child in _overlay_list.get_children():
+		if child.has_meta(&"overlay_pair"):
+			asides.append(child.get_child(1))
+	var widest := 0.0
+	for aside in asides:
+		widest = maxf(widest, aside.get_combined_minimum_size().x)
+	for aside in asides:
+		aside.custom_minimum_size.x = widest
 	if items.is_empty():
 		# The row that had focus is gone with the list: the dialog's button has it. Not
 		# when the dialog closes, which gives focus back to what had it before.
@@ -1991,13 +2078,48 @@ func _fill_overlay_list(items: Array, focus := "") -> void:
 
 
 ## The rows of the overlay's list, in order, without its dividers: those it gave an
-## item's id, as a divider that is a Button has none.
+## item's id, as a divider that is a Button has none. A button beside a row (#143) is one,
+## after its row.
 func _list_rows() -> Array[Button]:
 	var rows: Array[Button] = []
 	for child in _overlay_list.get_children():
-		if child is Button and child.has_meta(&"overlay_item"):
-			rows.append(child)
+		var row_and_aside: Array = child.get_children() if child.has_meta(&"overlay_pair") else [child]
+		for node: Node in row_and_aside:
+			if node is Button and node.has_meta(&"overlay_item"):
+				rows.append(node)
 	return rows
+
+
+## [param button], a row of the overlay's list or a button beside one, filled in from
+## [param item]: {id, text, action, disabled}.
+func _fill_list_button(button: Button, item: Dictionary) -> Button:
+	button.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	button.text = str(item["text"])
+	button.disabled = bool(item.get("disabled", false))
+	# A swipe that starts on a row must reach the dialog's scroll, or a touch screen could
+	# not scroll a list made of rows. Past its deadzone the scroll cancels the press.
+	button.mouse_filter = Control.MOUSE_FILTER_PASS
+	button.focus_entered.connect(_reveal_list_item.bind(button))
+	button.set_meta(&"overlay_item", str(item.get("id", "")))
+	var action: Callable = item.get("action", Callable())
+	if action.is_valid():
+		button.pressed.connect(action)
+	return button
+
+
+## A button beside a row of the overlay's list (#143): a copy of the screen's
+## %DialogRowAction, with its look, script and the connections made to it in the editor, or
+## a button of the theme's OverlayRowAction variation. A game's own theme without that
+## variation styles it as its other buttons.
+func _new_row_action() -> Button:
+	if _action_template != null:
+		var action := _action_template.duplicate() as Button
+		action.visible = true
+		_give_connections(action, _action_connections)
+		return action
+	var button := Button.new()
+	button.theme_type_variation = &"OverlayRowAction"
+	return button
 
 
 ## A copy of the screen's %DialogDivider at the end of the overlay's list, or nothing when
@@ -2051,8 +2173,9 @@ func _reveal_list_item(button: Control) -> void:
 	# hidden, and scrolling under a finger would cancel the drag it may be starting.
 	if not is_instance_valid(button) or not button.has_focus(true) or not _overlay_scroll.is_inside_tree():
 		return
-	# The first row brings the text above it back into view.
-	if button.get_index() == 0:
+	# The first row brings the text above it back into view, as does the button beside it.
+	var in_list: Node = button.get_parent() if button.get_parent() != _overlay_list else button
+	if in_list.get_index() == 0:
 		_overlay_scroll.scroll_vertical = 0
 		return
 	var hint := _overlay_scroll.get_theme_icon("scroll_hint_vertical")

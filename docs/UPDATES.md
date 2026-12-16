@@ -868,6 +868,36 @@ screen's dialog has a `%DialogDivider`, as the launcher's own does
   this launcher's code. Titles need no new app build. After syncing the
   launcher, ship a `binary_version` bump.
 
+### Installing a branch's latest build
+
+A tester mostly wants a branch's newest build. **Install latest**, beside each
+branch, installs it without opening the branch (#143):
+
+- **It asks first**, on the page **Follow the latest** opens, *Install the
+  latest on …?*: what is downloaded, read from the build's manifest, a warning
+  for a build older than the one running, and the app build it needs. **Back**
+  returns to the list, on the button.
+- **It follows the branch**, as **Follow the latest** does, rather than pinning
+  the build: later update checks offer each newer build there. On a branch
+  already followed, it installs the newer build there now, rather than waiting
+  for the next check. It switches as choosing any build does, with the same
+  checks, a build kept on the device used rather than downloaded again, and the
+  restart prompt.
+- **On the app's own stream** it is the usual update: with nothing chosen, an
+  update check, then the download of what it offers, as **Download update**
+  does, then the restart prompt. With a build chosen, it ends the choice, as
+  **Return to default build** does on a release app, and the stream's update
+  checks then offer what is newer.
+- **Nothing to install** is said on the button, which cannot be pressed:
+  *Latest running* when the branch's newest build runs now, as for the app's own
+  stream when the catalog lists nothing newer than what it runs; *After
+  restart* when the restart due runs it, as an update downloaded for the app's
+  own stream can.
+
+`builds_install_latest = false` in the config shows no button: a branch is its
+row alone, as before launcher 2.21.0. **It needs a new app build:** an app built
+before launcher 2.21.0 has no such field, and shows no button.
+
 ### Following and pinning
 
 In the dialog a branch opens on its builds. **Follow the latest** switches to

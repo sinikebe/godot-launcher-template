@@ -92,11 +92,12 @@ else changes.
 | `DialogTitle` | `Label` | The dialog's title | **Required** in `%Dialog` |
 | `DialogScroll` | `ScrollContainer` | Holds the text. Set to the vertical scroll mode **Maximize First**: it grows with its text up to a height that keeps the dialog's buttons on screen, and scrolls past it. Scrolled back to the top for each new dialog, and its `panel` style removed | Long text pushes the buttons off a short screen, and the [CI check](#check-it-in-ci) fails on it |
 | `DialogBody` | `Label` | The dialog's text | **Required** in `%Dialog` |
-| `DialogList` | any `Container` | Emptied, and filled with a row for each item of a list, such as the builds, and a copy of `%DialogDivider` where the list has a line. Hidden when there is none. A script that walks its children, to animate the rows say, meets those lines among them: do not type the loop's variable as `Button`. A row is a `Button` with the meta `overlay_item`, its item's id, which a line never has, even one that is a `Button` | **Required** in `%Dialog` |
+| `DialogList` | any `Container` | Emptied, and filled with a row for each item of a list, such as the builds, and a copy of `%DialogDivider` where the list has a line. A row with a button beside it, as each branch in the Builds dialog has, is an `HBoxContainer` holding the two, with the meta `overlay_pair`. Hidden when there is none. A script that walks its children, to animate the rows say, meets those lines and boxes among them: do not type the loop's variable as `Button`. A row, and a button beside one, is a `Button` with the meta `overlay_item`, its item's id, which a line never has, even one that is a `Button` | **Required** in `%Dialog` |
 | `DialogPrimary` | `Button` | The dialog's main button: its text, and what it does. It takes focus when a dialog opens | **Required** in `%Dialog` |
 | `DialogSecondary` | `Button` | The second button, such as "Later": shown only when a dialog has one | **Required** in `%Dialog` |
 | `DialogRow` | `Button` | A pattern for the list's rows. The launcher takes it out of the tree and copies it for each row, keeping its look, its script, its children and the signals connected to it in the editor, to nodes inside the row or outside it. It shows each copy, sets its `text`, `disabled`, `mouse_filter` and `auto_translate_mode`, and connects its `pressed`. Put it in `%DialogList`, so you see it there while editing. A copy's children are not your scene's, so `%` does not reach them: a script on the row finds them with `$`, or make the row the root of a scene of its own. A row's `text` can run to more than one line, separated by line breaks: a branch in the Builds dialog can have a second line saying its newest build. A script on the row can split it in its `_ready()`, which runs once the text is set | Rows are plain buttons of the theme's `OverlayListButton` variation |
 | `DialogDivider` | any `Control` | A pattern for a line between a list's rows, such as the one in the Builds dialog that sets the **Kept on this device** row apart from the branches. The launcher takes it out of the tree and copies it wherever a list has a line, keeping its look, its script and the signals connected to it in the editor, as it does `%DialogRow`'s. It shows each copy, with `focus_mode` None and `mouse_filter` Pass, so that focus moves past it and a swipe on it scrolls the list. Put it in `%DialogList`, so you see it there while editing. `builds_divider = false` in the config draws no line, whatever the screen has | No line. The launcher's own dialog has one, an `HSeparator` of the theme's `OverlayDivider` variation |
+| `DialogRowAction` | `Button` | A pattern for a button beside a row, such as **Install latest** beside each branch in the Builds dialog. The launcher takes it out of the tree and copies it for each such button, as it does `%DialogRow`, keeping its look, its script, its children and the signals connected to it in the editor, and sets each copy's `text`, `disabled`, `mouse_filter` and `auto_translate_mode`, and connects its `pressed`. The row beside it takes the width it leaves, and every such button in a list is as wide as the widest. Put it in `%DialogList`, so you see it there while editing. `builds_install_latest = false` in the config shows none, whatever the screen has | A plain button of the theme's `OverlayRowAction` variation |
 
 Some notes on these:
 
@@ -299,6 +300,20 @@ receives the pack sees it, whichever app build they have installed.
 
 Each version of the launcher's screen parts, and each part or hook added
 within one, with the launcher version that brought it.
+
+### Launcher 2.21.0, still version 1
+
+One part added: `%DialogRowAction`, the button beside a row of a dialog's list,
+used for **Install latest** beside each branch in the Builds dialog. Without it,
+the launcher makes a button of the theme's `OverlayRowAction` variation, so every
+screen has the button with no change, on an app built with launcher 2.21.0 or
+later: `builds_install_latest` is compiled into the app, and an older one shows
+none.
+
+So a branch's row in `%DialogList` is no longer a child of it: it is inside an
+`HBoxContainer`, with the meta `overlay_pair`, beside its button. A screen
+script that walks the list's children expecting the rows there finds the boxes
+instead: look inside a box with `overlay_pair` for its row and button.
 
 ### Launcher 2.20.0, still version 1
 

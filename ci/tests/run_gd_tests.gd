@@ -74,6 +74,7 @@ func _initialize() -> void:
 	_test_kept_builds()
 	_test_builds_view()
 	_test_builds_rows()
+	await _test_install_latest_state()
 	_test_catalog_answers()
 	_test_app_build_install()
 	await _test_app_build_apply()
@@ -85,6 +86,7 @@ func _initialize() -> void:
 	await _test_default_look()
 	await _test_game_screen()
 	await _test_builds_dialog()
+	await _test_install_latest()
 	# Last: it hides files from this process's res://, which nothing after it may need.
 	_test_removal_pack()
 	_cleanup()
@@ -2290,6 +2292,83 @@ func _test_builds_rows() -> void:
 	config.builds_local_time = saved[1]
 
 
+## What Install latest shows beside each branch (#143): pressable, or why not.
+func _test_install_latest_state() -> void:
+	var config: LauncherConfig = _bi.config
+	var saved := [config.update_repo, config.build_catalog_url]
+	config.update_repo = REPO
+	config.build_catalog_url = "https://example.invalid/catalog.json"
+	_wipe_chosen()
+	check(not _mount_chosen_from_clean(5), "(setup) nothing chosen")
+	_us._launch_record = {}
+	_us._choice_awaits_restart = false
+	eq(_us._take_catalog(_catalog({
+		"feature/a": [_cat_build("tag-a2", 8), _cat_build("tag-a", 3)],
+		"main": [_cat_build("v6", 6), _cat_build("v5", 5)],
+	}), false), "", "(setup) catalog read")
+	var main: Dictionary = _us.catalog_branches[0]
+	var feature: Dictionary = _us.catalog_branches[1]
+	eq([_us.install_latest_state(main), _us.install_latest_state(feature)], ["", ""],
+		"install latest: nothing chosen, the app's own stream behind its newest build, and another branch")
+	_reset_build(6)
+	eq(_us.install_latest_state(main), "running", "install latest: the own stream at its newest build runs it")
+	_reset_build(7)
+	eq(_us.install_latest_state(main), "running", "install latest: as when the catalog is behind the stream's releases")
+	_reset_build(5)
+	_write_text("user://ci_staged_update.pck", "staged")
+	_bi.write_state({"content_version": 6, "branch": _us._release_branch(), "pack_path": "user://ci_staged_update.pck"})
+	eq(_us.install_latest_state(main), "next", "install latest: an update of the own stream downloaded runs it after a restart")
+	_bi.write_state({"content_version": 6, "branch": _us._release_branch(), "pack_path": "user://ci_no_such_update.pck"})
+	eq(_us.install_latest_state(main), "", "install latest: not one whose pack is gone")
+	_bi.clear_state()
+	DirAccess.remove_absolute("user://ci_staged_update.pck")
+
+	# A chosen build running.
+	var a := _make_chosen("a")
+	var a2 := _make_chosen("a2")
+	a2["branch"] = "feature/a"
+	a2["follow"] = "latest"
+	_bi.write_selection(a)
+	check(_mount_chosen_from_clean(5), "(setup) a's build mounted")
+	_us._launch_record = _us._mounted_record()
+	eq([_us.install_latest_state(main), _us.install_latest_state(feature)], ["", ""],
+		"install latest: a chosen build that is not its branch's newest, and the own stream left for it")
+	# Its newest chosen this session, for the next launch; and the choice ended instead.
+	_bi.write_selection(a2)
+	_us._choice_awaits_restart = true
+	eq([_us.install_latest_state(main), _us.install_latest_state(feature)], ["", "next"],
+		"install latest: a branch's newest chosen for the next launch runs after a restart")
+	_bi.clear_selection()
+	eq([_us.install_latest_state(main), _us.install_latest_state(feature)], ["next", ""],
+		"install latest: so does the own stream, once the choice ends")
+	_us._choice_awaits_restart = false
+	# Its newest running, pinned or followed.
+	_bi.write_selection(a2)
+	check(_mount_chosen_from_clean(5), "(setup) a2's build mounted")
+	_us._launch_record = _us._mounted_record()
+	eq([_us.install_latest_state(main), _us.install_latest_state(feature)], ["", "running"],
+		"install latest: a branch whose newest build runs has nothing to install")
+	eq(_us.install_latest_state({"name": "empty", "builds": []}), "running", "install latest: nor one with no builds")
+
+	# Installing the own stream's latest is its usual update: a check, then the download of
+	# whatever the check offers. One that offers nothing downloads nothing.
+	_us._choice_awaits_restart = true
+	eq(await _us.update_now(), _us.State.RESTART_REQUIRED, "install latest: a check with nothing to offer downloads nothing")
+	_us._choice_awaits_restart = false
+	check(_us.shows_install_latest(), "install latest: on by default")
+	config.builds_install_latest = false
+	check(not _us.shows_install_latest(), "install latest: off in the config, off")
+	config.builds_install_latest = true
+
+	_us._finish(_us.State.IDLE, "")
+	_us._launch_record = {}
+	_us.catalog_branches = []
+	_wipe_chosen()
+	_mount_chosen_from_clean(5)
+	config.update_repo = saved[0]
+	config.build_catalog_url = saved[1]
+
+
 func _test_catalog_answers() -> void:
 	var config: LauncherConfig = _bi.config
 	var saved := [config.update_repo, config.build_catalog_url]
@@ -2408,7 +2487,18 @@ func _test_catalog_answers() -> void:
 ## The texts of the Builds dialog's list, and which can be pressed.
 func _list_of(launcher: Node) -> Array:
 	return launcher._overlay_list.get_children().map(func(b: Control) -> Array:
-		return [b.text, not b.disabled] if b is Button else ["---", false])
+		var row: Control = b.get_child(0) if b.has_meta(&"overlay_pair") else b
+		return [row.text, not row.disabled] if row is Button else ["---", false])
+
+
+## The buttons beside the rows of [param launcher]'s list (#143), as [text, enabled].
+func _asides_of(launcher: Node) -> Array:
+	var asides := []
+	for child: Node in launcher._overlay_list.get_children():
+		if child.has_meta(&"overlay_pair"):
+			var aside: Button = child.get_child(1)
+			asides.append([aside.text, not aside.disabled])
+	return asides
 
 
 # ---------------------------------------------------------------------------
@@ -2664,6 +2754,10 @@ text = "row"
 [node name="DialogDivider" type="ColorRect" parent="Dialog/DialogFrame/Box/DialogScroll/Content/DialogList"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 2)
+[node name="DialogRowAction" type="Button" parent="Dialog/DialogFrame/Box/DialogScroll/Content/DialogList"]
+unique_name_in_owner = true
+script = ExtResource("3")
+text = "action"
 [node name="DialogSecondary" type="Button" parent="Dialog/DialogFrame/Box"]
 unique_name_in_owner = true
 [node name="DialogPrimary" type="Button" parent="Dialog/DialogFrame/Box"]
@@ -2888,6 +2982,13 @@ func _test_game_screen() -> void:
 		"game screen: shown, never focused, and a swipe on it scrolls the list")
 	var list_rows: Array = launcher._list_rows()
 	eq(list_rows, [listed[0], listed[2]], "game screen: and not one of the rows")
+	# A button beside a row is a copy of %DialogRowAction (#143), taken out as the row is.
+	check(launcher._action_template != null and not launcher._action_template.is_inside_tree(),
+		"game screen: the button beside a row is taken out of the tree too")
+	launcher._fill_overlay_list([{"id": "a", "text": "A", "aside": {"id": "a+", "text": "Do"}}])
+	var beside: Button = launcher._overlay_list.get_child(0).get_child(1)
+	check(beside.has_method("made_from_template") and beside.visible and beside.text == "Do"
+		and str(beside.get_meta(&"overlay_item")) == "a+", "game screen: a copy of it, script and all, filled in as a row is")
 	launcher._fill_overlay_list([])
 
 	# A dialog opens with the screen's animation, and stays on screen, closed, while
@@ -3124,6 +3225,146 @@ func _test_game_screen() -> void:
 			"ci_screen_odd.tscn", "ci_screen_scriptless.tscn", "ci_screen_node2d.tscn",
 			"ci_spare_args_screen.gd", "ci_screen_spare_args.tscn"]:
 		DirAccess.remove_absolute("user://" + file)
+
+
+## Install latest beside each branch of the Builds dialog (#143): its newest build in one
+## press and a confirmation, and what keeps it from being pressed.
+func _test_install_latest() -> void:
+	var config: LauncherConfig = _bi.config
+	var saved := [config.update_repo, config.build_catalog_url, config.check_on_launch, config.show_update_bar]
+	config.update_repo = REPO
+	config.build_catalog_url = "https://example.invalid/catalog.json"
+	config.check_on_launch = false
+	config.show_update_bar = true
+	_wipe_chosen()
+	var a := _make_chosen("a")
+	var a2 := _make_chosen("a2")
+	a2["branch"] = "feature/a"
+	_bi.write_selection(a)
+	check(_mount_chosen_from_clean(5), "(setup) chosen build a mounted")
+	_us._launch_record = _us._mounted_record()
+	_us._choice_awaits_restart = false
+	_us._take_catalog(_catalog({
+		"feature/a": [_cat_build("tag-a2", 8), _cat_build("tag-a", 3)],
+		"main": [_cat_build("v6", 6), _cat_build("v5", 5)],
+	}), false)
+	var launcher: Node = (load("res://addons/launcher/launcher.tscn") as PackedScene).instantiate()
+	root.add_child(launcher)
+	launcher._confirm_delay_msec = 0
+	var inspection := {"result": {"ok": true, "size": 2048, "app_build": _bi.binary_version, "error": ""}}
+	launcher._inspector = func(_build: Dictionary) -> Dictionary: return inspection["result"]
+	launcher._builds_fetch = {"ok": true, "cached": false, "error": ""}
+	launcher._go_builds({"page": "branches"})
+	var d: String = _us.release_time_text("2026-12-01T00:00:00Z")
+	eq(_list_of(launcher), [["main  —  default\nv1.6\u00a0· " + d, true], ["feature/a  —  running\nv1.8\u00a0· " + d, true],
+		["---", false], ["Kept on this device  —  up to 1 build", true]], "install latest: the rows say what they said")
+	eq(_asides_of(launcher), [["Install latest", true], ["Install latest", true]],
+		"install latest: beside each branch, and not beside the setting")
+	var pair: Control = launcher._overlay_list.get_child(0)
+	var row: Button = pair.get_child(0)
+	var main_install: Button = pair.get_child(1)
+	var feature_install: Button = launcher._overlay_list.get_child(1).get_child(1)
+	check(pair is HBoxContainer and row.size_flags_horizontal == Control.SIZE_EXPAND_FILL,
+		"install latest: beside its row, which takes the width the button leaves")
+	eq([main_install.theme_type_variation, main_install.mouse_filter], [&"OverlayRowAction", Control.MOUSE_FILTER_PASS],
+		"install latest: styled by the theme, and a swipe on it scrolls the list")
+	check(main_install.custom_minimum_size.x > 0.0 and main_install.custom_minimum_size.x == feature_install.custom_minimum_size.x,
+		"install latest: each as wide as the widest, so the rows line up")
+	eq(launcher._list_rows().map(func(b: Button) -> String: return str(b.get_meta(&"overlay_item"))),
+		["main", "@install:main", "feature/a", "@install:feature/a", "@kept"], "install latest: each after its row, in focus order")
+	eq(launcher.get_viewport().gui_get_focus_owner(), row, "install latest: focus still starts on the first branch")
+
+	# Pressed: the confirmation following the branch has, for its newest build.
+	feature_install.pressed.emit()
+	eq([launcher._overlay_title.text, launcher._overlay_primary.text, launcher._overlay_secondary.text],
+		["Install the latest on feature/a?", "Install", "Back"], "install latest: asks first, without opening the branch")
+	check(launcher._overlay_body.text.begins_with(
+		"The game runs v1.8 (build 8), the latest build on feature/a, and each update check offers the newest one there."),
+		"install latest: following the branch, not pinning its build: " + launcher._overlay_body.text)
+	check(launcher._overlay_body.text.contains("Its content, 2.0 KB, is downloaded and checked"),
+		"install latest: read from the build's manifest, as any switch is")
+	launcher._overlay_back.call()
+	feature_install = launcher._overlay_list.get_child(1).get_child(1)
+	eq([launcher._overlay_title.text, launcher.get_viewport().gui_get_focus_owner()], ["Builds", feature_install],
+		"install latest: Back goes back to its button")
+	# Said again in another language, focus on it stays there.
+	launcher._resaying = true
+	launcher._overlay_resay.call()
+	launcher._resaying = false
+	eq(launcher.get_viewport().gui_get_focus_owner(), launcher._overlay_list.get_child(1).get_child(1),
+		"install latest: a language change keeps focus on it")
+	feature_install = launcher._overlay_list.get_child(1).get_child(1)
+	feature_install.pressed.emit()
+	launcher._on_overlay_primary()
+	var switching := [_us._switching, str((_us._pending_choice.get("build", {}) as Dictionary).get("tag", "")),
+		bool(_us._pending_choice.get("follow", false))]
+	if _us.is_busy():
+		_us.cancel()
+	eq(switching, [true, "tag-a2", true], "install latest: switches to the newest build, following its branch")
+
+	# On the app's own stream with a choice running: going back to it, as Return to default build does.
+	launcher._go_builds({"page": "branches"})
+	(launcher._overlay_list.get_child(0).get_child(1) as Button).pressed.emit()
+	eq([launcher._overlay_title.text, launcher._overlay_primary.text], ["Return to the default build?", "Return"],
+		"install latest: on the own stream with a choice running, the choice ends")
+	launcher._overlay_back.call()
+	eq(launcher.get_viewport().gui_get_focus_owner(), launcher._overlay_list.get_child(0).get_child(1),
+		"install latest: and Back goes back to that button")
+
+	# The branch's newest build running, or running after the restart due: said, not offered.
+	_bi.write_selection(a2)
+	_us._choice_awaits_restart = true
+	launcher._go_builds({"page": "branches"})
+	eq(_asides_of(launcher), [["Install latest", true], ["After restart", false]],
+		"install latest: the newest build chosen for the next launch")
+	_us._choice_awaits_restart = false
+	check(_mount_chosen_from_clean(5), "(setup) a2's build mounted")
+	_us._launch_record = _us._mounted_record()
+	launcher._go_builds({"page": "branches"})
+	eq(_asides_of(launcher), [["Install latest", true], ["Latest running", false]], "install latest: the newest build running")
+
+	# Nothing chosen: the own stream's usual update, which a check finds.
+	_wipe_chosen()
+	_mount_chosen_from_clean(5)
+	_us._launch_record = {}
+	launcher._go_builds({"page": "branches"})
+	eq(_asides_of(launcher), [["Install latest", true], ["Install latest", true]], "(setup) nothing chosen")
+	(launcher._overlay_list.get_child(0).get_child(1) as Button).pressed.emit()
+	eq([launcher._overlay_title.text, launcher._overlay_primary.text], ["Install the latest on main?", "Install"],
+		"install latest: the own stream asks first too")
+	check(launcher._overlay_body.text.begins_with("The game checks for an update, downloads and checks it, then asks to restart to run it. The latest build on main is v1.6 (build 6)."),
+		"install latest: and says it updates as usual: " + launcher._overlay_body.text)
+	var serial: int = _us._check_serial
+	launcher._on_overlay_primary()
+	var checked := [_us._check_serial > serial, _us._switching, _us.pending_switch()]
+	if _us.is_busy():
+		_us.cancel()
+	eq(checked, [true, false, ""], "install latest: by an update check, not a switch")
+	_reset_build(6)
+	launcher._go_builds({"page": "branches"})
+	eq(_asides_of(launcher)[0], ["Latest running", false], "install latest: nothing to update when the stream runs its newest")
+	_reset_build(5)
+
+	# Turned off: rows alone, as before.
+	config.builds_install_latest = false
+	launcher._go_builds({"page": "branches"})
+	check(_asides_of(launcher).is_empty() and launcher._overlay_list.get_child(0) is Button,
+		"install latest: off in the config, no button")
+	config.builds_install_latest = true
+	launcher._hide_overlay()
+
+	root.remove_child(launcher)
+	launcher.free()
+	config.update_repo = saved[0]
+	config.build_catalog_url = saved[1]
+	config.check_on_launch = saved[2]
+	config.show_update_bar = saved[3]
+	_us._choice_awaits_restart = false
+	_us._launch_record = {}
+	_us.catalog_branches = []
+	_wipe_chosen()
+	_mount_chosen_from_clean(5)
+	_us._finish(_us.State.IDLE, "")
 
 
 ## The default screen's text is styled by theme type variations, which a game's own
@@ -3386,7 +3627,10 @@ theme = ExtResource("2")
 
 func _test_builds_dialog() -> void:
 	var config: LauncherConfig = _bi.config
-	var saved := [config.update_repo, config.build_catalog_url, config.check_on_launch, config.show_update_bar]
+	var saved := [config.update_repo, config.build_catalog_url, config.check_on_launch, config.show_update_bar,
+		config.builds_install_latest]
+	# The rows alone, as before #143, which _test_install_latest() adds to.
+	config.builds_install_latest = false
 	config.update_repo = REPO
 	config.build_catalog_url = "https://example.invalid/catalog.json"
 	config.check_on_launch = false
@@ -3927,6 +4171,7 @@ func _test_builds_dialog() -> void:
 	config.build_catalog_url = saved[1]
 	config.check_on_launch = saved[2]
 	config.show_update_bar = saved[3]
+	config.builds_install_latest = saved[4]
 	_us._choice_awaits_restart = false
 	_us._launch_record = {}
 	_us.catalog_branches = []

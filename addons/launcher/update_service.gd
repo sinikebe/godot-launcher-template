@@ -1715,14 +1715,20 @@ func is_older_than_running(build: Dictionary) -> bool:
 func is_default_older_than_running() -> bool:
 	if chosen_tag().is_empty() or not "base_content_version" in BuildInfo:
 		return false
-	var default := int(BuildInfo.get("base_content_version"))
+	var default := maxi(int(BuildInfo.get("base_content_version")), _staged_own_version())
+	return default < BuildInfo.content_version
+
+
+## The content version of the update the app has installed for its own stream, as BuildInfo
+## would mount it at the next launch, or 0 when there is none: for this branch, and with its
+## pack there.
+func _staged_own_version() -> int:
 	var state: Dictionary = BuildInfo.read_state()
 	var installed: Variant = state.get("content_version")
-	# As BuildInfo would mount it: for this branch, and with its pack there.
 	if _is_number(installed) and str(state.get("branch", "")) == _release_branch() \
 			and FileAccess.file_exists(str(state.get("pack_path", ""))):
-		default = maxi(default, int(installed))
-	return default < BuildInfo.content_version
+		return int(installed)
+	return 0
 
 
 ## [param build] as the Builds dialog lists it: "v<name> (build <n>)  ·  <released>", with
@@ -1873,6 +1879,49 @@ func _month_name(month: int) -> String:
 		10: return tr("Oct", "month")
 		11: return tr("Nov", "month")
 		_: return tr("Dec", "month")
+
+
+## Whether the Builds dialog offers Install latest beside each branch: builds_install_latest
+## (#143).
+func shows_install_latest() -> bool:
+	return _config_on("builds_install_latest")
+
+
+## How the Builds dialog shows Install latest for [param branch] (#143): "running" when its
+## newest build runs now, with no restart due to change that; "next" when the restart due
+## runs it, or, on the app's own stream, goes back to that stream; "" when installing it
+## would change something. A branch with no builds has nothing to install: "running".
+func install_latest_state(branch: Dictionary) -> String:
+	var builds: Array = branch.get("builds", [])
+	if builds.is_empty():
+		return "running"
+	var newest: Dictionary = builds[0]
+	var own := str(branch.get("name", "")) == own_stream_branch()
+	match pending_switch():
+		"switch":
+			return "next" if next_launch_tag() == str(newest.get("tag", "")) else ""
+		"return":
+			return "next" if own else ""
+	if not chosen_tag().is_empty():
+		return "running" if is_running_build(branch, newest) else ""
+	if not own:
+		return ""
+	# The app's own stream: at the content it runs, or has downloaded for its next launch.
+	# A catalog behind the stream's own releases has nothing newer to install.
+	var version := int(newest.get("content_version", 0))
+	if BuildInfo.content_version >= version:
+		return "running"
+	return "next" if _staged_own_version() >= version else ""
+
+
+## Checks for an update of what the app keeps to, and downloads whatever the check offers,
+## as the update bar's Download update would: Install latest on the app's own stream, once
+## the player has confirmed it (#143). The check's outcome when it offers nothing.
+func update_now() -> State:
+	var found := await check_for_updates()
+	if found == State.CONTENT_READY or found == State.BINARY_READY:
+		return await apply_pending_update()
+	return found
 
 
 ## Whether the Builds dialog draws a line between its branches and its settings row:
