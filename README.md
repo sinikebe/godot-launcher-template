@@ -412,8 +412,8 @@ game downloads the new build, closes, and reopens on it; on Linux it swaps the
 new build in and restarts on it. Either way the folder the game sits in has to
 be one the player can write to: anywhere else, such as Program Files, the bar
 says so and offers **Open releases page**. On macOS, and on Linux when the
-release has no Linux build, the bar says the release needs a new build and the
-button reads **Open releases page** instead of **Update app**. While the
+release has no Linux build for the player's processor, the bar says the release
+needs a new build and the button reads **Open releases page** instead of **Update app**. While the
 bar checks or downloads, its button reads **Cancel**: a cancelled check says so,
 and a cancelled download goes back to its offer, to be taken up later. Play
 works throughout, and a download carries on into the game unless cancelled. It
