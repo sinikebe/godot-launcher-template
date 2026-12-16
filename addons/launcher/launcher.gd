@@ -1046,10 +1046,12 @@ func _on_update_state_changed(_new_state: int) -> void:
 
 
 func _explain_install_handoff() -> void:
-	_show_overlay(
-		tr("Installing"),
-		tr("Confirm the update in the system installer. The game will reopen on the new version once the install finishes."),
-		tr("OK"), Callable(self, "_hide_overlay"), "", _explain_install_handoff)
+	var body := tr("Confirm the update in the system installer. The game will reopen on the new version once the install finishes.")
+	# A branch's app, installed beside this one (#137), is opened by the player.
+	var app_switch := UpdateService.pending_app_switch()
+	if bool(app_switch.get("other_app", false)):
+		body = tr("Confirm the install in the system installer. It installs the %s app beside this one: open it once the install finishes to play that build.") % str(app_switch["branch"])
+	_show_overlay(tr("Installing"), body, tr("OK"), Callable(self, "_hide_overlay"), "", _explain_install_handoff)
 
 
 ## Fills the update bar's parts in from where the updater is, then gives the screen
@@ -1598,7 +1600,8 @@ func _say_confirm() -> void:
 		# The running build has one: this is it.
 		if UpdateService.is_older_than_app(build) and not running:
 			lines.append(tr("A build older than the one this app was installed with may have no Builds button. Then the way back is the update it offers."))
-		action = _do_choose.bind(branch_name, build, kind == "follow")
+		# The app build this page said the switch installs, and no other (#137).
+		action = _do_choose.bind(branch_name, build, kind == "follow", int(inspect["app_build"]) if app_switch else -1)
 	if UpdateService.is_busy():
 		lines.append(tr("The update check or download under way stops first."))
 	_show_overlay(title, "\n\n".join(lines), primary, action, tr("Back"), _say_builds)
@@ -1610,12 +1613,12 @@ func _say_confirm() -> void:
 		or (_builds_view.has("inspect") and (_builds_view["inspect"] as Dictionary).is_empty())
 
 
-func _do_choose(branch: String, build: Dictionary, follow: bool) -> void:
+func _do_choose(branch: String, build: Dictionary, follow: bool, app_build := -1) -> void:
 	if UpdateService.is_busy():
 		UpdateService.cancel()
-	await UpdateService.choose_build(branch, build, follow)
-	# A build made for another app build cannot be switched to in the app; its release
-	# page is the way to it. Unless the player has opened something else meanwhile.
+	await UpdateService.choose_build(branch, build, follow, app_build)
+	# A build made for an app build this app cannot install: its release page is the way to
+	# it. Unless the player has opened something else meanwhile.
 	if UpdateService.state == UpdateService.State.UNAVAILABLE \
 			and UpdateService.manual_download_needed and not _overlay_open:
 		_say_other_app_build()

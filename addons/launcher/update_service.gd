@@ -63,6 +63,10 @@ const OLD_SUFFIX := ".launcher-old"
 ## directory before a launch removes it: BuildInfo.STAGING_MAX_AGE_SECONDS, which older
 ## apps were built without.
 const APP_BUILD_DOWNLOAD_MAX_AGE := 86400
+## What _leave_for_app_build() adds to the name of a file it sets aside, followed by the app
+## build that set it aside (#137), and how long _recover_left_choice() may put it back for.
+const LEFT_SUFFIX := ".launcher-left-"
+const LEFT_MAX_AGE := 86400
 
 enum State {
 	IDLE,             ## Nothing has been checked yet this session.
@@ -169,6 +173,7 @@ func _ready() -> void:
 	set_process(false)
 	# Nothing has written the record since BuildInfo mounted it: autoloads are made first.
 	_launch_record = _mounted_record()
+	_recover_left_choice()
 	# Read now, so a list the game's lower kept_builds cuts down is written cut down, and the
 	# next launch frees that space, whether or not anything opens the Builds dialog (#133).
 	_kept_record()
@@ -1043,13 +1048,17 @@ func open_build_release_page(build: Dictionary) -> bool:
 ## update; without, the choice is pinned to this build, and checks only say what is
 ## newer (PINNED).
 ##
-## A build made for another app build cannot be switched to in the app: that ends on
+## A build made for another app build is switched to by installing that app build (#137),
+## but only the one [param app_build] names: the app build the player was told the switch
+## installs, which inspect_build() gives with app_switch. One that turns out to need another,
+## or any app build when [param app_build] is -1, ends on UNAVAILABLE, saying to choose it
+## again; nothing is installed unconfirmed. Where this app cannot install it, it ends on
 ## UNAVAILABLE, with open_releases_page() leading to its release. Following the app's own
 ## stream, the default branch on a release app or its own branch on a branch build, is no
 ## choice at all: it ends the choice, as _return_to_own_stream() does.
 ## Choosing the build that is running now changes only its branch and how it continues,
 ## with no download.
-func choose_build(branch: String, build: Dictionary, follow_latest: bool) -> State:
+func choose_build(branch: String, build: Dictionary, follow_latest: bool, app_build := -1) -> State:
 	if _busy:
 		return state
 	if not can_choose_builds():
@@ -1067,14 +1076,16 @@ func choose_build(branch: String, build: Dictionary, follow_latest: bool) -> Sta
 		if not _keep_running_build(branch, follow_latest):
 			return _fail(tr("Could not record the chosen build."))
 		return await check_for_updates()
-	return await _switch_to({"branch": branch, "build": clean, "follow": follow_latest, "offer": false})
+	return await _switch_to({"branch": branch, "build": clean, "follow": follow_latest, "offer": false,
+			"app_build": app_build})
 
 
 ## Goes back to following the default branch (#132). On an app whose own stream it is,
 ## that ends the choice of build: see _return_to_own_stream(). On a branch build it is a
 ## choice like any other, of the default branch's newest build, so it needs the catalog;
 ## without a build of that branch in it, nothing changes and this fails, saying why.
-func return_to_default() -> State:
+## [param app_build] is as for choose_build().
+func return_to_default(app_build := -1) -> State:
 	if _busy:
 		return state
 	if default_is_own_stream():
@@ -1082,7 +1093,7 @@ func return_to_default() -> State:
 	var build := default_build()
 	if build.is_empty():
 		return _fail(default_unavailable_reason())
-	return await choose_build(default_branch(), build, true)
+	return await choose_build(default_branch(), build, true, app_build)
 
 
 ## Ends the choice of build: from the next launch the app runs its own stream again.
@@ -1168,6 +1179,13 @@ func _settle_choice(serial: int, generation: int, choice: Dictionary, response: 
 		_clear_pending()
 		return _settle_problem(read)
 	if read.has("binary"):
+		# Installed only as the player confirmed it: a page that promised a content pack, an
+		# offer of one, or another app build never installs this one (#137).
+		if int(choice.get("app_build", -1)) != int(read["app_build"]):
+			_clear_pending()
+			return _finish(State.UNAVAILABLE,
+				tr("%s needs app build %d, and this is app build %d. Choose it again in Builds to switch to it.") % [
+					_describe_build(build, str(build.get("tag", ""))), int(read["app_build"]), BuildInfo.binary_version])
 		_take_app_switch(choice, read)
 		var outcome := await _apply_binary()
 		# A switch that went no further than the download, or the check of what was
@@ -1396,25 +1414,97 @@ func _take_app_switch(choice: Dictionary, read: Dictionary) -> void:
 ## left it. Nothing on an ordinary app update, whose stream's content only moves forward, nor
 ## for an Android app installed beside this one, which leaves this one as it is. Returns the
 ## files it removed, for _restore_files() should installing fail.
+##
+## Leaving for an app build of this app's own stream, a choice is also set aside, with the
+## staged update its record is fingerprinted against, and its pack kept on the device within
+## the player's limit: should that app build never go in, _recover_left_choice() puts them
+## back. Another app's, the player has left this one, and nothing comes back on returning.
 func _leave_for_app_build() -> Dictionary:
-	if _app_switch.is_empty() or (BuildInfo.is_android() and bool(_app_switch.get("other_app", false))):
+	var other_app := bool(_app_switch.get("other_app", false))
+	if _app_switch.is_empty() or (BuildInfo.is_android() and other_app):
 		return {}
+	var paths := _left_paths()
+	if not other_app and paths.size() == 2 and FileAccess.file_exists(paths[1]):
+		_keep_builds_left([_launch_record, _selection_record()], "")
+		for path: String in paths:
+			if FileAccess.file_exists(path):
+				DirAccess.copy_absolute(path, path + LEFT_SUFFIX + str(BuildInfo.binary_version))
 	var removed := {}
-	for path: String in [_build_info_constant("STATE_PATH"), _build_info_constant("SELECTION_PATH")]:
-		if path.is_empty() or not FileAccess.file_exists(path):
+	for path: String in paths:
+		if not FileAccess.file_exists(path):
 			continue
 		removed[path] = FileAccess.get_file_as_bytes(path)
 		DirAccess.remove_absolute(path)
 	return removed
 
 
-## Puts back the files _leave_for_app_build() removed, as they were.
-static func _restore_files(removed: Dictionary) -> void:
+## BuildInfo's staged update and choice records, [state, selection], or [] from a binary
+## without the constants for them.
+func _left_paths() -> Array:
+	var state_path := _build_info_constant("STATE_PATH")
+	var selection_path := _build_info_constant("SELECTION_PATH")
+	if state_path.is_empty() or selection_path.is_empty():
+		return []
+	return [state_path, selection_path]
+
+
+## Puts back the files _leave_for_app_build() removed, as they were, and drops what it set
+## aside: nothing was installed. Given nothing, as by a retry of Android's installer, whose
+## first try removed them, it leaves what that try set aside alone.
+func _restore_files(removed: Dictionary) -> void:
+	if removed.is_empty():
+		return
 	for path: String in removed:
 		var file := FileAccess.open(path, FileAccess.WRITE)
 		if file != null:
 			file.store_buffer(removed[path])
 			file.close()
+	for path: String in _left_paths():
+		var aside: String = path + LEFT_SUFFIX + str(BuildInfo.binary_version)
+		if FileAccess.file_exists(aside):
+			DirAccess.remove_absolute(aside)
+
+
+## Puts back a choice _leave_for_app_build() set aside for an app build of this app's own
+## stream that never went in (#137): the player declined Android's installer, Android refused
+## the app build, or the Windows swap failed once the game had closed. This launch ran without
+## it; it mounts from the next one, which the bar asks for. Dropped instead when another app
+## build set it aside (that one went in), when it is a day old or more, when a choice or a
+## staged update has been recorded since, or when its pack is gone: a launch sweeps the packs
+## of a player who keeps none. [param now] is for tests.
+func _recover_left_choice(now: int = -1) -> void:
+	var paths := _left_paths()
+	if paths.is_empty():
+		return
+	var asides: Array = []
+	for path: String in paths:
+		var dir := DirAccess.open(path.get_base_dir())
+		if dir == null:
+			continue
+		for name: String in dir.get_files():
+			if name.begins_with(path.get_file() + LEFT_SUFFIX):
+				asides.append(path.get_base_dir().path_join(name))
+	if asides.is_empty():
+		return
+	var own := LEFT_SUFFIX + str(BuildInfo.binary_version)
+	var selection_aside: String = paths[1] + own
+	var record: Variant = JSON.parse_string(FileAccess.get_file_as_string(selection_aside)) \
+			if FileAccess.file_exists(selection_aside) else null
+	var recoverable := record is Dictionary and record.get("pack_path") is String \
+			and FileAccess.file_exists(str(record["pack_path"])) \
+			and (now if now >= 0 else int(Time.get_unix_time_from_system())) \
+				- int(FileAccess.get_modified_time(selection_aside)) < LEFT_MAX_AGE \
+			and not FileAccess.file_exists(paths[0]) and not FileAccess.file_exists(paths[1])
+	if recoverable:
+		for path: String in paths:
+			if FileAccess.file_exists(path + own):
+				DirAccess.rename_absolute(path + own, path)
+		# Chosen again, so no longer among the builds kept.
+		_keep_builds_left([], str(record.get("tag", "")))
+		_choice_awaits_restart = true
+	for aside: String in asides:
+		if FileAccess.file_exists(aside):
+			DirAccess.remove_absolute(aside)
 
 
 ## The app build that [param parsed], a build's manifest, publishes for this platform, when

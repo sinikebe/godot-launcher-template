@@ -56,10 +56,17 @@ app build's own content without asking which app build it was made for. So
 `_leave_for_app_build()` removes `update_state.json` and `build_selection.json` just
 before the swap, the Windows helper or the Android installer, never earlier (not in
 the editor, not on a download that fails), and `_restore_files()` puts them back when
-the Linux swap fails or the Windows helper or the Android installer cannot be started.
-A player who declines Android's installer, or a Windows swap that fails once the game
-has closed, leaves them removed: the app then runs its own build, which is safe. An ordinary app update (`_app_switch` empty) and an Android app
-installed beside this one leave both alone. `_app_switch` must never outlive the
+the Linux swap fails or the Windows helper or the Android installer cannot be started
+(given nothing, as by a retry of the installer, it changes nothing). A player who
+declines Android's installer, or a Windows swap that fails once the game has closed,
+leaves them removed: the app then runs its own build, which is safe. For an app build
+of the app's own stream, a choice is first copied aside as
+`<file>.launcher-left-<binary_version>` with the state it is fingerprinted against, and
+its pack kept; `_recover_left_choice()` at `_ready()` renames them back only for this
+app build, within `LEFT_MAX_AGE`, with its pack there and neither file recorded since,
+and drops every aside otherwise. Another app's switch sets nothing aside: a return to
+this app must never bring back a choice made before it. An ordinary app update
+(`_app_switch` empty) and an Android app installed beside this one leave both alone. `_app_switch` must never outlive the
 pending app build: `_clear_pending()` and `_interpret_manifest()` reset it, so an
 ordinary update is never taken for a switch.
 
@@ -146,7 +153,11 @@ it promises a download, the confirm page reads the build's manifest through
 another app build gets a page whose only action opens its release page, unless
 `inspect_build()` answers `app_switch` (#137): then the page says which app build is
 installed, its size, that it is not pinned, and, for another branch's build, that it
-is another app with saves of its own. One the manifest otherwise rules out gets a page
+is another app with saves of its own. Its button passes that app build to
+`choose_build()`, and `_settle_choice()` installs an app build only when the choice
+names the same one: a choice without one (a page whose manifest could not be read,
+which promised a content pack; a followed branch's content offer) or with another ends
+on UNAVAILABLE, saying to choose it again, with nothing downloaded or dropped. One the manifest otherwise rules out gets a page
 with only Back, never a choose button. The
 confirm button stays disabled until the manifest has answered and the page has been
 up for `_confirm_delay_msec`, since the second click of a double-click on a row

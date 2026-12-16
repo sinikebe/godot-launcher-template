@@ -206,6 +206,13 @@ leads to that build's release:
   [The bar says "This game's folder cannot be written to"](#the-bar-says-this-games-folder-cannot-be-written-to)),
   or the swap could not replace the game's files. The dialog then says why.
 
+"… Choose it again in Builds to switch to it." means the switch did start, but
+the app build the build's manifest names is not the one the confirmation said
+it would install: the confirmation could not read the manifest, the manifest
+changed since, or the build came from the bar's offer of a followed branch.
+Nothing was downloaded or changed. Choosing the build again in **Builds** reads
+its manifest afresh and says what installing it involves.
+
 ### Android says "App not installed" after a switch to another build
 
 The build needs an older app build than the one installed, and Android refuses to
