@@ -50,6 +50,34 @@ with `unsafe_reason()` in `ci/package_app_build.py` and `ci/make_manifest.py`. L
 reads `OS.get_executable_path()` from /proc each time, so it is read once, before
 the first rename.
 
+**A switch to another build's app build leaves this app clean (#137).** The app
+build switched to runs its own build, and BuildInfo mounts a staged pack newer than an
+app build's own content without asking which app build it was made for. So
+`_leave_for_app_build()` removes `update_state.json` and `build_selection.json` just
+before the swap, the Windows helper or the Android installer, never earlier (not in
+the editor, not on a download that fails), and `_restore_files()` puts them back when
+the Linux swap fails or the Windows helper or the Android installer cannot be started
+(given nothing, as by a retry of the installer, it changes nothing). A player who
+declines Android's installer, or a Windows swap that fails once the game has closed,
+leaves them removed: the app then runs its own build, which is safe. For an app build
+of the app's own stream, a choice is first copied aside as
+`<file>.launcher-left-<binary_version>` with the state it is fingerprinted against, as
+one pair (a second leave that sets a choice aside drops the first), and its pack kept ahead of the running build;
+`_restore_files()` puts the kept list back as it was. `_recover_left_choice()` at
+`_ready()` renames them back only for this app build, within `LEFT_MAX_AGE`, with its
+pack there, the set-aside state matching the record's `default_state_sha256`, and
+neither file recorded since, and drops every aside otherwise. Whatever
+records or ends a choice, or stages an update (`_settle_choice`, `_keep_running_build`,
+`_return_to_own_stream`, `_apply_content`), calls `_drop_left_choice()`: a choice the
+player has moved on from must not come back. The one known way it can: an app build
+from before #121 (2.10.0) is installed, then this one again within `LEFT_MAX_AGE`:
+only this launcher drops the asides, and only BuildInfo from #121 on sweeps the pack.
+`choose_build()` and `return_to_default()` refuse once `_app_build_installed`. Another app's switch sets nothing aside: a return to
+this app must never bring back a choice made before it. An ordinary app update
+(`_app_switch` empty) and an Android app installed beside this one leave both alone. `_app_switch` must never outlive the
+pending app build: `_clear_pending()` and `_interpret_manifest()` reset it, so an
+ordinary update is never taken for a switch.
+
 **A staged pack at or below `base_content_version` is stale.** It was superseded
 by a binary update that carries its own, newer content. Mounting it rolls
 content backwards. Discard and sweep. The one exception is a build the tester
@@ -108,8 +136,9 @@ game's repository, so it is never trusted for where to fetch from: a build whose
 one tag segment and one file, with escapes decoded and no climbing out -- is
 left out by `_catalog_build()`, and `choose_build()` checks again whatever it is
 handed. Its manifest and pack are then fetched and verified exactly as an
-update's are, and a build for another `binary_version` is never switched to in
-the app.
+update's are, and a build for another `binary_version` is never switched to by
+its content pack: it is installed as its app build when `_app_build_entry()` allows
+(#137), and otherwise its release page is offered.
 
 **Only the player moves a chosen build backwards or sideways.** A pinned build's
 check reports PINNED and offers nothing; a build that follows its branch is
@@ -129,8 +158,16 @@ removes nothing before the next launch and can be undone until then, and its row
 wait `_confirm_delay_msec` once the page opens, as a confirm button does. Before
 it promises a download, the confirm page reads the build's manifest through
 `inspect_build()` (an untracked request that changes no state); a build made for
-another app build gets a page whose only action opens its release page, and one the
-manifest otherwise rules out a page with only Back, never a choose button. The
+another app build gets a page whose only action opens its release page, unless
+`inspect_build()` answers `app_switch` (#137): then the page says which app build is
+installed, its size, that it is not pinned, and, for another branch's build, that it
+is another app: on desktop one with saves of its own, on Android one installed beside
+this one, which the player opens. Its button passes that app build to
+`choose_build()`, and `_settle_choice()` installs an app build only when the choice
+names the same one: a choice without one (a page whose manifest could not be read,
+which promised a content pack; a followed branch's content offer) or with another ends
+on UNAVAILABLE, saying to choose it again, with nothing downloaded or dropped. One the manifest otherwise rules out gets a page
+with only Back, never a choose button. The
 confirm button stays disabled until the manifest has answered and the page has been
 up for `_confirm_delay_msec`, since the second click of a double-click on a row
 lands where that button is; `_on_overlay_primary()` ignores a disabled button. When
@@ -138,7 +175,8 @@ the answer turns the page into the release-page one, that page waits its own del
 (`_delay_confirm()`, with a token so the first timer cannot end it). The
 page warns when the build is older than the running one (saves it may not read) or
 older than `base_content_version` (no Builds button), and a return when the default
-build is older than the running one. Its state
+build is older than the running one. The saves warnings are left out for another
+app's build, whose saves are its own; the no-Builds-button one is not. Its state
 lives in `_builds_view`, so a language change or the manifest's answer says the
 same page again without fetching, and an answer for a page the player has left is
 dropped; `_builds_serial` keeps a catalog fetched for an earlier opening from

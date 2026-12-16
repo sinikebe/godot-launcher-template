@@ -763,11 +763,11 @@ job, so the button appears only on an app built with launcher 2.11.0 or later.
 After syncing the launcher, ship a `binary_version` bump; installations from
 before it keep working as they are, with no button.
 
-**What can be switched to:** any listed build for the same `binary_version` as
-the installed app, newer or older, on any branch. A build for another app build
-cannot be switched to in the app: the launcher says which app build it needs and
-offers that build's release page. On Android a branch's app is another app, and
-an older APK never installs over a newer one.
+**What can be switched to:** any listed build, newer or older, on any branch.
+One for the same `binary_version` as the installed app is switched to by its
+content pack. One for another app build brings that app build with it, on
+Windows, Linux and Android: see
+[A build that needs another app build](#a-build-that-needs-another-app-build).
 
 ### The catalog
 
@@ -835,8 +835,8 @@ backwards or sideways; only a tester's choice does.
 
 Before anything changes, the dialog reads the build's manifest and says how
 much will be downloaded. A build the manifest rules out (removed from the
-releases, no content pack for this platform, made for another app build) is not
-offered. For a build older than the one running, or than the one the app was
+releases, no content pack for this platform, made for another app build this app
+cannot install) is not offered. For a build older than the one running, or than the one the app was
 installed with, it says the build may not read saves a newer build made, and a
 return to a default build older than the one running says the same. Its button
 stays off for half a second once the page opens, so a double-click on a row
@@ -866,6 +866,92 @@ answers whether `res://` has the file.
 A chosen build must ship the main scene and every autoload script, and its pack
 must still match the size and checksum it was downloaded with. When it cannot be
 started, the app's own build runs instead and the launcher says why, once.
+
+### A build that needs another app build
+
+A build made for another `binary_version` runs only on its own app build. On
+Windows, Linux and Android the launcher installs that app build for it (#137):
+
+- **One confirmation.** The dialog says which app build the build needs and how
+  much it downloads. Confirmed, the switch downloads that app build from the
+  build's own release, checks it against the build's manifest (size and
+  SHA-256), and installs it as an app update does: on Windows and Linux it
+  replaces the installed app, with the files beside it, and the game restarts on
+  it; on Android it goes to the system installer. That app build carries the
+  build's own content, so it runs that build. A download that does not match is
+  never installed. It installs only the app build the dialog named: when the
+  dialog could not read the build's manifest, or the build's manifest names
+  another app build by the time the switch starts, the switch stops before
+  downloading anything and says to choose the build again. An offer of a
+  followed branch's content that turns out to need another app build stops the
+  same way.
+- **It is not pinned.** The app is then an ordinary install of that app build,
+  and its update checks offer the newest build of its own stream: for a build of
+  a branch, that branch's. To pin it, pin it in **Builds** again, which
+  downloads its content pack.
+- **A branch's build comes with the branch's app.** A
+  [branch build](#trying-a-change-on-a-device-before-it-ships) is an app of its
+  own. On Windows and Linux it keeps its own saves and settings; the release
+  app's stay on the device, and are there again when **Return to default build**
+  brings the release app back. On Android it is installed beside the release
+  app, which stays as it is: the player opens it to play that build. The dialog
+  says so before anything is downloaded.
+- **An older app build on Android** installs over the app only when its
+  `versionCode` is not lower than the installed one's. The template's pipeline
+  gives every build its `content_version` as its `versionCode`
+  (`ci/prepare_build.sh`), so with it Android refuses an older app build, and
+  the build can only be installed once the app is uninstalled, which deletes its
+  saves. A game whose pipeline gives every build the same `versionCode` is not
+  refused. The dialog warns when the build needs an older app build than this
+  app's. It cannot see what a branch's app has installed, and Android refuses
+  just the same to install an older app build over a branch's app installed
+  already with a newer one.
+- **What the app leaves.** Just before the new app build goes in (on Windows
+  before the game closes for the swap, on Android before the system installer
+  opens), the launcher drops the app's staged content update
+  (`user://update_state.json`) and its chosen build
+  (`user://build_selection.json`): the app build switched to runs its own build,
+  and a staged pack for this app build must never mount on another. Both are put
+  back when the Linux swap fails, or when the Windows helper or the Android
+  installer cannot be started. When the player declines Android's installer,
+  Android refuses the app build, or the Windows swap fails after the game has
+  closed, the app runs its own build at its next launch. For an app build of the
+  app's own stream, that launch puts the chosen build back, and the next update
+  check (at launch, with `check_on_launch`) asks for a restart to run it. Before
+  the install, the choice is copied beside its file
+  (`build_selection.json.launcher-left-<N>`, N being the app build left), with
+  the staged update it was recorded against (`update_state.json.launcher-left-<N>`),
+  and the two come back together; its pack is kept on the device within the
+  player's `kept_builds` limit, ahead of the build running now. A choice set
+  aside a day ago or more, one whose pack is gone, or one whose staged update
+  could not be set aside with it, is dropped instead. So is one the player
+  replaced or ended later in that session: a build of this app build chosen,
+  **Return to default build**, or a content update downloaded. Once that app
+  build is installed, its first launch (on Android, once the player opens it)
+  drops the choice too, if it was built with launcher 2.10.0 or later. An older one, which never cleans up chosen builds, leaves it,
+  and coming back to this app within the day then brings it back. A staged update's own pack
+  does not outlast the launch without it, so once the choice ends the next check
+  offers that update again; a staged update with no choice is not set aside, and
+  the next check offers it again too. A switch to another app, which keeps its
+  own saves, sets nothing aside, and an Android app installed beside this one
+  leaves both files as they are.
+- **Following a branch** that moves to another app build: the next check offers
+  it as an app update, *New build on <branch> available*, with **Update app**.
+  When it is another app, the bar asks first, saying so, even with no notes to
+  show.
+
+Each build in the catalog needs its own release with its app builds published,
+as the template's pipeline does: the switch reads them from
+`artifacts.binary.<platform>` in the build's manifest. A build whose manifest has
+none this app can install (none for this platform or processor, no checksum, or
+files the launcher refuses), and every build on macOS, the web and iOS, gets its
+release page instead, as before launcher 2.19.0.
+
+`switch_app_builds = false` in the config turns this off: the dialog then says
+which app build the build needs and offers its release page. **It needs a new app
+build.** An app built before launcher 2.19.0 has no such field to read, so it
+offers the release page, as before, even once a content update brings it this
+launcher's code. After syncing the launcher, ship a `binary_version` bump.
 
 ### Keeping builds on the device
 

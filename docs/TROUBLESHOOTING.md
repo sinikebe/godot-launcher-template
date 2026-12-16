@@ -191,9 +191,37 @@ for instance: it tries again each time it opens.
 ### The bar says "… needs app build N, and this is app build M."
 
 The build was made for another `binary_version`, and a content pack runs only on
-the app build it was made for. The button reads **Open releases page**, which
-leads to that build's release. On Android a branch's app is a separate app, and
-an older APK never installs over a newer one.
+the app build it was made for. On Windows, Linux and Android the launcher installs
+that app build for it ([A build that needs another app build](UPDATES.md#a-build-that-needs-another-app-build)),
+unless one of these holds, and then the button reads **Open releases page**, which
+leads to that build's release:
+
+- `switch_app_builds` is off in the config, or the installed app was built
+  before launcher 2.19.0.
+- The game runs on macOS, the web or iOS.
+- The build's manifest has no app build this app can install: none for this
+  platform, a Linux build for another processor, one without a checksum, or one
+  listing files the launcher refuses.
+- Installing it failed: the folder the game sits in cannot be written to (see
+  [The bar says "This game's folder cannot be written to"](#the-bar-says-this-games-folder-cannot-be-written-to)),
+  or the swap could not replace the game's files. The dialog then says why.
+
+"… Choose it again in Builds to switch to it." means the switch did start, but
+the app build the build's manifest names is not the one the confirmation said
+it would install: the confirmation could not read the manifest, the manifest
+changed since, or the build came from the bar's offer of a followed branch.
+Nothing was downloaded or changed. Choosing the build again in **Builds** reads
+its manifest afresh and says what installing it involves.
+
+### Android says "App not installed" after a switch to another build
+
+The build needs an older app build than the one installed, and Android refuses to
+install an app over one with a higher `versionCode`. The template's pipeline gives
+every build its `content_version` as its `versionCode`, so an older app build is
+always refused unless the game's pipeline gives every build the same one. The
+build can then only be installed once the app is uninstalled, which deletes its
+saves. A branch's app is a separate app and installs beside the release app, but
+the same holds when that branch's app is installed already with a newer build.
 
 ### The bar says "… has been removed from the releases."
 

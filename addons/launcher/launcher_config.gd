@@ -126,6 +126,14 @@ var background_stretch: int = 3
 ## Needs an app built with launcher 2.17.0 or later: an older one removes them at launch.
 @export_range(0, 10) var kept_builds: int = 1
 
+## When a build chosen in Builds, or the newest one on the branch a chosen build follows,
+## needs another app build: download that app build, check it and install it, as an app
+## update does, on Windows, Linux and Android (#137). The app then runs that build, as an
+## ordinary install of its app build. Off, the launcher says which app build is needed
+## and offers its release page instead, as before launcher 2.19.0. Needs an app built with
+## launcher 2.19.0 or later: an older one cannot read this field, and offers the release page.
+@export var switch_app_builds: bool = true
+
 # ---------------------------------------------------------------------------
 @export_group("Theme")
 

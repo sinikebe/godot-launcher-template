@@ -76,6 +76,7 @@ func _initialize() -> void:
 	_test_catalog_answers()
 	_test_app_build_install()
 	await _test_app_build_apply()
+	await _test_app_build_switch()
 	# The launcher scene needs the tree, which root enters only once _initialize() has
 	# returned: nothing added to it before then is made ready.
 	await process_frame
@@ -2206,25 +2207,25 @@ func _test_catalog_answers() -> void:
 	var build: Dictionary = _us._catalog_build(_json(_cat_build("x1", 7)), DOWNLOADS)
 	var manifest := _build_manifest(7, _bi.binary_version, "ab".repeat(32))
 	eq(_us._inspected(build, _ok(manifest)), {"ok": true, "refused": false, "size": 10, "on_device": false,
-		"app_build": _bi.binary_version, "error": ""}, "inspect: its pack's size, for this app build")
+		"app_build": _bi.binary_version, "app_switch": false, "error": ""}, "inspect: its pack's size, for this app build")
 	var other := _build_manifest(7, _bi.binary_version + 1, "ab".repeat(32))
 	_us.manual_download_needed = false
 	_us._manual_download_url = ""
 	eq(_us._inspected(build, _ok(other)), {"ok": true, "refused": false, "size": 0, "on_device": false,
-		"app_build": _bi.binary_version + 1, "error": ""},
+		"app_build": _bi.binary_version + 1, "app_switch": false, "error": ""},
 		"inspect: a build for another app build says which")
 	eq([_us.manual_download_needed, _us._manual_download_url], [false, ""], "inspect: and changes nothing")
 	eq(_us._inspected(build, _http_error(404)), {"ok": false, "refused": true, "size": 0, "on_device": false, "app_build": 0,
-		"error": "v1.7 (build 7) has been removed from the releases."}, "inspect: a removed build is refused")
+		"app_switch": false, "error": "v1.7 (build 7) has been removed from the releases."}, "inspect: a removed build is refused")
 	eq(_us._inspected(build, _ok("{")), {"ok": false, "refused": true, "size": 0, "on_device": false, "app_build": 0,
-		"error": "The update manifest is malformed."},
+		"app_switch": false, "error": "The update manifest is malformed."},
 		"inspect: so is a manifest that cannot be read")
 	var no_pack := _build_manifest(7, _bi.binary_version, "ab".repeat(32))
 	(no_pack["artifacts"] as Dictionary)["content"] = {}
 	eq([_us._inspected(build, _ok(no_pack))["refused"], _us._inspected(build, _ok(_build_manifest(7, _bi.binary_version, "")))["refused"]],
 		[true, true], "inspect: and one with no pack for this platform, or no checksum")
 	eq(_us._inspected(build, _http_error(503)), {"ok": false, "refused": false, "size": 0, "on_device": false, "app_build": 0,
-		"error": "The server answered with HTTP 503."}, "inspect: a transfer that failed is not")
+		"app_switch": false, "error": "The server answered with HTTP 503."}, "inspect: a transfer that failed is not")
 	# The release page is the release the manifest is in, whatever the entry's tag says.
 	var odd: Dictionary = _us._catalog_build(_json({"tag": "..", "manifest_url": DOWNLOADS + "x1/manifest.json",
 		"content_version": 7}), DOWNLOADS)
@@ -3296,11 +3297,30 @@ func _test_builds_dialog() -> void:
 	eq([launcher._overlay_title.text, launcher._overlay_primary.text], ["Another app build needed", "Open release page"],
 		"dialog: a build for another app build is not offered, but its release page is")
 	check(launcher._overlay_body.text.begins_with("v1.8 (build 8) needs app build %d" % (_bi.binary_version + 1)), "dialog: and says why")
+	# Unless this app can install that app build (#137): then it is one confirmation away.
+	inspection["result"] = {"ok": true, "size": 4096, "app_build": _bi.binary_version + 1, "app_switch": true, "error": ""}
+	launcher._go_builds({"page": "confirm", "kind": "pin", "branch": "feature/a", "build": _us.catalog_branches[1]["builds"][0], "row": "tag-a2"})
+	eq([launcher._overlay_title.text, launcher._overlay_primary.text], ["Switch to v1.8 (build 8)?", "Switch"],
+		"dialog: a build whose app build this app can install is offered")
+	check(launcher._overlay_body.text.contains(("It needs app build %d, and this is app build %d. The app, 4.0 KB, is downloaded and "
+		+ "checked, then it replaces this one and the game restarts on it.") % [_bi.binary_version + 1, _bi.binary_version]),
+		"dialog: it says the app build is downloaded and replaces this one: " + launcher._overlay_body.text)
+	check(launcher._overlay_body.text.contains("It is not pinned"), "dialog: and that it is not pinned, but updates as its app does")
+	check(launcher._overlay_body.text.contains("It is the feature/a app, which keeps its own saves and settings."),
+		"dialog: and that a branch's app keeps saves of its own")
+	check(not launcher._overlay_body.text.contains("Your saves are not touched."), "dialog: (which is what it says of saves)")
+	eq(launcher._overlay_action.get_bound_arguments().back(), _bi.binary_version + 1,
+		"dialog: its Switch installs the app build it names, and no other")
+	var v5: Dictionary = _us.catalog_branches[0]["builds"][1]
+	launcher._go_builds({"page": "confirm", "kind": "pin", "branch": "main", "build": v5, "row": str(v5["tag"])})
+	check(launcher._overlay_body.text.contains("then it replaces this one") and not launcher._overlay_body.text.contains("keeps its own saves"),
+		"dialog: a build of the app's own stream comes with this app")
 	inspection["result"] = {"ok": false, "size": 0, "app_build": 0, "error": "The connection timed out."}
 	launcher._go_builds({"page": "confirm", "kind": "pin", "branch": "feature/a", "build": _us.catalog_branches[1]["builds"][0], "row": "tag-a2"})
 	check(launcher._overlay_body.text.contains("This build could not be checked: The connection timed out."),
 		"dialog: a manifest that could not be read is said")
 	eq(launcher._overlay_primary.text, "Switch", "dialog: and the switch, which reads it again, is still offered")
+	eq(launcher._overlay_action.get_bound_arguments().back(), -1, "dialog: (and installs no app build, unsaid)")
 	launcher._go_builds({"page": "confirm", "kind": "pin", "branch": "feature/a", "build": _us.catalog_branches[1]["builds"][0], "row": "tag-a2", "inspect": {}})
 	check(launcher._overlay_body.text.contains("Checking this build…"), "dialog: while it is read")
 	check(launcher._overlay_primary.disabled, "dialog: and it cannot be confirmed until it is")
@@ -3314,6 +3334,32 @@ func _test_builds_dialog() -> void:
 	launcher._on_overlay_primary()
 	eq([launcher._overlay_title.text, launcher.get_viewport().gui_get_focus_owner()], ["feature/a", launcher._overlay_list.get_child(1)],
 		"dialog: its Back goes back to the build's row")
+
+	# A followed branch's new app build, another app's, is never installed unsaid (#137), even
+	# with no notes to read.
+	launcher._hide_overlay()
+	var quiet := _build_manifest(9, _bi.binary_version + 1, "ab".repeat(32))
+	quiet["changelog"] = []
+	var exe_name := "game." + Engine.get_architecture_name()
+	(quiet["artifacts"] as Dictionary)["binary"] = {_bi.platform_key(): {"file": exe_name, "url": DOWNLOADS + "tag-a9/" + exe_name,
+		"sha256": "ef".repeat(32), "size": 3072, "files": []}}
+	var quiet_serial := _start_check()
+	_us._settle_chosen_offer(quiet_serial, {"branch": "feature/a", "build": _us._catalog_build(_json(_cat_build("tag-a9", 9)), DOWNLOADS),
+		"follow": true, "offer": true}, _ok(quiet))
+	eq(_us.state, _us.State.BINARY_READY, "(setup) another app's build offered")
+	await launcher._prompt_update()
+	eq([launcher._overlay_open, launcher._overlay_title.text, launcher._overlay_primary.text], [true, "What's new in v1.9", "Update now"],
+		"prompt: another app's build is asked about, with no notes")
+	check(launcher._overlay_body.text.begins_with("Build on feature/a · 3.0 KB\n\nIt is the feature/a app, which keeps its own saves"),
+		"prompt: and says whose app it is: " + launcher._overlay_body.text)
+	eq(launcher._install_handoff_text(true), "Confirm the install in the system installer. It installs the feature/a app beside this one: "
+		+ "open it once the install finishes to play that build.", "handoff: on Android, another app is opened by the player")
+	check(launcher._install_handoff_text(false).begins_with("Confirm the update in the system installer."),
+		"handoff: elsewhere it replaces this one")
+	launcher._hide_overlay()
+	_us._clear_pending()
+	check(launcher._install_handoff_text(true).begins_with("Confirm the update in the system installer."), "handoff: an update reopens the game")
+	_us._finish(_us.State.IDLE, "")
 
 	# The answer arriving later: a button that would now open a browser hands focus to Back.
 	launcher._inspector = func(_build: Dictionary) -> Dictionary:
@@ -4047,3 +4093,311 @@ func _test_app_build_apply() -> void:
 	_us.state = _us.State.IDLE
 	_us.last_error = ""
 	_wipe_staging()
+
+
+## A build that needs another app build (#137): read from its manifest, offered as an app
+## update is, and taken up once what this app staged and chose is dropped, which is put back
+## should installing fail.
+## A switch to an app build of this app's own stream sets the choice aside, and should that
+## app build never go in, the next launch puts it back (#137).
+func _test_left_choice(build: Dictionary, base: Dictionary, offered: Dictionary) -> void:
+	var config: LauncherConfig = _bi.config
+	var saved_kept := config.kept_builds
+	config.kept_builds = 2
+	var selection_path: String = _us._build_info_constant("SELECTION_PATH")
+	var own := "." + "launcher-left-%d" % _bi.binary_version
+	var other_own := "." + "launcher-left-%d" % (_bi.binary_version + 1)
+	var own_stream := offered.duplicate()
+	own_stream["branch"] = _us.own_stream_branch()
+	var leave := func() -> Dictionary:
+		_wipe_chosen()
+		_bi.clear_state()
+		var chosen := _make_chosen("left")
+		_bi.write_state({"content_version": 99, "pack_path": "user://content/content-99.pck", "size": 1, "sha256": ""})
+		_bi.write_selection(chosen)
+		_us._clear_pending()
+		_us._settle_chosen_offer(_start_check(), own_stream, _ok(base))
+		return _us._leave_for_app_build()
+
+	var left: Dictionary = leave.call()
+	var state_bytes: PackedByteArray = left.get(_bi.STATE_PATH, PackedByteArray())
+	var selection_bytes: PackedByteArray = left.get(selection_path, PackedByteArray())
+	eq([_us.pending_app_switch().get("other_app"), left.size()], [false, 2], "(setup) leaving for this app's own app build")
+	eq([_read_bytes(_bi.STATE_PATH + own), _read_bytes(selection_path + own)], [state_bytes, selection_bytes],
+		"left choice: set aside, with the staged update its record is fingerprinted against")
+	eq(_kept_tags(), ["tag-left"], "left choice: its pack is kept on the device")
+	_us._restore_files({})
+	check(FileAccess.file_exists(selection_path + own), "left choice: a retry of the installer leaves what the first try set aside")
+	_us._restore_files(left)
+	eq([_read_bytes(_bi.STATE_PATH), _read_bytes(selection_path), FileAccess.file_exists(_bi.STATE_PATH + own),
+		FileAccess.file_exists(selection_path + own)], [state_bytes, selection_bytes, false, false],
+		"left choice: put back at once should installing fail to start, and nothing left aside")
+	eq(_kept_tags(), [], "left choice: and the kept builds as they were")
+
+	# With a limit of one, the build that would come back is the one kept, not the one running.
+	config.kept_builds = 1
+	var saved_launch: Dictionary = _us._launch_record
+	_wipe_chosen()
+	_us._launch_record = _make_chosen("running")
+	leave.call()
+	eq(_kept_tags(), ["tag-left"], "left choice: kept before the build running, within a limit of one")
+	_us._launch_record = saved_launch
+	config.kept_builds = 2
+
+	# Two leaves in one session leave one pair: the second choice, with no staged update.
+	leave.call()
+	_make_chosen("second")
+	_bi.write_selection(_make_chosen("second"))
+	_us._settle_chosen_offer(_start_check(), own_stream, _ok(base))
+	_us._leave_for_app_build()
+	eq([str((JSON.parse_string(_read_bytes(selection_path + own).get_string_from_utf8()) as Dictionary).get("tag")),
+		FileAccess.file_exists(_bi.STATE_PATH + own)], ["tag-second", false],
+		"left choice: a second leave sets aside its own pair, not half of the first")
+
+	# A choice recorded or ended since is the player's: nothing left before comes back.
+	var since := {
+		"a return to the app's own stream": func() -> void:
+			_bi.selected_tag = "tag-left"
+			_us._return_to_own_stream()
+			_bi.selected_tag = "",
+		"the running build chosen again": func() -> void:
+			_us._launch_record = _make_chosen("running")
+			_us._keep_running_build("main", false)
+			_us._launch_record = saved_launch,
+		"another build chosen": func() -> void:
+			var third := _make_chosen("third")
+			var c := {"branch": "feature/third", "build": _us._catalog_build(_json(_cat_build("tag-third", 5)), DOWNLOADS),
+				"follow": false, "offer": false}
+			_us._check_serial += 1
+			_us._busy = true
+			_us._switching = true
+			_us._pending_choice = c
+			_us.pending_kind = "chosen"
+			_us._set_state(_us.State.CHECKING)
+			eq(_us._settle_choice(_us._check_serial, _us._generation, c,
+				_ok(_build_manifest(5, _bi.binary_version, third["sha256"], int(third["size"])))), _us.State.RESTART_REQUIRED,
+				"(setup) another build chosen, from its pack on the device"),
+	}
+	for what: String in since:
+		leave.call()
+		(since[what] as Callable).call()
+		eq(_us._left_asides(), [], "left choice: dropped by %s" % what)
+		var chosen_now := _read_bytes(selection_path)
+		_us._choice_awaits_restart = false
+		_us._recover_left_choice()
+		eq([_read_bytes(selection_path), _us._choice_awaits_restart], [chosen_now, false],
+			"left choice: and not put back after %s" % what)
+	_us._clear_pending()
+	_us._finish(_us.State.IDLE, "")
+
+	# The app build never went in: the next launch, run without a choice, puts it back.
+	leave.call()
+	_us._choice_awaits_restart = false
+	_us._recover_left_choice()
+	eq([_read_bytes(_bi.STATE_PATH), _read_bytes(selection_path), _us._choice_awaits_restart, _us.pending_switch()],
+		[state_bytes, selection_bytes, true, "switch"], "left choice: put back at the next launch, which asks for a restart")
+	check(not FileAccess.file_exists(_bi.STATE_PATH + own) and not FileAccess.file_exists(selection_path + own),
+		"left choice: (nothing left aside)")
+	eq(_kept_tags(), [], "left choice: chosen again, no longer kept")
+	var restored: Dictionary = _bi.read_selection()
+	eq([str(restored.get("default_state_sha256")) == _bi._default_state_digest(), _bi._selection_problem(restored)], [true, ""],
+		"left choice: a record the next launch mounts")
+	_us._choice_awaits_restart = false
+
+	# What rules it out: the asides are dropped, and nothing is put back.
+	var dropped := {
+		"another app build set it aside, so that one went in": func() -> void:
+			for path: String in [_bi.STATE_PATH, selection_path]:
+				DirAccess.rename_absolute(path + own, path + other_own),
+		"a choice was made since": func() -> void: _write_text(selection_path, "{}"),
+		"an update was staged since": func() -> void: _write_text(_bi.STATE_PATH, "{}"),
+		"its pack is gone": func() -> void: _wipe_chosen(),
+		"its staged update was not set aside with it": func() -> void:
+			DirAccess.remove_absolute(_bi.STATE_PATH + own),
+		"it is a day old": func() -> void: pass,
+	}
+	for what: String in dropped:
+		leave.call()
+		(dropped[what] as Callable).call()
+		var before := [_read_bytes(_bi.STATE_PATH), _read_bytes(selection_path)]
+		_us._choice_awaits_restart = false
+		var now := int(Time.get_unix_time_from_system())
+		_us._recover_left_choice(now + _us.LEFT_MAX_AGE if what == "it is a day old" else now)
+		eq([_read_bytes(_bi.STATE_PATH), _read_bytes(selection_path), _us._choice_awaits_restart], before + [false],
+			"left choice: not put back when %s" % what)
+		var lingering := []
+		for path: String in [_bi.STATE_PATH, selection_path]:
+			for suffix: String in [own, other_own]:
+				if FileAccess.file_exists(path + suffix):
+					lingering.append((path + suffix).get_file())
+		eq(lingering, [], "left choice: and dropped, when %s" % what)
+
+	# Another app's: the player has left this one, and nothing comes back on returning.
+	_wipe_chosen()
+	_bi.clear_state()
+	var chosen := _make_chosen("other")
+	_bi.write_selection(chosen)
+	_us._clear_pending()
+	_us._settle_chosen_offer(_start_check(), offered, _ok(base))
+	left = _us._leave_for_app_build()
+	eq([_us.pending_app_switch().get("other_app"), left.keys(), FileAccess.file_exists(selection_path + own)],
+		[true, [selection_path], false], "left choice: none for another app's app build")
+	_us._clear_pending()
+	_wipe_chosen()
+	_bi.clear_state()
+	config.kept_builds = saved_kept
+
+
+func _test_app_build_switch() -> void:
+	var config: LauncherConfig = _bi.config
+	var saved := [config.update_repo, config.build_catalog_url, config.switch_app_builds]
+	config.update_repo = REPO
+	config.build_catalog_url = "https://example.invalid/catalog.json"
+	_wipe_chosen()
+	_bi.clear_state()
+	var platform: String = _bi.platform_key()
+	var other: int = _bi.binary_version + 1
+	var exe := "another app build".to_utf8_buffer()
+	var file := "game." + Engine.get_architecture_name()
+	var entry := {"file": file, "url": DOWNLOADS + "tag-b/" + file, "sha256": _sha_of(exe), "size": exe.size(), "files": []}
+	var base := _build_manifest(4, other, "ab".repeat(32))
+	(base["artifacts"] as Dictionary)["binary"] = {platform: entry}
+	var build: Dictionary = _us._catalog_build(_json(_cat_build("tag-b", 4)), DOWNLOADS)
+
+	check(_us.switches_app_builds(), "app switch: on by default, on Linux")
+	eq([_us.is_other_app("main"), _us.is_other_app("feature/a")], [false, true],
+		"app switch: a branch's build comes with another app; the app's own stream's with this one")
+
+	var read: Dictionary = _us._read_chosen_manifest(build, _ok(base))
+	eq([str((read.get("binary", {}) as Dictionary).get("url")), read.get("app_build"), read.get("version_name"), read.has("state")],
+		[entry["url"], other, "1.4", false],
+		"app switch: the build's own app build for this platform is taken up")
+	eq(_us._inspected(build, _ok(base)), {"ok": true, "refused": false, "size": exe.size(), "on_device": false,
+		"app_build": other, "app_switch": true, "error": ""}, "app switch: the confirmation reads what it downloads")
+	var packaged := base.duplicate(true)
+	packaged["artifacts"]["binary"][platform]["package"] = {"file": "game-linux.zip", "url": DOWNLOADS + "tag-b/game-linux.zip",
+		"sha256": "cd".repeat(32), "size": 12345}
+	eq(_us._inspected(build, _ok(packaged))["size"], 12345, "app switch: its package's size, when it has one")
+
+	# What rules it out leads to the build's release page, as before #137.
+	var ruled_out := {
+		"switching turned off": func(_m: Dictionary) -> void: config.switch_app_builds = false,
+		"a build for another processor": func(m: Dictionary) -> void: m["artifacts"]["binary"][platform]["file"] = "game.other",
+		"no checksum": func(m: Dictionary) -> void: m["artifacts"]["binary"][platform]["sha256"] = "",
+		"files it cannot install": func(m: Dictionary) -> void: m["artifacts"]["binary"][platform]["files"] = [
+			{"path": "../x.so", "size": 1, "sha256": "a".repeat(64)}],
+		"no app build for this platform": func(m: Dictionary) -> void: m["artifacts"]["binary"] = {},
+	}
+	for what: String in ruled_out:
+		var m := base.duplicate(true)
+		(ruled_out[what] as Callable).call(m)
+		read = _us._read_chosen_manifest(build, _ok(m))
+		eq([read.get("state"), read.get("release_page"), read.has("binary")],
+			[_us.State.UNAVAILABLE, "https://github.com/owner/game/releases/tag/tag-b", false],
+			"app switch: %s leads to the release page" % what)
+		eq(_us._inspected(build, _ok(m))["app_switch"], false, "app switch: %s is no switch in the confirmation" % what)
+		config.switch_app_builds = true
+
+	# A followed branch that moves to another app build: offered as an app update is.
+	var offered := {"branch": "feature/a", "build": build, "follow": true, "offer": true}
+	var serial := _start_check()
+	eq(_us._settle_chosen_offer(serial, offered, _ok(base)), _us.State.BINARY_READY, "app switch: a followed branch's new app build is offered")
+	eq([_us.pending_kind, _us.pending_version, _us.pending_branch(), _us.pending_download_size()], ["binary", other, "feature/a", exe.size()],
+		"app switch: as that app build, on its branch")
+	eq(_us.pending_app_switch(), {"branch": "feature/a", "tag": "tag-b", "version_name": "1.4", "other_app": true},
+		"app switch: whose app build it is, and that it is another app")
+	eq(_us.status_text(), "New build on feature/a available (v1.4).", "app switch: the bar names the branch")
+	eq(_us._manual_download_url, "https://github.com/owner/game/releases/tag/tag-b", "app switch: should installing fail, its release page")
+	check(not _us._busy, "app switch: the check is over")
+	_us._clear_pending()
+	eq(_us.pending_app_switch(), {}, "app switch: nothing once nothing is pending")
+
+	# What this app staged and chose is dropped before another build's app build goes in.
+	var selection_path: String = _us._build_info_constant("SELECTION_PATH")
+	_bi.write_state({"content_version": 99, "pack_path": "user://content/content-99.pck", "size": 1, "sha256": ""})
+	var record := FileAccess.open(selection_path, FileAccess.WRITE)
+	record.store_string("{\"tag\": \"tag-a\"}")
+	record.close()
+	var state_bytes := _read_bytes(_bi.STATE_PATH)
+	var selection_bytes := _read_bytes(selection_path)
+	_us.pending_kind = "binary"
+	eq(_us._leave_for_app_build(), {}, "leaving: an ordinary app update drops nothing")
+	check(FileAccess.file_exists(_bi.STATE_PATH) and FileAccess.file_exists(selection_path), "leaving: (both kept)")
+	serial = _start_check()
+	_us._settle_chosen_offer(serial, offered, _ok(base))
+	var left: Dictionary = _us._leave_for_app_build()
+	eq(left.keys(), [_bi.STATE_PATH, selection_path], "leaving: a switch drops the staged update and the choice")
+	check(not FileAccess.file_exists(_bi.STATE_PATH) and not FileAccess.file_exists(selection_path), "leaving: (both gone)")
+	_us._restore_files(left)
+	eq([_read_bytes(_bi.STATE_PATH), _read_bytes(selection_path)], [state_bytes, selection_bytes],
+		"leaving: and puts them back as they were, should installing fail")
+	# An ordinary check is never taken for a switch.
+	_us.manifest = {"schema": 1, "binary_version": other, "content_version": 1, "version_name": "2.0",
+		"artifacts": {"binary": {platform: entry}}}
+	eq(_us._interpret_manifest(), _us.State.BINARY_READY, "(setup) an ordinary app update")
+	eq([_us.pending_app_switch(), _us.status_text()], [{}, "New app version available (v2.0)."],
+		"app switch: a later check's app update is the app's own")
+	_us._clear_pending()
+
+	# Chosen in Builds: switched to as an app update; from the editor it stops before
+	# installing, having dropped nothing.
+	DirAccess.make_dir_recursive_absolute(_bi.STAGING_DIR)
+	var staged := FileAccess.open(_bi.STAGING_DIR.path_join("update-%d.x86_64" % other), FileAccess.WRITE)
+	staged.store_buffer(exe)
+	staged.close()
+	var begin := func(c: Dictionary) -> int:
+		_us._check_serial += 1
+		_us._busy = true
+		_us._switching = true
+		_us._pending_choice = c
+		_us.pending_kind = "chosen"
+		_us._set_state(_us.State.CHECKING)
+		return _us._check_serial
+	# Only the app build the player was told the switch installs (#137): none from a page that
+	# promised a content pack (its manifest could not be read then), or from an offer of one.
+	var unconfirmed := {
+		"no app build confirmed": {"branch": "main", "build": build, "follow": false, "offer": false},
+		"another app build confirmed": {"branch": "main", "build": build, "follow": false, "offer": false, "app_build": other + 1},
+		"a content offer": {"branch": "main", "build": build, "follow": true, "offer": true},
+	}
+	for what: String in unconfirmed:
+		var c: Dictionary = unconfirmed[what]
+		var refused: int = await _us._settle_choice(begin.call(c), _us._generation, c, _ok(base))
+		eq([refused, _us.pending_kind, _us._switching, _us._busy, _us.pending_app_switch()],
+			[_us.State.UNAVAILABLE, "", false, false, {}], "app switch: %s installs nothing" % what)
+		eq(_us.last_error, "v1.4 (build 4) needs app build %d, and this is app build %d. Choose it again in Builds to switch to it." % [
+			other, _bi.binary_version], "app switch: %s says to choose it again" % what)
+	eq([_read_bytes(_bi.STATE_PATH), _read_bytes(selection_path)], [state_bytes, selection_bytes],
+		"app switch: nor drops anything")
+	check(not FileAccess.file_exists(_bi.STAGING_DIR.path_join("update-%d.x86_64.part" % other)), "app switch: (nor downloads)")
+	eq(_us.choose_build.get_argument_count(), 4, "app switch: choose_build() takes the confirmed app build")
+	_us._app_build_installed = true
+	eq([_us.choose_build("main", build, false, other), _us.last_error], [_us.State.UNAVAILABLE,
+		"The new app build is installed. Start the game again to run it."], "app switch: none once an app build is in place")
+	_bi.selected_tag = "tag-x"
+	eq([_us.return_to_default(), _us.pending_switch()], [_us.State.UNAVAILABLE, ""], "app switch: nor a return")
+	_bi.selected_tag = ""
+	_us._app_build_installed = false
+
+	var choice := {"branch": "main", "build": build, "follow": false, "offer": false, "app_build": other}
+	serial = begin.call(choice)
+	var outcome: int = await _us._settle_choice(serial, _us._generation, choice, _ok(base))
+	eq(outcome, _us.State.UNAVAILABLE, "app switch from the editor: stops before installing")
+	check(_us.last_error.contains("update-%d.x86_64" % other), "app switch: the verified download is used: " + _us.last_error)
+	eq([_us.pending_kind, _us._switching, _us._busy, _us.pending_app_switch()], ["", false, false, {}],
+		"app switch: one that went no further leaves nothing pending")
+	eq([_read_bytes(_bi.STATE_PATH), _read_bytes(selection_path)], [state_bytes, selection_bytes],
+		"app switch: nor drops anything, as nothing was installed")
+
+	await _test_left_choice(build, base, offered)
+
+	config.update_repo = saved[0]
+	config.build_catalog_url = saved[1]
+	config.switch_app_builds = saved[2]
+	_us._manual_download_url = ""
+	_us.manual_download_needed = false
+	_us.manifest = {}
+	_bi.clear_state()
+	_wipe_chosen()
+	_wipe_staging()
+	_us._finish(_us.State.IDLE, "")
