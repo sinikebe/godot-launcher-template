@@ -53,12 +53,13 @@ func _run() -> void:
 	launcher.call("_refresh_update_ui")
 
 	# A dialog with more text than fits, and a list and the widest buttons, as the Builds
-	# dialog has: a row of two lines, and a line between rows, as its branches have.
+	# dialog has: a row of two lines with a button beside it, and a line between rows, as its
+	# branches have.
 	var body := "\n".join(range(60).map(func(i: int) -> String: return "Line %d of a long dialog." % (i + 1)))
 	launcher.call("_show_overlay", "A long dialog", body, "Close", Callable(launcher, "_hide_overlay"),
 		"Return to default build", Callable())
-	launcher.call("_fill_overlay_list", [{"id": "a", "text": "A row\nwith a second line"}, {"divider": true},
-		{"id": "b", "text": "Another row"}])
+	launcher.call("_fill_overlay_list", [{"id": "a", "text": "A row\nwith a second line",
+		"aside": {"id": "a-install", "text": "Install latest"}}, {"divider": true}, {"id": "b", "text": "Another row"}])
 	await create_timer(DIALOG_OPENING_MSEC / 1000.0, true, false, true).timeout
 	var view := Rect2(Vector2.ZERO, launcher.get_viewport().get_visible_rect().size)
 	var scroll: Control = launcher.get("_overlay_scroll")

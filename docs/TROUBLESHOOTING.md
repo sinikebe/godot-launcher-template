@@ -272,6 +272,23 @@ read: write it as `2026-12-15T15:35:00Z`, or `2026-12-15`. A title is shown
 only when `titles` is beside `branches` at the top of the catalog, and is text
 other than the branch's name.
 
+### There is no Install latest button beside the branches
+
+**Install latest** shows only on an app built with launcher 2.21.0 or later, with
+`builds_install_latest` on (see
+[Installing a branch's latest build](UPDATES.md#installing-a-branchs-latest-build)).
+An older app shows the rows alone until a `binary_version` bump reaches it. A
+button that reads *Latest running*, *After restart*, *Restart first* or
+*Downloading…* cannot be pressed; see
+[Installing a branch's latest build](UPDATES.md#installing-a-branchs-latest-build)
+for what each means. *Restart first* clears once the game restarts.
+
+On the app's own stream the page says *Nothing to install* when the update check
+offers nothing newer, and *Update check failed* with the reason, and **Try
+again**, when it could not check. When the list names a newer build there, it is one the
+stream's releases do not offer as an update, such as a prerelease of the
+default branch.
+
 ### The launcher says "Chosen build not started"
 
 The build chosen in **Builds** could not be mounted, so the app's own build runs,

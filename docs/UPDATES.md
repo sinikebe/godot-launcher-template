@@ -868,6 +868,57 @@ screen's dialog has a `%DialogDivider`, as the launcher's own does
   this launcher's code. Titles need no new app build. After syncing the
   launcher, ship a `binary_version` bump.
 
+### Installing a branch's latest build
+
+A tester mostly wants a branch's newest build. **Install latest**, beside each
+branch, installs it without opening the branch (#143):
+
+- **It asks first**, on the page **Follow the latest** opens, *Install the
+  latest on …?*: what is downloaded, read from the build's manifest, a warning
+  for a build older than the one running, and the app build it needs. **Back**
+  returns to the list, on the button.
+- **It follows the branch**, as **Follow the latest** does, rather than pinning
+  the build: later update checks offer each newer build there. On a branch
+  already followed, it installs the newer build there now, rather than waiting
+  for the next check. It switches as choosing any build does, with the same
+  checks, a build kept on the device used rather than downloaded again, and the
+  restart prompt.
+- **On the app's own stream, with nothing chosen,** it is the usual update. The
+  page runs an update check first, waits for one under way, or takes the offer
+  the bar has already, and says what it found: a content update and its size,
+  or an app build, its size, and that it replaces this app or goes to Android's
+  installer. Its notes are in **What's new**. **Install** downloads that update,
+  at the version the page named, and no other. A check that offers nothing says
+  so, and when the list names a newer build than the check offers, a
+  prerelease say, that it is not offered to this app as an update yet. A check
+  that fails says why, with **Try again**. Where the app build must come from
+  the release page, the page offers it. A download under way is not stopped to
+  check until the player says so.
+- **On the app's own stream, with a build chosen,** it ends the choice, as
+  **Return to default build** does on a release app: the game restarts on its
+  own stream, whose update checks then offer what is newer. With a switch chosen
+  for the next launch but nothing chosen running, it drops that switch, and when
+  the stream's check then offers an update, opens that update's page. With an
+  update of the stream downloaded already, it asks to restart instead: the
+  restart runs that update, and nothing is checked for, or downloaded, again
+  before it.
+- **Nothing to install** is said on the button, which cannot be pressed:
+  - *Latest running*: the branch's newest build runs now, or for the app's own
+    stream, the catalog lists nothing newer than what it runs.
+  - *After restart*: the restart due runs it, as an update downloaded for the
+    app's own stream can.
+  - *Restart first*: nothing can be installed before the restart due, which
+    does not run it: a choice ending on the own stream, or an update of it
+    downloaded already that is older than the newest, after which the stream's
+    checks offer the newest; or an app build installed already. An update
+    downloaded is never checked for again before the restart, which would offer
+    it once more.
+  - *Downloading…*: it is downloading now.
+
+`builds_install_latest = false` in the config shows no button: a branch is its
+row alone, as before launcher 2.21.0. **It needs a new app build:** an app built
+before launcher 2.21.0 has no such field, and shows no button.
+
 ### Following and pinning
 
 In the dialog a branch opens on its builds. **Follow the latest** switches to
@@ -1034,7 +1085,9 @@ this session, says it is checked rather than downloaded.
 
 - **Return to default build**, in the dialog, follows the default branch. On a
   release app that ends the choice, and needs neither the catalog nor a
-  download: following the default branch is the same thing. On a branch build it
+  download: following the default branch is the same thing. An update of the
+  app's own stream downloaded already is what the restart then runs, and is not
+  checked for again before it. On a branch build it
   switches to the default branch's newest build, following it, as **Follow the
   latest** there does. When the catalog has no build of that branch, the dialog
   says so instead and the build running stays. Either way, it is not offered
