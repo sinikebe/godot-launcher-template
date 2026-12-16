@@ -1046,12 +1046,17 @@ func _on_update_state_changed(_new_state: int) -> void:
 
 
 func _explain_install_handoff() -> void:
-	var body := tr("Confirm the update in the system installer. The game will reopen on the new version once the install finishes.")
-	# A branch's app, installed beside this one (#137), is opened by the player.
+	_show_overlay(tr("Installing"), _install_handoff_text(BuildInfo.is_android()), tr("OK"),
+		Callable(self, "_hide_overlay"), "", _explain_install_handoff)
+
+
+## What the system installer is about to do. On Android a branch's app is installed beside
+## this one (#137), and the player opens it.
+func _install_handoff_text(android: bool) -> String:
 	var app_switch := UpdateService.pending_app_switch()
-	if bool(app_switch.get("other_app", false)):
-		body = tr("Confirm the install in the system installer. It installs the %s app beside this one: open it once the install finishes to play that build.") % str(app_switch["branch"])
-	_show_overlay(tr("Installing"), body, tr("OK"), Callable(self, "_hide_overlay"), "", _explain_install_handoff)
+	if android and bool(app_switch.get("other_app", false)):
+		return tr("Confirm the install in the system installer. It installs the %s app beside this one: open it once the install finishes to play that build.") % str(app_switch["branch"])
+	return tr("Confirm the update in the system installer. The game will reopen on the new version once the install finishes.")
 
 
 ## Fills the update bar's parts in from where the updater is, then gives the screen

@@ -3352,14 +3352,13 @@ func _test_builds_dialog() -> void:
 		"prompt: another app's build is asked about, with no notes")
 	check(launcher._overlay_body.text.begins_with("Build on feature/a · 3.0 KB\n\nIt is the feature/a app, which keeps its own saves"),
 		"prompt: and says whose app it is: " + launcher._overlay_body.text)
-	launcher._explain_install_handoff()
-	eq(launcher._overlay_body.text, "Confirm the install in the system installer. It installs the feature/a app beside this one: "
-		+ "open it once the install finishes to play that build.", "handoff: another app is opened by the player")
+	eq(launcher._install_handoff_text(true), "Confirm the install in the system installer. It installs the feature/a app beside this one: "
+		+ "open it once the install finishes to play that build.", "handoff: on Android, another app is opened by the player")
+	check(launcher._install_handoff_text(false).begins_with("Confirm the update in the system installer."),
+		"handoff: elsewhere it replaces this one")
 	launcher._hide_overlay()
 	_us._clear_pending()
-	launcher._explain_install_handoff()
-	check(launcher._overlay_body.text.begins_with("Confirm the update in the system installer."), "handoff: an update reopens the game")
-	launcher._hide_overlay()
+	check(launcher._install_handoff_text(true).begins_with("Confirm the update in the system installer."), "handoff: an update reopens the game")
 	_us._finish(_us.State.IDLE, "")
 
 	# The answer arriving later: a button that would now open a browser hands focus to Back.
@@ -4133,6 +4132,50 @@ func _test_left_choice(build: Dictionary, base: Dictionary, offered: Dictionary)
 	eq([_read_bytes(_bi.STATE_PATH), _read_bytes(selection_path), FileAccess.file_exists(_bi.STATE_PATH + own),
 		FileAccess.file_exists(selection_path + own)], [state_bytes, selection_bytes, false, false],
 		"left choice: put back at once should installing fail to start, and nothing left aside")
+	eq(_kept_tags(), [], "left choice: and the kept builds as they were")
+
+	# With a limit of one, the build that would come back is the one kept, not the one running.
+	config.kept_builds = 1
+	var saved_launch: Dictionary = _us._launch_record
+	_wipe_chosen()
+	_us._launch_record = _make_chosen("running")
+	leave.call()
+	eq(_kept_tags(), ["tag-left"], "left choice: kept before the build running, within a limit of one")
+	_us._launch_record = saved_launch
+	config.kept_builds = 2
+
+	# Two leaves in one session leave one pair: the second choice, with no staged update.
+	leave.call()
+	_make_chosen("second")
+	_bi.write_selection(_make_chosen("second"))
+	_us._settle_chosen_offer(_start_check(), own_stream, _ok(base))
+	_us._leave_for_app_build()
+	eq([str((JSON.parse_string(_read_bytes(selection_path + own).get_string_from_utf8()) as Dictionary).get("tag")),
+		FileAccess.file_exists(_bi.STATE_PATH + own)], ["tag-second", false],
+		"left choice: a second leave sets aside its own pair, not half of the first")
+
+	# A choice recorded or ended since is the player's: nothing left before comes back.
+	var since := {
+		"a return to the app's own stream": func() -> void:
+			_bi.selected_tag = "tag-left"
+			_us._return_to_own_stream()
+			_bi.selected_tag = "",
+		"the running build chosen again": func() -> void:
+			_us._launch_record = _make_chosen("running")
+			_us._keep_running_build("main", false)
+			_us._launch_record = saved_launch,
+	}
+	for what: String in since:
+		leave.call()
+		(since[what] as Callable).call()
+		eq(_us._left_asides(), [], "left choice: dropped by %s" % what)
+		var chosen_now := _read_bytes(selection_path)
+		_us._choice_awaits_restart = false
+		_us._recover_left_choice()
+		eq([_read_bytes(selection_path), _us._choice_awaits_restart], [chosen_now, false],
+			"left choice: and not put back after %s" % what)
+	_us._clear_pending()
+	_us._finish(_us.State.IDLE, "")
 
 	# The app build never went in: the next launch, run without a choice, puts it back.
 	leave.call()
@@ -4313,6 +4356,10 @@ func _test_app_build_switch() -> void:
 		"app switch: nor drops anything")
 	check(not FileAccess.file_exists(_bi.STAGING_DIR.path_join("update-%d.x86_64.part" % other)), "app switch: (nor downloads)")
 	eq(_us.choose_build.get_argument_count(), 4, "app switch: choose_build() takes the confirmed app build")
+	_us._app_build_installed = true
+	eq([_us.choose_build("main", build, false, other), _us.last_error], [_us.State.UNAVAILABLE,
+		"The new app build is installed. Start the game again to run it."], "app switch: none once an app build is in place")
+	_us._app_build_installed = false
 
 	var choice := {"branch": "main", "build": build, "follow": false, "offer": false, "app_build": other}
 	serial = begin.call(choice)

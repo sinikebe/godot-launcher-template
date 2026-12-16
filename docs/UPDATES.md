@@ -922,9 +922,11 @@ Windows, Linux and Android the launcher installs that app build for it (#137):
   (`build_selection.json.launcher-left-<N>`, N being the app build left), with
   the staged update it was recorded against (`update_state.json.launcher-left-<N>`),
   and the two come back together; its pack is kept on the device within the
-  player's `kept_builds` limit. A choice set aside a day ago or more, one whose
-  pack is gone, or one replaced by a choice or an update since, is dropped
-  instead, as it is once that app build is installed. A staged update's own pack
+  player's `kept_builds` limit, ahead of the build running now. A choice set
+  aside a day ago or more, or one whose pack is gone, is dropped instead, as it
+  is once that app build is installed, and so is one the player replaced or
+  ended since in that session: another build chosen, **Return to default
+  build**, or an update downloaded. A staged update's own pack
   does not outlast the launch without it, so once the choice ends the next check
   offers that update again; a staged update with no choice is not set aside, and
   the next check offers it again too. A switch to another app, which keeps its

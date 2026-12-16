@@ -61,10 +61,15 @@ the Linux swap fails or the Windows helper or the Android installer cannot be st
 declines Android's installer, or a Windows swap that fails once the game has closed,
 leaves them removed: the app then runs its own build, which is safe. For an app build
 of the app's own stream, a choice is first copied aside as
-`<file>.launcher-left-<binary_version>` with the state it is fingerprinted against, and
-its pack kept; `_recover_left_choice()` at `_ready()` renames them back only for this
-app build, within `LEFT_MAX_AGE`, with its pack there and neither file recorded since,
-and drops every aside otherwise. Another app's switch sets nothing aside: a return to
+`<file>.launcher-left-<binary_version>` with the state it is fingerprinted against, as
+one pair (a second leave drops the first), and its pack kept ahead of the running build;
+`_restore_files()` puts the kept list back as it was. `_recover_left_choice()` at
+`_ready()` renames them back only for this app build, within `LEFT_MAX_AGE`, with its
+pack there and neither file recorded since, and drops every aside otherwise. Whatever
+records or ends a choice, or stages an update (`_settle_choice`, `_keep_running_build`,
+`_return_to_own_stream`, `_apply_content`), calls `_drop_left_choice()`: a choice the
+player has moved on from must never come back. `choose_build()` refuses once
+`_app_build_installed`. Another app's switch sets nothing aside: a return to
 this app must never bring back a choice made before it. An ordinary app update
 (`_app_switch` empty) and an Android app installed beside this one leave both alone. `_app_switch` must never outlive the
 pending app build: `_clear_pending()` and `_interpret_manifest()` reset it, so an

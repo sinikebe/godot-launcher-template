@@ -136,6 +136,9 @@ var _choice_awaits_restart := false
 ## True once this process has swapped a new app build in beside itself (#140): it is the
 ## old build still, and nothing it would check for or install is right any more.
 var _app_build_installed := false
+## The kept builds as they were before _leave_for_app_build() kept the choice it set aside,
+## for _restore_files(), or {}.
+var _kept_before_leaving := {}
 ## The choice record of the chosen build mounted at launch, or {} when none is. Kept
 ## because a later choice overwrites the record before the restart that mounts it, and
 ## choosing the running build again must be able to put it back.
@@ -688,6 +691,8 @@ func _apply_content() -> State:
 	if probe != null:
 		size = probe.get_length()
 
+	# An update staged now ends any choice an app build left aside (#137).
+	_drop_left_choice()
 	BuildInfo.write_state({
 		"content_version": version,
 		# Which build stream staged it, so a build following another one refuses to
@@ -1061,6 +1066,10 @@ func open_build_release_page(build: Dictionary) -> bool:
 func choose_build(branch: String, build: Dictionary, follow_latest: bool, app_build := -1) -> State:
 	if _busy:
 		return state
+	# This process runs on from an app build replaced under it (#140): nothing it records
+	# or installs now would be for the app build that runs next.
+	if _app_build_installed:
+		return _finish(State.UNAVAILABLE, tr("The new app build is installed. Start the game again to run it."))
 	if not can_choose_builds():
 		return _finish(State.UNAVAILABLE, tr("This app cannot switch builds."))
 	# Following the app's own stream is going back to it: on a release app the default
@@ -1105,6 +1114,7 @@ func _return_to_own_stream() -> State:
 	_keep_builds_left([_launch_record, _selection_record()], "")
 	if BuildInfo.has_method("clear_selection"):
 		BuildInfo.call("clear_selection")
+	_drop_left_choice()
 	_clear_pending()
 	chosen_branch_gone = false
 	if not chosen_tag().is_empty():
@@ -1128,6 +1138,7 @@ func _keep_running_build(branch: String, follow_latest: bool) -> bool:
 	var undone := _selection_record()
 	if not bool(BuildInfo.call("write_selection", record)):
 		return false
+	_drop_left_choice()
 	_keep_builds_left([undone], str(record.get("tag", "")))
 	_launch_record = record
 	# What the version stamp reads, until the next launch sets them from the record.
@@ -1249,6 +1260,7 @@ func _settle_choice(serial: int, generation: int, choice: Dictionary, response: 
 	if not bool(BuildInfo.call("write_selection", record)):
 		_clear_pending()
 		return _fail(tr("Could not record the chosen build."))
+	_drop_left_choice()
 	# What the game leaves stays on the device, within the player's limit: the build running
 	# now, and one chosen before this, whose restart has not come (#133).
 	_keep_builds_left([_launch_record, superseded], tag)
@@ -1424,8 +1436,13 @@ func _leave_for_app_build() -> Dictionary:
 	if _app_switch.is_empty() or (BuildInfo.is_android() and other_app):
 		return {}
 	var paths := _left_paths()
+	_kept_before_leaving = {}
 	if not other_app and paths.size() == 2 and FileAccess.file_exists(paths[1]):
-		_keep_builds_left([_launch_record, _selection_record()], "")
+		# One pair at a time: the choice and the staged update it is fingerprinted against.
+		_drop_left_choice()
+		_kept_before_leaving = _kept_record().duplicate(true) if not _kept_builds_path().is_empty() else {}
+		# The choice first, so that a limit of one keeps the build that would come back.
+		_keep_builds_left([_selection_record(), _launch_record], "")
 		for path: String in paths:
 			if FileAccess.file_exists(path):
 				DirAccess.copy_absolute(path, path + LEFT_SUFFIX + str(BuildInfo.binary_version))
@@ -1459,31 +1476,43 @@ func _restore_files(removed: Dictionary) -> void:
 		if file != null:
 			file.store_buffer(removed[path])
 			file.close()
-	for path: String in _left_paths():
-		var aside: String = path + LEFT_SUFFIX + str(BuildInfo.binary_version)
-		if FileAccess.file_exists(aside):
-			DirAccess.remove_absolute(aside)
+	_drop_left_choice()
+	if not _kept_before_leaving.is_empty():
+		_save_kept(_kept_before_leaving)
+	_kept_before_leaving = {}
 
 
-## Puts back a choice _leave_for_app_build() set aside for an app build of this app's own
-## stream that never went in (#137): the player declined Android's installer, Android refused
-## the app build, or the Windows swap failed once the game had closed. This launch ran without
-## it; it mounts from the next one, which the bar asks for. Dropped instead when another app
-## build set it aside (that one went in), when it is a day old or more, when a choice or a
-## staged update has been recorded since, or when its pack is gone: a launch sweeps the packs
-## of a player who keeps none. [param now] is for tests.
-func _recover_left_choice(now: int = -1) -> void:
-	var paths := _left_paths()
-	if paths.is_empty():
-		return
+## Removes every choice _leave_for_app_build() set aside: once this session records or ends
+## a choice, or stages an update, what was left before is no longer the player's choice.
+func _drop_left_choice() -> void:
+	for aside: String in _left_asides():
+		DirAccess.remove_absolute(aside)
+
+
+## The files _leave_for_app_build() set aside, for any app build.
+func _left_asides() -> Array:
 	var asides: Array = []
-	for path: String in paths:
+	for path: String in _left_paths():
 		var dir := DirAccess.open(path.get_base_dir())
 		if dir == null:
 			continue
 		for name: String in dir.get_files():
 			if name.begins_with(path.get_file() + LEFT_SUFFIX):
 				asides.append(path.get_base_dir().path_join(name))
+	return asides
+
+
+## Puts back a choice _leave_for_app_build() set aside for an app build of this app's own
+## stream that never went in (#137): the player declined Android's installer, Android refused
+## the app build, or the Windows swap failed once the game had closed. This launch ran without
+## it; it mounts from the next one, which the bar asks for. Dropped instead when another app
+## build set it aside (that one went in), when it is a day old or more, when its pack is gone
+## (a launch sweeps the packs of a player who keeps none), or when a choice or a staged update
+## has been recorded or ended since: _drop_left_choice() removes it then, and the files it
+## would put back are checked to be absent all the same. [param now] is for tests.
+func _recover_left_choice(now: int = -1) -> void:
+	var paths := _left_paths()
+	var asides := _left_asides()
 	if asides.is_empty():
 		return
 	var own := LEFT_SUFFIX + str(BuildInfo.binary_version)
@@ -1502,9 +1531,7 @@ func _recover_left_choice(now: int = -1) -> void:
 		# Chosen again, so no longer among the builds kept.
 		_keep_builds_left([], str(record.get("tag", "")))
 		_choice_awaits_restart = true
-	for aside: String in asides:
-		if FileAccess.file_exists(aside):
-			DirAccess.remove_absolute(aside)
+	_drop_left_choice()
 
 
 ## The app build that [param parsed], a build's manifest, publishes for this platform, when
