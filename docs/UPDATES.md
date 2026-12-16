@@ -927,8 +927,8 @@ Windows, Linux and Android the launcher installs that app build for it (#137):
   could not be set aside with it, is dropped instead. So is one the player
   replaced or ended later in that session: a build of this app build chosen,
   **Return to default build**, or a content update downloaded. Once that app
-  build is installed, it drops the choice too, if it was built with launcher
-  2.10.0 or later. An older one, which never cleans up chosen builds, leaves it,
+  build is installed, its first launch (on Android, once the player opens it)
+  drops the choice too, if it was built with launcher 2.10.0 or later. An older one, which never cleans up chosen builds, leaves it,
   and coming back to this app within the day then brings it back. A staged update's own pack
   does not outlast the launch without it, so once the choice ends the next check
   offers that update again; a staged update with no choice is not set aside, and
