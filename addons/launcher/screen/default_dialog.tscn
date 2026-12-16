@@ -73,6 +73,11 @@ visible = false
 layout_mode = 2
 theme_override_constants/separation = 8
 
+[node name="DialogDivider" type="HSeparator" parent="Center/DialogFrame/Box/DialogScroll/Content/DialogList"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"OverlayDivider"
+
 [node name="Actions" type="HFlowContainer" parent="Center/DialogFrame/Box"]
 layout_mode = 2
 theme_override_constants/h_separation = 10

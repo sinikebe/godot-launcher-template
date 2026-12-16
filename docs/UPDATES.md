@@ -778,6 +778,9 @@ repository works:
 ```json
 {
   "schema": 1,
+  "titles": {
+    "feature/new-enemies": "New enemies"
+  },
   "branches": {
     "main": [
       {
@@ -818,11 +821,52 @@ repository works:
   filed under it.
 - **Only what the catalog lists is shown.** A branch build's own branch is
   listed only while the catalog has it.
+- **A branch can have a title.** `titles` is optional: it gives a branch a
+  readable name. The dialog lists the branch by its title, with its name on
+  the line under it, and heads the branch's page with it. Whatever acts on the
+  branch still names it by its name: **Follow the latest on …**, the
+  confirmations, the bar and the version stamp. A title on several lines is
+  put on one, invisible characters that reorder or hide text are dropped, and
+  only its first 200 characters are read. One that is empty, not text, or the
+  branch's name itself is ignored, as is one for a branch the catalog does not
+  list. A launcher older
+  than 2.20.0 reads only `schema` and `branches`, so it reads a catalog with
+  titles as before: it is still schema 1.
 
 The launcher fetches the catalog each time the dialog opens, adding a query to
 get past caches, and keeps the last copy in `user://launcher_catalog.json` for
 when it is offline. A file served from `raw.githubusercontent.com` can still be
 up to five minutes old: that cache ignores the query.
+
+### What the dialog lists
+
+Each branch is a row: its title or name, marked *default* or *running*, and on
+a second line its name, when it has a title, then its newest build and when it
+was released: *v0.3.1 · 15 Dec, 14:02*. A branch's page lists its builds the
+same way: *v0.3.1 (build 108)  ·  15 Dec, 15:35  —  latest*. The **Kept on
+this device** row comes last, set apart from the branches by a line where the
+screen's dialog has a `%DialogDivider`, as the launcher's own does
+([your own screen](SCREEN.md#parts) may not).
+
+- **When** is `released_at` in the device's time zone, as a 24-hour time, with
+  the year only when it is more than half a year away, so in January last
+  December's builds still read *15 Dec*. A `released_at` with no time is that
+  day, in any zone, *15 Dec*; one with a time and no zone is UTC. One the
+  launcher cannot read is shown as before, its first ten characters. The zone
+  is the device's offset now, so across a daylight-saving change a build's
+  time can read an hour off. The pattern, `{day} {month}, {time}`, and the
+  months' short names (context `month`) are strings in `launcher.pot`, so a
+  language can reorder and rename them.
+- **Three switches in the config** turn this off, each on by default.
+  `builds_show_newest = false` leaves each branch's row as before launcher
+  2.20.0: the branch alone, with its name under a title.
+  `builds_local_time = false` says the catalog's date, *2026-12-15*, as before.
+  `builds_divider = false` draws no line.
+- **They need a new app build.** The config is compiled into the app, so an app
+  built before launcher 2.20.0 has none of these fields: it shows the branch
+  alone, the catalog's date and no line, even once a content update brings it
+  this launcher's code. Titles need no new app build. After syncing the
+  launcher, ship a `binary_version` bump.
 
 ### Following and pinning
 

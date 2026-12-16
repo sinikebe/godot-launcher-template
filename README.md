@@ -401,6 +401,9 @@ each time the launcher opens.
 | `build_catalog_default_branch` | The branch **Builds** calls default and **Return to default build** follows, `main` by default, on a [branch build](docs/UPDATES.md#trying-a-change-on-a-device-before-it-ships) too. A release app's own builds are filed under it |
 | `kept_builds` | How many builds chosen in **Builds** stay on the device once the game switches away from them, so switching back needs no download: 1 by default, 0 to 10, across all branches. Players can change it in the dialog, and their choice wins. Needs an app built with launcher 2.17.0 or later. See [Keeping builds on the device](docs/UPDATES.md#keeping-builds-on-the-device) |
 | `switch_app_builds` | On, the default: a build chosen in **Builds** that needs another app build brings it, on Windows, Linux and Android. The switch downloads and checks that app build and installs it as an app update does. Off: the dialog offers that build's release page instead. Needs an app built with launcher 2.19.0 or later; an older one offers the release page. See [A build that needs another app build](docs/UPDATES.md#a-build-that-needs-another-app-build) |
+| `builds_show_newest` | On, the default: each branch in **Builds** says on a second line which build is its newest and when it was released, *v0.3.1 · 15 Dec, 14:02*. Off: the branch alone, as before launcher 2.20.0, with its name under a [title](docs/UPDATES.md#the-catalog) the catalog gives it. Needs an app built with launcher 2.20.0 or later; an older one shows the branch alone. See [What the dialog lists](docs/UPDATES.md#what-the-dialog-lists) |
+| `builds_local_time` | On, the default: **Builds** says when a build was released as a date and time in the device's time zone, *15 Dec, 15:35*, with the year when it is more than half a year away. Off: the catalog's date, *2026-12-15*, as before launcher 2.20.0. Needs an app built with launcher 2.20.0 or later; an older one shows the catalog's date. See [What the dialog lists](docs/UPDATES.md#what-the-dialog-lists) |
+| `builds_divider` | On, the default: a line in **Builds** sets the **Kept on this device** row apart from the branches, where the screen's dialog has a `%DialogDivider` to draw it with, as the launcher's own does. Off: no line, as before launcher 2.20.0. Needs an app built with launcher 2.20.0 or later; an older one draws none. See [What the dialog lists](docs/UPDATES.md#what-the-dialog-lists) |
 
 What a player sees, with `check_on_launch` on: the bar checks each time the
 launcher opens. A content update reads *Content update available*; **Download
@@ -425,7 +428,10 @@ again from the beginning when the player retries.
 show in the bar, and the button checks again.
 
 With `build_catalog_url` set, **Builds** lists the branches in your catalog,
-the default branch first. A branch opens on its builds, newest first: **Follow the
+the default branch first, each by the title the catalog gives it or its name,
+with its newest build and when it was released, in the device's time. A line
+sets the **Kept on this device** row apart from them. Each of these can be
+turned off. A branch opens on its builds, newest first: **Follow the
 latest** takes each new build there as an update, and picking a build pins the
 game to it. Either asks first, saying what is downloaded and, for a build older
 than the app, that it may not read newer saves. The switch downloads and
@@ -581,6 +587,7 @@ define to restyle that text:
 | `OverlayTitle` | `Label` | A dialog's title |
 | `OverlayBody` | `Label` | A dialog's text |
 | `OverlayListButton` | `Button` | The rows of the **Builds** dialog |
+| `OverlayDivider` | `HSeparator` | The line in **Builds** between the branches and the **Kept on this device** row |
 
 Add one to your theme with its base type; one without is given the base type in
 the table. A theme without one of the first seven gets the launcher's colour and
@@ -589,7 +596,7 @@ that defines a variation styles that text its own way, and what the variation
 leaves out comes from its base type in your theme. A light theme keeps the
 launcher's pale text until it says otherwise: define at least `OverlayTitle`,
 `OverlayBody` and `LauncherStatus` with a dark `font_color`. A theme without `OverlayListButton` styles the
-rows as its other buttons. Where your theme lacks a style, the launcher and its
+rows as its other buttons, and one without `OverlayDivider` draws the line as its `HSeparator`. Where your theme lacks a style, the launcher and its
 screen use a copy of it with theirs added, made again whenever your theme
 changes: to restyle at run time, change your own theme, not theirs. The colour of the veil behind a dialog is fixed: pick
 a background the screen's text reads against, raise `background_dim`, or make

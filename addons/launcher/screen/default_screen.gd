@@ -16,9 +16,10 @@ const LOOK_VARIATIONS: PackedStringArray = [
 	"LauncherVersion", "OverlayTitle", "OverlayBody"]
 ## Variations [constant LAUNCHER_THEME] defines that a game's theme need not: without
 ## one, the text it styles takes the game's base type, as the Builds dialog's rows
-## take the look of the game's other buttons. One the game's theme declares without
-## its base type is given it, as each of [constant LOOK_VARIATIONS] is.
-const BASE_ONLY_VARIATIONS: PackedStringArray = ["OverlayListButton"]
+## take the look of the game's other buttons, and the line that sets apart its setting
+## the look of the game's HSeparator. One the game's theme declares without its base
+## type is given it, as each of [constant LOOK_VARIATIONS] is.
+const BASE_ONLY_VARIATIONS: PackedStringArray = ["OverlayListButton", "OverlayDivider"]
 const LAUNCHER_THEME := preload("res://addons/launcher/theme/launcher_theme.tres")
 
 var _config: LauncherConfig

@@ -48,6 +48,12 @@ const SUPPORTED_SCHEMA := 1
 ## can be chosen is there with no network.
 const CATALOG_CACHE_PATH := "user://launcher_catalog.json"
 const SUPPORTED_CATALOG_SCHEMA := 1
+## The most of a catalog's branch title read (#138): a longer one is cut, so it cannot
+## take over the Builds dialog.
+const CATALOG_TITLE_MAX := 200
+## How far from now a build's release is said with its year in the Builds dialog (#138):
+## half a year, so last December's builds need none in January.
+const RELEASE_YEAR_AFTER := 183 * 86400
 ## The most builds a player may keep on the device (#133). BuildInfo spares no more.
 const MAX_KEPT_BUILDS := 10
 ## Platforms whose app build a game may not publish at all: a release with no binary entry
@@ -809,10 +815,14 @@ func retry_install() -> State:
 ## Returns {error, branches}. error is "" when [param data] is a catalog this can read,
 ## "schema" when it is from a newer format, and "malformed" otherwise. branches are the
 ## catalog's, [param default_branch] first and marked default when it has builds, then the
-## rest in the catalog's order: [{name, default, builds: [{tag, manifest_url,
+## rest in the catalog's order: [{name, default, title, builds: [{tag, manifest_url,
 ## content_version, version_name, released_at}, ...]}]. Nothing the catalog does not
 ## list: the branch an app was built from is listed as any other, and not at all once the
 ## catalog drops it (#132).
+##
+## A branch has a title only when the catalog's optional "titles": {"<branch>": "<title>"}
+## gives it one that is text and not its name (#138). Beside "branches", so a launcher from
+## before titles, which reads only "schema" and "branches", reads the catalog as before.
 static func parse_catalog(data: Variant, repo: String, default_branch: String) -> Dictionary:
 	var malformed := {"error": "malformed", "branches": []}
 	if not data is Dictionary or repo.is_empty():
@@ -826,6 +836,9 @@ static func parse_catalog(data: Variant, repo: String, default_branch: String) -
 	if not listed is Dictionary:
 		return malformed
 	var prefix := "https://github.com/%s/releases/download/" % repo
+	var titles: Variant = data.get("titles", {})
+	if not titles is Dictionary:
+		titles = {}
 	var first: Array = []
 	var others: Array = []
 	for key: Variant in listed:
@@ -844,6 +857,9 @@ static func parse_catalog(data: Variant, repo: String, default_branch: String) -
 		if builds.is_empty():
 			continue
 		var branch := {"name": name, "default": name == default_branch, "builds": builds}
+		var title := _catalog_title((titles as Dictionary).get(key))
+		if not title.is_empty() and title != name:
+			branch["title"] = title
 		if name == default_branch:
 			first.append(branch)
 		else:
@@ -909,6 +925,32 @@ static func _percent_decoded(text: String) -> Variant:
 		bytes.append(hex.hex_to_int())
 		i += 3
 	return bytes.get_string_from_utf8()
+
+
+## A branch's title as the catalog gives it, on one line, or "" when it gives none: a line
+## break, a control character or any space is a space, so a title cannot add lines to its
+## row, and an invisible character that reorders or hides text is dropped. Its first
+## CATALOG_TITLE_MAX characters.
+static func _catalog_title(value: Variant) -> String:
+	if not value is String:
+		return ""
+	var text := (value as String).left(CATALOG_TITLE_MAX)
+	var title := ""
+	for i in text.length():
+		var code := text.unicode_at(i)
+		# Not the zero-width non-joiner and joiner, U+200C and U+200D: Persian, Indic
+		# scripts and emoji sequences need them.
+		if code == 0x200b or code == 0x200e or code == 0x200f or code == 0x061c \
+				or (code >= 0x202a and code <= 0x202e) or (code >= 0x2060 and code <= 0x2069) \
+				or code == 0xfeff or code == 0xad:
+			continue
+		# Blank fillers too, so a title of nothing else is none.
+		var space := code < 0x20 or (code >= 0x7f and code <= 0xa0) or code == 0x1680 \
+				or (code >= 0x2000 and code <= 0x200a) or code == 0x2028 or code == 0x2029 \
+				or code == 0x202f or code == 0x205f or code == 0x3000 or code == 0x115f \
+				or code == 0x1160 or code == 0x2800 or code == 0x3164 or code == 0xffa0
+		title += " " if space else String.chr(code)
+	return " ".join(title.split(" ", false))
 
 
 ## Whether [param text] holds a space, a control character or DEL. HTTPRequest sends a URL's
@@ -1683,13 +1725,168 @@ func is_default_older_than_running() -> bool:
 	return default < BuildInfo.content_version
 
 
-## [param build] as the Builds dialog lists it: "v<name> (build <n>)  ·  <date>", with its
-## tag when another of [param builds] would read the same.
+## [param build] as the Builds dialog lists it: "v<name> (build <n>)  ·  <released>", with
+## its tag when another of [param builds] would read the same, and when it was released as
+## release_time_text() says it.
 func build_label(build: Dictionary, builds: Array) -> String:
 	var label := build_name(build, builds)
-	var date := str(build.get("released_at", "")).left(10)
-	# TRANSLATORS: a build's name, then the day it was released.
+	var date := release_time_text(str(build.get("released_at", "")))
+	# TRANSLATORS: a build's name, then when it was released.
 	return label if date.is_empty() else tr("%s  ·  %s") % [label, date]
+
+
+## How the Builds dialog names [param branch]: its title from the catalog, or its name (#138).
+func branch_title(branch: Dictionary) -> String:
+	var title := str(branch.get("title", ""))
+	return title if not title.is_empty() else str(branch.get("name", ""))
+
+
+## The second line of [param branch]'s row in the Builds dialog (#138): its name when the
+## catalog gives it a title, then, with builds_show_newest, its newest build and when that
+## was released. "" when there is none of these.
+func branch_detail(branch: Dictionary) -> String:
+	var parts := PackedStringArray()
+	if not str(branch.get("title", "")).is_empty():
+		parts.append(str(branch.get("name", "")))
+	var builds: Array = branch.get("builds", [])
+	if _config_on("builds_show_newest") and not builds.is_empty():
+		var newest: Dictionary = builds[0]
+		parts.append(_short_build_name(newest))
+		var released := release_time_text(str(newest.get("released_at", "")))
+		if not released.is_empty():
+			parts.append(released)
+	# A no-break space before each dot, so a wrapped line never starts with one.
+	return "\u00a0· ".join(parts)
+
+
+## [param build], a catalog entry, in short: "v<name>", or "build <n>" without a name.
+func _short_build_name(build: Dictionary) -> String:
+	var version_name := str(build.get("version_name", ""))
+	if version_name.is_empty():
+		return tr("build %d") % int(build.get("content_version", 0))
+	# TRANSLATORS: a build's version name, e.g. "v0.3.1".
+	return tr("v%s") % version_name
+
+
+## When a build was released, from the catalog's released_at, as the Builds dialog says it.
+## With builds_local_time, "15 Dec, 15:35" in the device's time zone (#138). Otherwise, or
+## when released_at is not a date this reads, its first ten characters: the UTC date.
+func release_time_text(released_at: String) -> String:
+	if _config_on("builds_local_time"):
+		var now := int(Time.get_unix_time_from_system())
+		var local := _local_release_time(released_at, _device_utc_offset(), now)
+		if not local.is_empty():
+			return local
+	return released_at.left(10)
+
+
+## How many minutes the device's clock is ahead of UTC now, daylight saving included.
+## From the local time rather than get_time_zone_from_system(), whose bias is wrong in
+## zones half an hour off the hour behind UTC, such as Newfoundland's.
+static func _device_utc_offset() -> int:
+	var now := int(Time.get_unix_time_from_system())
+	var local := Time.get_unix_time_from_datetime_dict(Time.get_datetime_dict_from_system(false))
+	return roundi((local - now) / 60.0)
+
+
+## [param text], an ISO 8601 date and time, said in a time zone [param bias] minutes ahead
+## of UTC, "15 Dec, 15:35"; with its year when it is more than half a year from
+## [param now], "15 Dec 2025, 15:35", so that last December's builds need no year in
+## January. A date alone is that day, which no time zone moves: "15 Dec". A time without a
+## zone is UTC. "" when [param text] is neither.
+func _local_release_time(text: String, bias: int, now: int) -> String:
+	var parsed := _parse_release_time(text)
+	if parsed.is_empty():
+		return ""
+	var has_time: bool = parsed["has_time"]
+	var moment := Time.get_datetime_dict_from_unix_time(int(parsed["unix"]) + (bias * 60 if has_time else 0))
+	var with_year := absi(int(parsed["unix"]) - now) > RELEASE_YEAR_AFTER
+	var values := {
+		"day": int(moment["day"]),
+		"month": _month_name(int(moment["month"])),
+		"year": int(moment["year"]),
+		"time": "%02d:%02d" % [int(moment["hour"]), int(moment["minute"])],
+	}
+	var pattern := ""
+	if has_time and not with_year:
+		# TRANSLATORS: when a build was released: {day} of the month, {month} its short name, {time} as 24-hour hh:mm. Reorder as your language does.
+		pattern = tr("{day} {month}, {time}")
+	elif has_time:
+		# TRANSLATORS: as "{day} {month}, {time}", for a build more than half a year old.
+		pattern = tr("{day} {month} {year}, {time}")
+	elif not with_year:
+		# TRANSLATORS: the day a build was released: {day} of the month, {month} its short name.
+		pattern = tr("{day} {month}")
+	else:
+		# TRANSLATORS: as "{day} {month}", for a build more than half a year old.
+		pattern = tr("{day} {month} {year}")
+	return pattern.format(values)
+
+
+## [param text] read as an ISO 8601 date, "2026-12-15", or date and time,
+## "2026-12-15T15:35:00Z", "2026-12-15T17:35+02:00": {unix, has_time}, with unix in UTC and a
+## time without a zone taken as UTC. {} when it is neither, or no such day.
+static func _parse_release_time(text: String) -> Dictionary:
+	var pattern := RegEx.create_from_string(
+		"^(\\d{4})-(\\d{2})-(\\d{2})(?:[T ](\\d{2}):(\\d{2})(?::(\\d{2})(?:\\.\\d+)?)?\\s*(Z|z|[+-]\\d{2}(?::?\\d{2})?)?)?$")
+	var found := pattern.search(text.strip_edges())
+	if found == null:
+		return {}
+	var has_time := not found.get_string(4).is_empty()
+	var when := {
+		"year": int(found.get_string(1)), "month": int(found.get_string(2)), "day": int(found.get_string(3)),
+		"hour": int(found.get_string(4)), "minute": int(found.get_string(5)), "second": int(found.get_string(6)),
+	}
+	if when["month"] < 1 or when["month"] > 12 or when["hour"] > 23 or when["minute"] > 59 or when["second"] > 59:
+		return {}
+	# No 31 February, which Time would log as an error.
+	var year: int = when["year"]
+	var leap := year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+	var days: int = [31, 29 if leap else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][when["month"] - 1]
+	if when["day"] < 1 or when["day"] > days:
+		return {}
+	var unix := Time.get_unix_time_from_datetime_dict(when)
+	var zone := found.get_string(7)
+	if zone.length() > 1:
+		var digits := zone.substr(1).replace(":", "")
+		var hours := int(digits.left(2))
+		var minutes := int(digits.substr(2)) if digits.length() > 2 else 0
+		if hours > 23 or minutes > 59:
+			return {}
+		var offset := hours * 60 + minutes
+		unix -= (offset if zone.begins_with("+") else -offset) * 60
+	return {"unix": unix, "has_time": has_time}
+
+
+## Month [param month], 1 to 12, by its short name.
+func _month_name(month: int) -> String:
+	match month:
+		1: return tr("Jan", "month")
+		2: return tr("Feb", "month")
+		3: return tr("Mar", "month")
+		4: return tr("Apr", "month")
+		5: return tr("May", "month")
+		6: return tr("Jun", "month")
+		7: return tr("Jul", "month")
+		8: return tr("Aug", "month")
+		9: return tr("Sep", "month")
+		10: return tr("Oct", "month")
+		11: return tr("Nov", "month")
+		_: return tr("Dec", "month")
+
+
+## Whether the Builds dialog draws a line between its branches and its settings row:
+## builds_divider (#138). The launcher draws it only where the screen's dialog has a
+## %DialogDivider.
+func shows_builds_divider() -> bool:
+	return _config_on("builds_divider")
+
+
+## Whether the config's [param field] is on: off from an app built before the field, which
+## cannot be set there, so that a game can always turn off what such a field turns on.
+func _config_on(field: String) -> bool:
+	var config := BuildInfo.config
+	return field in config and bool(config.get(field))
 
 
 ## Whether following the newest build of [param branch] is how the app continues now:
