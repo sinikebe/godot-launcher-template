@@ -87,6 +87,7 @@ func _initialize() -> void:
 	await _test_game_screen()
 	await _test_builds_dialog()
 	await _test_install_latest()
+	_test_update_button_press()
 	# Last: it hides files from this process's res://, which nothing after it may need.
 	_test_removal_pack()
 	_cleanup()
@@ -3608,6 +3609,84 @@ func _test_install_latest() -> void:
 	_wipe_chosen()
 	_mount_chosen_from_clean(5)
 	_us._finish(_us.State.IDLE, "")
+
+
+## A press of the update button acts as the button read when it went down (#144): a check
+## that ends during the click must not turn a press of Cancel or Check into a download.
+func _test_update_button_press() -> void:
+	var config: LauncherConfig = _bi.config
+	var saved := [config.update_repo, config.check_on_launch, config.show_update_bar]
+	config.update_repo = REPO
+	config.check_on_launch = false
+	config.show_update_bar = true
+	_wipe_chosen()
+	_mount_chosen_from_clean(5)
+	_us._launch_record = {}
+	_us._choice_awaits_restart = false
+	_us._finish(_us.State.IDLE, "")
+	var launcher: Node = (load("res://addons/launcher/launcher.tscn") as PackedScene).instantiate()
+	root.add_child(launcher)
+	var button: BaseButton = launcher._update_button
+	# A check that offers a content update with no notes, which Download starts at once.
+	var offer := func() -> void:
+		_us.manifest = {"schema": 1, "version_name": "1.6", "content_version": 6, "binary_version": _bi.binary_version,
+			"changelog": []}
+		_us.pending_kind = "content"
+		_us.pending_artifact = {"url": DOWNLOADS + "v6/content.pck", "sha256": "a".repeat(64), "size": 4096}
+		_us.pending_version = 6
+		_us._finish(_us.State.CONTENT_READY, "")
+
+	# Cancel pressed while the check runs; the check offers an update before the release.
+	_start_check()
+	button.button_down.emit()
+	offer.call()
+	button.pressed.emit()
+	var after_cancel := [_us.is_busy(), _us.state]
+	if _us.is_busy():
+		_us.cancel()
+	eq(after_cancel, [false, _us.State.CONTENT_READY], "update button: a press of Cancel the check ends under starts no download")
+	# Check for updates pressed; the startup check starts and ends with an offer before the release.
+	_us._clear_pending()
+	_us._finish(_us.State.UP_TO_DATE, "")
+	button.button_down.emit()
+	_start_check()
+	offer.call()
+	button.pressed.emit()
+	var after_check := [_us.is_busy(), _us.state]
+	if _us.is_busy():
+		_us.cancel()
+	eq(after_check, [false, _us.State.CONTENT_READY], "update button: nor a press of Check for updates")
+	# A deliberate press of Download update still downloads.
+	button.button_down.emit()
+	button.pressed.emit()
+	var after_download := [_us.is_busy(), _us.state]
+	if _us.is_busy():
+		_us.cancel()
+	eq(after_download, [true, _us.State.DOWNLOADING], "update button: a press that starts on Download update downloads")
+	# Cancel pressed and released while the check still runs cancels it.
+	_us._clear_pending()
+	_us._finish(_us.State.IDLE, "")
+	_start_check()
+	button.button_down.emit()
+	button.pressed.emit()
+	eq([_us.is_busy(), _us.state == _us.State.CHECKING], [false, false], "update button: Cancel during the check still cancels it")
+	# A press with no button_down before it, as a screen's code may make, acts on the state now.
+	_us._finish(_us.State.IDLE, "")
+	offer.call()
+	button.pressed.emit()
+	var after_code := [_us.is_busy(), _us.state]
+	if _us.is_busy():
+		_us.cancel()
+	eq(after_code, [true, _us.State.DOWNLOADING], "update button: pressed from code acts on what it reads now")
+
+	root.remove_child(launcher)
+	launcher.free()
+	_us._clear_pending()
+	_us._finish(_us.State.IDLE, "")
+	_us.manifest = {}
+	config.update_repo = saved[0]
+	config.check_on_launch = saved[1]
+	config.show_update_bar = saved[2]
 
 
 ## The default screen's text is styled by theme type variations, which a game's own
