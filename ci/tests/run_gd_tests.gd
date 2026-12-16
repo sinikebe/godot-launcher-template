@@ -1359,11 +1359,15 @@ func _test_catalog() -> void:
 		"\u00a0\u3000\u2009": null,
 		"a\u00a0b\u202fc": "a b c",
 		"x".repeat(1000): "x".repeat(200),
+		"\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645": "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645",
+		"\U01f469\u200d\U01f4bb tools": "\U01f469\u200d\U01f4bb tools",
+		"\u061cmark": "mark",
+		"\u3164\u2800\u115f": null,
 	}
 	for odd: String in odd_titles:
 		parsed = _us.parse_catalog(_json({"schema": 1, "titles": {"main": odd}, "branches": {"main": [_cat_build("v1", 1)]}}), REPO, "main")
 		eq(parsed["branches"][0].get("title", null), odd_titles[odd],
-			"catalog titles: invisible characters dropped, any space a space, cut at 200: %s" % JSON.stringify(odd.left(20)))
+			"catalog titles: invisible characters dropped, joiners kept, any space a space, cut at 200: %s" % JSON.stringify(odd.left(20)))
 	for not_a_map: Variant in [["Stable"], "Stable", 3, null]:
 		parsed = _us.parse_catalog(_json({"schema": 1, "titles": not_a_map, "branches": {"main": [_cat_build("v1", 1)]}}), REPO, "main")
 		eq([parsed["error"], parsed["branches"][0].has("title")], ["", false],
@@ -2262,10 +2266,9 @@ func _test_builds_rows() -> void:
 	check(not _us._config_on("no_such_field"), "release time: a field the app's config lacks is off")
 	# The device's offset from UTC, read from its local time: get_time_zone_from_system()'s
 	# bias is wrong in zones half an hour off the hour behind UTC (Newfoundland's, -03:30).
-	var system_now := int(Time.get_unix_time_from_system())
 	var local_minus_utc := Time.get_unix_time_from_datetime_dict(Time.get_datetime_dict_from_system(false)) \
 		- Time.get_unix_time_from_datetime_dict(Time.get_datetime_dict_from_system(true))
-	eq(_us._device_utc_offset(system_now), roundi(local_minus_utc / 60.0), "release time: in the device's own offset from UTC")
+	eq(_us._device_utc_offset(), roundi(local_minus_utc / 60.0), "release time: in the device's own offset from UTC")
 
 	# A branch's second line: its name under a title, then its newest build.
 	var d: String = _us.release_time_text("2026-12-01T00:00:00Z")

@@ -92,7 +92,7 @@ else changes.
 | `DialogTitle` | `Label` | The dialog's title | **Required** in `%Dialog` |
 | `DialogScroll` | `ScrollContainer` | Holds the text. Set to the vertical scroll mode **Maximize First**: it grows with its text up to a height that keeps the dialog's buttons on screen, and scrolls past it. Scrolled back to the top for each new dialog, and its `panel` style removed | Long text pushes the buttons off a short screen, and the [CI check](#check-it-in-ci) fails on it |
 | `DialogBody` | `Label` | The dialog's text | **Required** in `%Dialog` |
-| `DialogList` | any `Container` | Emptied, and filled with a row for each item of a list, such as the builds, and a copy of `%DialogDivider` where the list has a line. Hidden when there is none. A script that walks its children, to animate the rows say, meets those lines among them: check for `Button`, and do not type the loop's variable as one | **Required** in `%Dialog` |
+| `DialogList` | any `Container` | Emptied, and filled with a row for each item of a list, such as the builds, and a copy of `%DialogDivider` where the list has a line. Hidden when there is none. A script that walks its children, to animate the rows say, meets those lines among them: do not type the loop's variable as `Button`. A row is a `Button` with the meta `overlay_item`, its item's id, which a line never has, even one that is a `Button` | **Required** in `%Dialog` |
 | `DialogPrimary` | `Button` | The dialog's main button: its text, and what it does. It takes focus when a dialog opens | **Required** in `%Dialog` |
 | `DialogSecondary` | `Button` | The second button, such as "Later": shown only when a dialog has one | **Required** in `%Dialog` |
 | `DialogRow` | `Button` | A pattern for the list's rows. The launcher takes it out of the tree and copies it for each row, keeping its look, its script, its children and the signals connected to it in the editor, to nodes inside the row or outside it. It shows each copy, sets its `text`, `disabled`, `mouse_filter` and `auto_translate_mode`, and connects its `pressed`. Put it in `%DialogList`, so you see it there while editing. A copy's children are not your scene's, so `%` does not reach them: a script on the row finds them with `$`, or make the row the root of a scene of its own. A row's `text` can run to more than one line, separated by line breaks: a branch in the Builds dialog can have a second line saying its newest build. A script on the row can split it in its `_ready()`, which runs once the text is set | Rows are plain buttons of the theme's `OverlayListButton` variation |
@@ -305,14 +305,16 @@ within one, with the launcher version that brought it.
 One part added: `%DialogDivider`, the line the Builds dialog draws between its
 branches and its **Kept on this device** row. A screen whose dialog is still an
 instance of the launcher's `default_dialog.tscn`, as a copied one is until you
-make it local, has the line with no change, and so does a screen with no
-`%Dialog`. A dialog of your own, or one made local before 2.20.0, has no line
+make it local, has the line with no change on an app built with launcher 2.20.0
+or later, and so does a screen with no `%Dialog`: `builds_divider` is compiled
+into the app, and an older one draws no line. A dialog of your own, or one made local before 2.20.0, has no line
 until you add a `%DialogDivider` to its `%DialogList`. `builds_divider = false`
 in the config turns the line off.
 
 So `%DialogList` can now hold children that are not buttons. A screen script
 that walks them typed as `Button`, `for row: Button in %DialogList.get_children()`,
-stops with an error at the first line: check `row is Button` instead.
+stops with an error at the first line. Check `row.has_meta(&"overlay_item")`
+instead, which every row has and no line does.
 
 A branch's row in the Builds dialog can now have two lines: its title or name,
 then its newest build and when it was released, with a line break between

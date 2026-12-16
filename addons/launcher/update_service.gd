@@ -938,12 +938,17 @@ static func _catalog_title(value: Variant) -> String:
 	var title := ""
 	for i in text.length():
 		var code := text.unicode_at(i)
-		if (code >= 0x200b and code <= 0x200f) or (code >= 0x202a and code <= 0x202e) \
-				or (code >= 0x2060 and code <= 0x2069) or code == 0xfeff or code == 0xad:
+		# Not the zero-width non-joiner and joiner, U+200C and U+200D: Persian, Indic
+		# scripts and emoji sequences need them.
+		if code == 0x200b or code == 0x200e or code == 0x200f or code == 0x061c \
+				or (code >= 0x202a and code <= 0x202e) or (code >= 0x2060 and code <= 0x2069) \
+				or code == 0xfeff or code == 0xad:
 			continue
+		# Blank fillers too, so a title of nothing else is none.
 		var space := code < 0x20 or (code >= 0x7f and code <= 0xa0) or code == 0x1680 \
 				or (code >= 0x2000 and code <= 0x200a) or code == 0x2028 or code == 0x2029 \
-				or code == 0x202f or code == 0x205f or code == 0x3000
+				or code == 0x202f or code == 0x205f or code == 0x3000 or code == 0x115f \
+				or code == 0x1160 or code == 0x2800 or code == 0x3164 or code == 0xffa0
 		title += " " if space else String.chr(code)
 	return " ".join(title.split(" ", false))
 
@@ -1769,16 +1774,17 @@ func _short_build_name(build: Dictionary) -> String:
 func release_time_text(released_at: String) -> String:
 	if _config_on("builds_local_time"):
 		var now := int(Time.get_unix_time_from_system())
-		var local := _local_release_time(released_at, _device_utc_offset(now), now)
+		var local := _local_release_time(released_at, _device_utc_offset(), now)
 		if not local.is_empty():
 			return local
 	return released_at.left(10)
 
 
-## How many minutes the device's clock is ahead of UTC at [param now], daylight saving
-## included. From the local time rather than get_time_zone_from_system(), whose bias is
-## wrong in zones half an hour off the hour behind UTC, such as Newfoundland's.
-static func _device_utc_offset(now: int) -> int:
+## How many minutes the device's clock is ahead of UTC now, daylight saving included.
+## From the local time rather than get_time_zone_from_system(), whose bias is wrong in
+## zones half an hour off the hour behind UTC, such as Newfoundland's.
+static func _device_utc_offset() -> int:
+	var now := int(Time.get_unix_time_from_system())
 	var local := Time.get_unix_time_from_datetime_dict(Time.get_datetime_dict_from_system(false))
 	return roundi((local - now) / 60.0)
 
@@ -1869,8 +1875,9 @@ func _month_name(month: int) -> String:
 		_: return tr("Dec", "month")
 
 
-## Whether the Builds dialog draws a line between its branches and its settings row: with
-## builds_divider, and a %DialogDivider to draw (#138).
+## Whether the Builds dialog draws a line between its branches and its settings row:
+## builds_divider (#138). The launcher draws it only where the screen's dialog has a
+## %DialogDivider.
 func shows_builds_divider() -> bool:
 	return _config_on("builds_divider")
 
