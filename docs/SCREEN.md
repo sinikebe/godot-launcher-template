@@ -95,7 +95,8 @@ else changes.
 | `DialogList` | any `Container` | Emptied, and filled with a row for each item of a list, such as the builds. Hidden when there is none | **Required** in `%Dialog` |
 | `DialogPrimary` | `Button` | The dialog's main button: its text, and what it does. It takes focus when a dialog opens | **Required** in `%Dialog` |
 | `DialogSecondary` | `Button` | The second button, such as "Later": shown only when a dialog has one | **Required** in `%Dialog` |
-| `DialogRow` | `Button` | A pattern for the list's rows. The launcher takes it out of the tree and copies it for each row, keeping its look, its script, its children and the signals connected to it in the editor, to nodes inside the row or outside it. It shows each copy, sets its `text`, `disabled`, `mouse_filter` and `auto_translate_mode`, and connects its `pressed`. Put it in `%DialogList`, so you see it there while editing. A copy's children are not your scene's, so `%` does not reach them: a script on the row finds them with `$`, or make the row the root of a scene of its own | Rows are plain buttons of the theme's `OverlayListButton` variation |
+| `DialogRow` | `Button` | A pattern for the list's rows. The launcher takes it out of the tree and copies it for each row, keeping its look, its script, its children and the signals connected to it in the editor, to nodes inside the row or outside it. It shows each copy, sets its `text`, `disabled`, `mouse_filter` and `auto_translate_mode`, and connects its `pressed`. Put it in `%DialogList`, so you see it there while editing. A copy's children are not your scene's, so `%` does not reach them: a script on the row finds them with `$`, or make the row the root of a scene of its own. A row's `text` can run to more than one line, separated by line breaks: each branch in the Builds dialog has a second line saying its newest build. A script on the row can split it in its `_ready()`, which runs once the text is set | Rows are plain buttons of the theme's `OverlayListButton` variation |
+| `DialogDivider` | any `Control` | A pattern for a line between a list's rows, such as the one in the Builds dialog that sets the **Kept on this device** row apart from the branches. The launcher takes it out of the tree and copies it wherever a list has a line, showing each copy, with `focus_mode` None and `mouse_filter` Pass, so that focus moves past it and a swipe on it scrolls the list. Put it in `%DialogList`, so you see it there while editing | No line. The launcher's own dialog has one, an `HSeparator` of the theme's `OverlayDivider` variation |
 
 Some notes on these:
 
@@ -298,6 +299,20 @@ receives the pack sees it, whichever app build they have installed.
 
 Each version of the launcher's screen parts, and each part or hook added
 within one, with the launcher version that brought it.
+
+### Launcher 2.20.0, still version 1
+
+One part added: `%DialogDivider`, the line the Builds dialog draws between its
+branches and its **Kept on this device** row. A screen whose dialog is still an
+instance of the launcher's `default_dialog.tscn`, as a copied one is until you
+make it local, has the line with no change, and so does a screen with no
+`%Dialog`. A dialog of your own, or one made local before 2.20.0, has no line
+until you add a `%DialogDivider` to its `%DialogList`.
+
+Each branch's row in the Builds dialog now has two lines: its title or name,
+then its newest build and when it was released, with a line break between
+them in the row's `text`. A `%DialogRow` made for one line, or with a label of
+its own that shows the text, may need room for the second.
 
 ### Launcher 2.15.0, still version 1
 

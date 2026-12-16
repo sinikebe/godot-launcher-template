@@ -75,6 +75,7 @@ const PARTS := {
 	"DialogPrimary": "Button",
 	"DialogSecondary": "Button",
 	"DialogRow": "Button",
+	"DialogDivider": "Control",
 }
 
 ## The methods a screen's script can have for the launcher to call, as it calls them.
@@ -164,6 +165,9 @@ var _overlay_primary: Button
 var _overlay_secondary: Button
 ## %DialogRow, the button each row of a dialog's list is made from, or null.
 var _row_template: Button = null
+## %DialogDivider, the line between the Builds dialog's branches and its settings row
+## (#138), or null: then there is none.
+var _divider_template: Control = null
 ## The connections made in the editor from %DialogRow, or from inside it, to nodes
 ## outside it: [path in the row, signal, callable, flags]. duplicate() cannot carry
 ## those over once the template is out of the tree, so each row is given them.
@@ -636,6 +640,14 @@ func _take_dialog() -> void:
 		_row_template.get_parent().remove_child(_row_template)
 		_row_template.unique_name_in_owner = false
 		_detached.append(_row_template)
+	# The screen's, as its row is, or the launcher's own dialog's when that is the one shown.
+	_divider_template = _part(_screen, "DialogDivider")
+	if _divider_template == null and not _screen.is_ancestor_of(dialog):
+		_divider_template = _part(dialog, "DialogDivider")
+	if _divider_template != null:
+		_divider_template.get_parent().remove_child(_divider_template)
+		_divider_template.unique_name_in_owner = false
+		_detached.append(_divider_template)
 
 
 ## The launcher's own dialog, for a screen whose %Dialog it cannot use. On a layer of
@@ -1345,13 +1357,19 @@ func _say_branches() -> void:
 				marks.append(tr("default"))
 			if UpdateService.is_running_branch(branch):
 				marks.append(tr("running"))
+			# Its title or name, then on a line of its own what is in it (#138).
+			var text := _with_marks(UpdateService.branch_title(branch), marks)
+			var detail := UpdateService.branch_detail(branch)
 			items.append({
 				"id": branch_name,
-				"text": _with_marks(branch_name, marks),
+				"text": text if detail.is_empty() else text + "\n" + detail,
 				"action": _go_builds.bind({"page": "builds", "branch": branch_name}),
 			})
 	# Offline too: the limit needs no list.
 	if UpdateService.can_keep_builds():
+		# A setting, set apart from the branches (#138).
+		if not items.is_empty():
+			items.append({"divider": true})
 		items.append({
 			"id": FOCUS_KEPT_BUILDS,
 			"text": _with_marks(tr("Kept on this device"),
@@ -1410,7 +1428,12 @@ func _say_branch_builds() -> void:
 	# Following the app's own stream, the default branch on a release app and its own branch
 	# on a branch build, is returning to that stream, not a choice of build.
 	var own := branch_name == UpdateService.own_stream_branch()
+	# Titled by the catalog, with its name under the title (#138).
+	var title := UpdateService.branch_title(branch) if not branch.is_empty() else branch_name
 	var lines := PackedStringArray()
+	if title != branch_name:
+		# TRANSLATORS: under a branch's title in the Builds dialog: its name in the repository.
+		lines.append(tr("Branch %s.") % branch_name)
 	if own:
 		lines.append(tr("The builds this app updates to by itself."))
 	if builds.is_empty():
@@ -1444,7 +1467,7 @@ func _say_branch_builds() -> void:
 			"disabled": not UpdateService.pinned_state(branch, build).is_empty(),
 			"action": _go_builds.bind({"page": "confirm", "kind": "pin", "branch": branch_name, "build": build, "row": tag}),
 		})
-	_show_overlay(branch_name, "\n\n".join(lines), tr("Close"), Callable(self, "_hide_overlay"),
+	_show_overlay(title, "\n\n".join(lines), tr("Close"), Callable(self, "_hide_overlay"),
 		tr("Back"), _say_builds)
 	_overlay_secondary_action = _go_builds.bind({"page": "branches", "focus": branch_name})
 	_overlay_back = _overlay_secondary_action
@@ -1743,7 +1766,7 @@ func _show_overlay(title: String, body: String, primary_text: String,
 	_kept_list_focus = -1
 	_kept_list_focus_id = ""
 	if _resaying and focused != null and focused.get_parent() == _overlay_list:
-		_kept_list_focus = focused.get_index()
+		_kept_list_focus = _list_rows().find(focused)
 		_kept_list_focus_id = str(focused.get_meta(&"overlay_item", ""))
 	_fill_overlay_list([])
 	_overlay_wanted_width = _overlay_width
@@ -1908,6 +1931,9 @@ func _fill_overlay_list(items: Array, focus := "") -> void:
 		_overlay_list.remove_child(child)
 		child.queue_free()
 	for item: Dictionary in items:
+		if bool(item.get("divider", false)):
+			_add_list_divider()
+			continue
 		var button := _new_list_row()
 		button.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 		button.text = str(item["text"])
@@ -1931,9 +1957,11 @@ func _fill_overlay_list(items: Array, focus := "") -> void:
 	if _kept_list_focus >= 0:
 		# The same row, or the nearest one should the list have lost it.
 		var row := _list_row(_kept_list_focus_id)
-		if row == null:
-			row = _overlay_list.get_child(mini(_kept_list_focus, _overlay_list.get_child_count() - 1))
-		row.grab_focus()
+		var rows := _list_rows()
+		if row == null and not rows.is_empty():
+			row = rows[mini(_kept_list_focus, rows.size() - 1)]
+		if row != null:
+			row.grab_focus()
 		return
 	if _resaying:
 		return
@@ -1941,10 +1969,31 @@ func _fill_overlay_list(items: Array, focus := "") -> void:
 	if wanted != null:
 		wanted.grab_focus()
 		return
-	for button: Button in _overlay_list.get_children():
+	for button: Button in _list_rows():
 		if not button.disabled:
 			button.grab_focus()
 			return
+
+
+## The rows of the overlay's list, in order, without its dividers.
+func _list_rows() -> Array[Button]:
+	var rows: Array[Button] = []
+	for child in _overlay_list.get_children():
+		if child is Button:
+			rows.append(child)
+	return rows
+
+
+## A copy of the screen's %DialogDivider at the end of the overlay's list, or nothing when
+## it has none (#138). Never focused, and a swipe on it scrolls the list as one on a row does.
+func _add_list_divider() -> void:
+	if _divider_template == null:
+		return
+	var divider := _divider_template.duplicate() as Control
+	divider.visible = true
+	divider.focus_mode = Control.FOCUS_NONE
+	divider.mouse_filter = Control.MOUSE_FILTER_PASS
+	_overlay_list.add_child(divider)
 
 
 ## A row for the overlay's list: a copy of the screen's %DialogRow, with its look,
@@ -1971,7 +2020,7 @@ func _new_list_row() -> Button:
 func _list_row(id: String) -> Button:
 	if id.is_empty():
 		return null
-	for button: Button in _overlay_list.get_children():
+	for button: Button in _list_rows():
 		if str(button.get_meta(&"overlay_item")) == id:
 			return button
 	return null

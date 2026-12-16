@@ -73,6 +73,7 @@ func _initialize() -> void:
 	_test_switching()
 	_test_kept_builds()
 	_test_builds_view()
+	_test_builds_rows()
 	_test_catalog_answers()
 	_test_app_build_install()
 	await _test_app_build_apply()
@@ -1330,6 +1331,33 @@ func _test_catalog() -> void:
 	eq(parsed["branches"][1]["builds"][0], {"tag": "x-2", "manifest_url": DOWNLOADS + "x-2/manifest.json",
 			"content_version": 5, "version_name": "1.5", "released_at": "2026-12-01T00:00:00Z"},
 		"catalog: a build keeps what the launcher reads, as the types it reads them as")
+	check(not parsed["branches"][0].has("title") and not parsed["branches"][1].has("title"),
+		"catalog: with no titles, no branch has one")
+
+	# A readable title per branch (#138), beside "branches", so schema 1 still reads.
+	parsed = _us.parse_catalog(_json({"schema": 1, "titles": {
+		"feature/x": "  New\nenemies\t wave two ",
+		"main": "Stable",
+		"dev": "dev",
+		"gone": "Not listed",
+		"feature/y": 7,
+		"feature/z": "",
+	}, "branches": {
+		"main": [_cat_build("v1", 1)], "dev": [_cat_build("d", 2)], "feature/x": [_cat_build("x", 3)],
+		"feature/y": [_cat_build("y", 4)], "feature/z": [_cat_build("z", 5)],
+	}}), REPO, "main")
+	eq(parsed["error"], "", "catalog titles: a catalog with titles is still schema 1")
+	var titles := {}
+	for branch: Dictionary in parsed["branches"]:
+		titles[branch["name"]] = branch.get("title", null)
+	eq(titles, {"main": "Stable", "dev": null, "feature/x": "New enemies wave two", "feature/y": null, "feature/z": null},
+		"catalog titles: text on one line; none for a title that is its name, empty or not text, nor for a branch not listed")
+	eq([_us.branch_title(parsed["branches"][0]), _us.branch_title(parsed["branches"][1])], ["Stable", "dev"],
+		"catalog titles: a branch is named by its title, or by its name")
+	for not_a_map: Variant in [["Stable"], "Stable", 3, null]:
+		parsed = _us.parse_catalog(_json({"schema": 1, "titles": not_a_map, "branches": {"main": [_cat_build("v1", 1)]}}), REPO, "main")
+		eq([parsed["error"], parsed["branches"][0].has("title")], ["", false],
+			"catalog titles: titles that are not a map are ignored: %s" % JSON.stringify(not_a_map))
 
 	# Only what the catalog lists (#132): not a default branch it lacks, nor the branch an
 	# app was built from, once the catalog drops it.
@@ -2007,9 +2035,14 @@ func _test_builds_view() -> void:
 	_bi.content_version = 7
 	eq(_us.running_build_label(), "build 7", "builds view: or by number when it is not listed")
 	_bi.content_version = 5
-	eq(_us.build_label(v6, main["builds"]), "v1.6 (build 6)  ·  2026-12-01", "builds view: a build's label and date")
+	var released: String = _us.release_time_text("2026-12-01T00:00:00Z")
+	check(released != "2026-12-01", "(setup) released in local time: " + released)
+	eq(_us.build_label(v6, main["builds"]), "v1.6 (build 6)  ·  " + released, "builds view: a build's label and when it was released")
 	var twin: Dictionary = _us._catalog_build(_json(_cat_build("v6-again", 6)), DOWNLOADS)
-	eq(_us.build_label(v6, [v6, twin]), "v1.6 (build 6) (v6)  ·  2026-12-01", "builds view: labels that collide get their tags")
+	eq(_us.build_label(v6, [v6, twin]), "v1.6 (build 6) (v6)  ·  " + released, "builds view: labels that collide get their tags")
+	config.builds_local_time = false
+	eq(_us.build_label(v6, main["builds"]), "v1.6 (build 6)  ·  2026-12-01", "builds view: the UTC date, with local time off")
+	config.builds_local_time = true
 	var undated := v6.duplicate()
 	undated["released_at"] = ""
 	eq(_us.build_label(undated, [undated]), "v1.6 (build 6)", "builds view: no date, no separator")
@@ -2164,6 +2197,76 @@ func _test_builds_view() -> void:
 	_us._finish(_us.State.IDLE, "")
 
 
+## What the Builds dialog's rows say (#138): a branch's newest build, and when a build was
+## released in the device's time, from a fixed clock and time zone.
+func _test_builds_rows() -> void:
+	var config: LauncherConfig = _bi.config
+	var saved := [config.builds_show_newest, config.builds_local_time]
+	var now := Time.get_unix_time_from_datetime_dict({"year": 2026, "month": 12, "day": 16, "hour": 12, "minute": 0, "second": 0})
+	var cases := [
+		["2026-12-15T15:35:00Z", 0, "15 Dec, 15:35", "UTC"],
+		["2026-12-15T15:35:00Z", 120, "15 Dec, 17:35", "in a zone ahead of UTC"],
+		["2026-12-15T15:35:00Z", -300, "15 Dec, 10:35", "in a zone behind UTC"],
+		["2026-12-15T23:30:00Z", 60, "16 Dec, 00:30", "on the next day there"],
+		["2026-12-15T17:35:00+02:00", 0, "15 Dec, 15:35", "from a time with its offset"],
+		["2026-12-15T17:35+0200", 0, "15 Dec, 15:35", "from an offset without a colon, and no seconds"],
+		["2026-12-15T10:05:00-05:30", 0, "15 Dec, 15:35", "from a negative offset with minutes"],
+		["2026-12-15T15:35:00", 0, "15 Dec, 15:35", "a time without a zone is UTC"],
+		["2026-12-15 15:35:07.123z", 0, "15 Dec, 15:35", "with a space, fractions of a second and a small z"],
+		["2026-12-15", 600, "15 Dec", "a date alone is that day, in any zone"],
+		["2026-12-15", -600, "15 Dec", "behind UTC too"],
+		["2025-03-02T08:00:00Z", 0, "2 Mar 2025, 08:00", "with its year when that is another"],
+		["2025-03-02", 0, "2 Mar 2025", "a date alone too"],
+		["2027-01-01T00:30:00Z", 0, "1 Jan 2027, 00:30", "a time next year"],
+	]
+	for case: Array in cases:
+		eq(_us._local_release_time(case[0], case[1], now), case[2], "release time: %s" % case[3])
+	# The year is the device's: at 00:30 UTC on 1 January, an hour behind UTC it is still 2026.
+	var new_year := now + 15 * 86400 + 12 * 3600 + 1800
+	eq(_us._local_release_time("2026-12-31T22:00:00Z", -60, new_year), "31 Dec, 21:00",
+		"release time: the year is the one the device is in")
+	eq(_us._local_release_time("2026-12-31T22:00:00Z", 0, new_year), "31 Dec 2026, 22:00",
+		"release time: and not the one UTC has reached")
+	var months := []
+	for month in range(1, 13):
+		months.append(_us._local_release_time("2026-%02d-01" % month, 0, now))
+	eq(months, ["1 Jan", "1 Feb", "1 Mar", "1 Apr", "1 May", "1 Jun", "1 Jul", "1 Aug", "1 Sep", "1 Oct", "1 Nov", "1 Dec"],
+		"release time: every month by its short name")
+	for bad: String in ["", "yesterday", "2026-13-01", "2026-00-10", "2026-02-31", "2026-02-29", "2026-12-32",
+			"2026-12-15T24:00:00Z", "2026-12-15T15:60Z", "2026-12-15T15:35:61Z", "2026-12-15T15:35+2",
+			"2026-12-15T15:35:00Z trailing", "15/12/2026", "2026-12-15T", "2026-12-15T15:35+24:00", "2026-12-15T15:35-02:60"]:
+		eq(_us._local_release_time(bad, 0, now), "", "release time: not one: %s" % JSON.stringify(bad))
+	eq(_us._local_release_time("2028-02-29", 0, now), "29 Feb 2028", "release time: a leap day is one")
+
+	config.builds_local_time = false
+	eq([_us.release_time_text("2026-12-15T15:35:00Z"), _us.release_time_text("2026-12-15")], ["2026-12-15", "2026-12-15"],
+		"release time: off, the catalog's date, as before")
+	config.builds_local_time = true
+	eq(_us.release_time_text("not a date at all"), "not a date", "release time: one it cannot read is shown as before")
+	eq(_us.release_time_text(""), "", "release time: none, nothing")
+	eq(_us.release_time_text("2026-12-15"), "15 Dec" if Time.get_datetime_dict_from_system(true)["year"] == 2026 else "15 Dec 2026",
+		"release time: on, a date in the device's time")
+	check(not _us._config_on("no_such_field"), "release time: a field the app's config lacks is off")
+
+	# A branch's second line: its name under a title, then its newest build.
+	var d: String = _us.release_time_text("2026-12-01T00:00:00Z")
+	var builds := [_cat_build("v6", 6), _cat_build("v5", 5)]
+	var plain := {"name": "main", "default": true, "builds": builds}
+	var titled := {"name": "76-some-feature", "title": "Some feature", "default": false, "builds": builds}
+	eq([_us.branch_detail(plain), _us.branch_detail(titled)], ["v1.6 · " + d, "76-some-feature · v1.6 · " + d],
+		"branch row: the newest build and when, under a title its name first")
+	var unnamed := _cat_build("u7", 7)
+	unnamed.erase("version_name")
+	unnamed.erase("released_at")
+	eq(_us.branch_detail({"name": "dev", "builds": [unnamed]}), "build 7", "branch row: a build with no name or date, by its number")
+	eq(_us.branch_detail({"name": "dev", "builds": []}), "", "branch row: no builds, nothing")
+	config.builds_show_newest = false
+	eq([_us.branch_detail(plain), _us.branch_detail(titled)], ["", "76-some-feature"],
+		"branch row: off, nothing but a titled branch's name")
+	config.builds_show_newest = saved[0]
+	config.builds_local_time = saved[1]
+
+
 func _test_catalog_answers() -> void:
 	var config: LauncherConfig = _bi.config
 	var saved := [config.update_repo, config.build_catalog_url]
@@ -2281,7 +2384,8 @@ func _test_catalog_answers() -> void:
 
 ## The texts of the Builds dialog's list, and which can be pressed.
 func _list_of(launcher: Node) -> Array:
-	return launcher._overlay_list.get_children().map(func(b: Button) -> Array: return [b.text, not b.disabled])
+	return launcher._overlay_list.get_children().map(func(b: Control) -> Array:
+		return [b.text, not b.disabled] if b is Button else ["---", false])
 
 
 # ---------------------------------------------------------------------------
@@ -2534,6 +2638,9 @@ unique_name_in_owner = true
 unique_name_in_owner = true
 script = ExtResource("3")
 text = "row"
+[node name="DialogDivider" type="ColorRect" parent="Dialog/DialogFrame/Box/DialogScroll/Content/DialogList"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 2)
 [node name="DialogSecondary" type="Button" parent="Dialog/DialogFrame/Box"]
 unique_name_in_owner = true
 [node name="DialogPrimary" type="Button" parent="Dialog/DialogFrame/Box"]
@@ -2665,6 +2772,9 @@ func _test_game_screen() -> void:
 	_write("user://ci_panel.tscn", PANEL_SCENE)
 	_write("user://ci_screen_full.tscn", FULL_SCREEN.replace("VERSION", str(version)))
 	_write("user://ci_screen_old.tscn", FULL_SCREEN.replace("VERSION", str(version + 1)))
+	# The same, with no %DialogDivider.
+	_write("user://ci_screen_no_divider.tscn", FULL_SCREEN.replace("VERSION", str(version))
+		.replace('[node name="DialogDivider"', '[node name="NotADivider"'))
 	_write("user://ci_screen_bad.tscn", BAD_SCREEN)
 	_write("user://ci_screen_two_dialogs.tscn", TWO_DIALOGS_SCREEN)
 	_write("user://ci_screen_odd.tscn", ODD_SCREEN.replace("VERSION", str(version)))
@@ -2740,6 +2850,18 @@ func _test_game_screen() -> void:
 	check(rows[1].disabled and rows[0].mouse_filter == Control.MOUSE_FILTER_PASS, "game screen: filled in as any row is")
 	check(rows.all(func(row: Button) -> bool: return row.is_connected("pressed", Callable(screen, "_on_row_pressed"))),
 		"game screen: each connected as the template was in the editor, to the screen outside it")
+	# A line between rows is a copy of %DialogDivider (#138), any Control, taken out too.
+	check(launcher._divider_template is ColorRect and not launcher._divider_template.is_inside_tree(),
+		"game screen: the divider template is taken out of the tree")
+	launcher._fill_overlay_list([{"id": "a", "text": "A"}, {"divider": true}, {"id": "b", "text": "B"}])
+	var listed: Array = launcher._overlay_list.get_children()
+	eq(listed.map(func(node: Node) -> String: return node.get_class()), ["Button", "ColorRect", "Button"],
+		"game screen: a copy of the divider where the list has one")
+	var line: Control = listed[1]
+	eq([line.visible, line.focus_mode, line.mouse_filter], [true, Control.FOCUS_NONE, Control.MOUSE_FILTER_PASS],
+		"game screen: shown, never focused, and a swipe on it scrolls the list")
+	var list_rows: Array = launcher._list_rows()
+	eq(list_rows, [listed[0], listed[2]], "game screen: and not one of the rows")
 	launcher._fill_overlay_list([])
 
 	# A dialog opens with the screen's animation, and stays on screen, closed, while
@@ -2847,6 +2969,16 @@ func _test_game_screen() -> void:
 	check(_has_problem(launcher, "made for version %d" % (version + 1)), "game screen: and reported")
 	_close_launcher(launcher)
 
+	# A screen with no %DialogDivider has no line: the launcher adds none of its own.
+	launcher = _open_screen("user://ci_screen_no_divider.tscn")
+	check(launcher._overlay == launcher._screen.get_node("%Dialog") and launcher._divider_template == null,
+		"game screen: its own dialog, with no divider")
+	launcher._fill_overlay_list([{"id": "a", "text": "A"}, {"divider": true}, {"id": "b", "text": "B"}])
+	eq(launcher._overlay_list.get_children().map(func(node: Node) -> String: return node.text), ["A", "B"],
+		"game screen: so its list has none")
+	launcher._fill_overlay_list([])
+	_close_launcher(launcher)
+
 	launcher = _open_screen("user://ci_screen_bad.tscn")
 	screen = launcher._screen
 	eq(screen.scene_file_path, "user://ci_screen_bad.tscn", "game screen: one with problems is still shown")
@@ -2864,6 +2996,9 @@ func _test_game_screen() -> void:
 	launcher._show_overlay("Title", "Body", "OK", Callable(launcher, "_hide_overlay"), "Later", Callable())
 	await process_frame
 	check(launcher._overlay.is_visible_in_tree() and launcher._overlay_secondary.visible, "game screen: which works")
+	check(launcher._divider_template is HSeparator
+		and launcher._divider_template.theme_type_variation == &"OverlayDivider",
+		"game screen: with the launcher's own divider, as the launcher's own dialog has it")
 	eq(launcher._overlay.get_global_rect(), launcher.get_viewport().get_visible_rect(),
 		"game screen: covering the window, though the screen's root is a container")
 	eq(launcher._overlay_primary.get_theme_stylebox("normal"),
@@ -2946,7 +3081,7 @@ func _test_game_screen() -> void:
 	config.set("play_fade_seconds", saved[2])
 	quit_on_go_back = saved[3]
 	for file in ["ci_screen.gd", "ci_odd_screen.gd", "ci_row.gd", "ci_menu.tscn", "ci_other_menu.tscn", "ci_panel.tscn",
-			"ci_screen_full.tscn", "ci_screen_old.tscn", "ci_screen_bad.tscn", "ci_screen_two_dialogs.tscn",
+			"ci_screen_full.tscn", "ci_screen_old.tscn", "ci_screen_no_divider.tscn", "ci_screen_bad.tscn", "ci_screen_two_dialogs.tscn",
 			"ci_screen_odd.tscn", "ci_screen_scriptless.tscn", "ci_screen_node2d.tscn",
 			"ci_spare_args_screen.gd", "ci_screen_spare_args.tscn"]:
 		DirAccess.remove_absolute("user://" + file)
@@ -3075,6 +3210,14 @@ theme = ExtResource("2")
 		[&"Button", 29], "look: a row variation without its base type is given it, and keeps its items")
 	check(not looks.with_look_variations(Theme.new()).get_type_list().has("OverlayListButton"),
 		"look: a theme without one styles the rows as its other buttons")
+	# Its line between the branches and the setting (#138), likewise.
+	var divider_theme := Theme.new()
+	divider_theme.set_constant("separation", "OverlayDivider", 3)
+	var divider_looks: Theme = looks.with_look_variations(divider_theme)
+	eq([divider_looks.get_type_variation_base("OverlayDivider"), divider_looks.get_constant("separation", "OverlayDivider")],
+		[&"HSeparator", 3], "look: a divider variation without its base type is given it, and keeps its items")
+	check(not looks.with_look_variations(Theme.new()).get_type_list().has("OverlayDivider"),
+		"look: a theme without one draws the line as its HSeparator")
 	var no_styles: Theme = looks.with_look_variations(rows, null)
 	eq(no_styles.get_color("font_color", "OverlayTitle") if no_styles != null else Color.TRANSPARENT, own.get_color("font_color", "OverlayTitle"),
 		"look: with no launcher theme to take them from, a game's hooks having cleared it, the bundled one's")
@@ -3250,9 +3393,10 @@ func _test_builds_dialog() -> void:
 	launcher._go_builds({"page": "branches"})
 	check(launcher._overlay.visible and launcher._builds_showing, "dialog: the branch list opens")
 	eq(launcher._overlay_title.text, "Builds", "dialog: titled")
-	eq(_list_of(launcher), [["main  —  default", true], ["feature/a  —  running", true],
-		["Kept on this device  —  up to 1 build", true]],
-		"dialog: the branches, the default first, the running one marked; then the builds kept on the device")
+	var d: String = _us.release_time_text("2026-12-01T00:00:00Z")
+	eq(_list_of(launcher), [["main  —  default\nv1.6 · " + d, true], ["feature/a  —  running\nv1.8 · " + d, true],
+		["---", false], ["Kept on this device  —  up to 1 build", true]],
+		"dialog: the branches, the default first, the running one marked, each with its newest build; then, set apart, the builds kept on the device")
 	check(launcher._overlay_body.text.begins_with("Running v1.3 (build 3) from feature/a, pinned to it."),
 		"dialog: says what runs now")
 	eq([launcher._overlay_secondary.visible, launcher._overlay_secondary.text], [true, "Return to default build"],
@@ -3263,13 +3407,52 @@ func _test_builds_dialog() -> void:
 	var row: Button = launcher._overlay_list.get_child(0)
 	eq([row.mouse_filter, row.theme_type_variation], [Control.MOUSE_FILTER_PASS, &"OverlayListButton"],
 		"dialog: a swipe on a row reaches the scroll; rows are styled by the theme")
+	var divider: Control = launcher._overlay_list.get_child(2)
+	check(divider is HSeparator and divider.theme_type_variation == &"OverlayDivider"
+		and divider.focus_mode == Control.FOCUS_NONE and divider.visible,
+		"dialog: the setting is set apart by the theme's line, which is never focused")
+
+	# A branch the catalog gives a title (#138): named by it, its name on the line under it.
+	_us._take_catalog(_json({"schema": 1, "titles": {"feature/a": "Feature A"}, "branches": {
+		"feature/a": [_cat_build("tag-a2", 8), _cat_build("tag-a", 3)],
+		"main": [_cat_build("v6", 6), _cat_build("v5", 5), _cat_build("v4", 4), _cat_build("v2", 2)],
+	}}), false)
+	launcher._go_builds({"page": "branches"})
+	eq(_list_of(launcher)[1], ["Feature A  —  running\nfeature/a · v1.8 · " + d, true],
+		"dialog: a titled branch is listed by its title, with its name under it")
+	(launcher._overlay_list.get_child(1) as Button).pressed.emit()
+	eq(launcher._overlay_title.text, "Feature A", "dialog: its page is titled by it")
+	check(launcher._overlay_body.text.begins_with("Branch feature/a.\n\n"), "dialog: and says its name first")
+	eq(_list_of(launcher)[0], ["Follow the latest on feature/a", true], "dialog: what acts on it names the branch")
+	# Turned off, the rows read as before launcher 2.20.0: a titled branch still says its name.
+	config.builds_show_newest = false
+	config.builds_local_time = false
+	launcher._go_builds({"page": "builds", "branch": "feature/a"})
+	eq(_list_of(launcher)[1], ["v1.8 (build 8)  ·  2026-12-01  —  latest", true], "dialog: off, a build's date is the catalog's")
+	launcher._go_builds({"page": "branches"})
+	eq(_list_of(launcher), [["main  —  default", true], ["Feature A  —  running\nfeature/a", true], ["---", false],
+		["Kept on this device  —  up to 1 build", true]], "dialog: off, the branches say no build")
+	config.builds_show_newest = true
+	config.builds_local_time = true
+	# Said again in another language, focus on the setting past the line stays there.
+	(launcher._overlay_list.get_child(3) as Button).grab_focus()
+	launcher._resaying = true
+	launcher._overlay_resay.call()
+	launcher._resaying = false
+	eq(launcher.get_viewport().gui_get_focus_owner(), launcher._overlay_list.get_child(3),
+		"dialog: a language change keeps focus on the setting, past the line")
+	_us._take_catalog(_catalog({
+		"feature/a": [_cat_build("tag-a2", 8), _cat_build("tag-a", 3)],
+		"main": [_cat_build("v6", 6), _cat_build("v5", 5), _cat_build("v4", 4), _cat_build("v2", 2)],
+	}), false)
+	launcher._go_builds({"page": "branches"})
 
 	(launcher._overlay_list.get_child(1) as Button).pressed.emit()
 	eq(launcher._overlay_title.text, "feature/a", "dialog: a branch opens on its builds")
 	eq(_list_of(launcher), [
 		["Follow the latest on feature/a", true],
-		["v1.8 (build 8)  ·  2026-12-01  —  latest", true],
-		["v1.3 (build 3)  ·  2026-12-01  —  running, pinned", false],
+		["v1.8 (build 8)  ·  " + d + "  —  latest", true],
+		["v1.3 (build 3)  ·  " + d + "  —  running, pinned", false],
 	], "dialog: following first, then the builds newest first; the pinned running one cannot be chosen again")
 	eq(launcher._overlay_secondary.text, "Back", "dialog: a branch's page goes back")
 
@@ -3470,10 +3653,10 @@ func _test_builds_dialog() -> void:
 	launcher._go_builds({"page": "builds", "branch": "main"})
 	eq(_list_of(launcher), [
 		["Follow the latest on main", true],
-		["v1.6 (build 6)  ·  2026-12-01  —  latest", true],
-		["v1.5 (build 5)  ·  2026-12-01", true],
-		["v1.4 (build 4)  ·  2026-12-01", true],
-		["v1.2 (build 2)  ·  2026-12-01", true],
+		["v1.6 (build 6)  ·  " + d + "  —  latest", true],
+		["v1.5 (build 5)  ·  " + d, true],
+		["v1.4 (build 4)  ·  " + d, true],
+		["v1.2 (build 2)  ·  " + d, true],
 	], "dialog: the own branch; following it is the way back")
 	(launcher._overlay_list.get_child(2) as Button).pressed.emit()
 	check(not launcher._overlay_body.text.contains("older than"), "dialog: the build the app was installed with is not older")
@@ -3532,8 +3715,8 @@ func _test_builds_dialog() -> void:
 	_us._take_catalog(_catalog({"dev": [_cat_build("d1", 7)], "main": [_cat_build("v6", 6), _cat_build("v5", 5)]}), false)
 	inspection["result"] = {"ok": true, "size": 2048, "app_build": _bi.binary_version, "error": ""}
 	launcher._go_builds({"page": "branches"})
-	eq(_list_of(launcher), [["main  —  default", true], ["dev", true], ["Kept on this device  —  up to 1 build", true]],
-		"dialog: a branch build lists the catalog's branches only")
+	eq(_list_of(launcher), [["main  —  default\nv1.6 · " + d, true], ["dev\nv1.7 · " + d, true], ["---", false],
+		["Kept on this device  —  up to 1 build", true]], "dialog: a branch build lists the catalog's branches only")
 	check(launcher._overlay_body.text.begins_with(
 		"Running build 5 from feature-old, following its latest build. feature-old is not in the build catalog."),
 		"dialog: and says its own branch runs, gone from the catalog")
