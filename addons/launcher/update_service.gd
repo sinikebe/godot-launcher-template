@@ -376,10 +376,11 @@ func _build_info_constant(name: String) -> String:
 ## Whether a build that needs another app build can be switched to in the app (#137): the
 ## game leaves LauncherConfig.switch_app_builds on, and this platform installs app builds
 ## in the app, as Windows, Linux and Android do. Otherwise the launcher says which app build
-## the build needs and offers its release page. A config from before the field switches.
+## the build needs and offers its release page. Not from an app built before launcher 2.19.0:
+## its config has no field to turn this off with, and a game must be able to.
 func switches_app_builds() -> bool:
 	var config := BuildInfo.config
-	if "switch_app_builds" in config and not bool(config.get("switch_app_builds")):
+	if not "switch_app_builds" in config or not bool(config.get("switch_app_builds")):
 		return false
 	return BuildInfo.is_android() or OS.get_name() in ["Windows", "Linux"]
 
@@ -760,8 +761,10 @@ func _hand_off_to_installer() -> State:
 		_restore_files(left)
 		# The APK sits in private storage, so there is nothing the user could
 		# open by hand. Send them to the release page instead -- a browser
-		# download lands somewhere they can install from.
-		OS.shell_open(_releases_url(_release_branch()))
+		# download lands somewhere they can install from. For a build's app
+		# build (#137), that build's own release.
+		OS.shell_open(_manual_download_url if not _app_switch.is_empty() and not _manual_download_url.is_empty()
+			else _releases_url(_release_branch()))
 		return _fail(tr("Could not open the installer. Opened the releases page so you can download the APK directly."))
 
 	return _finish(State.INSTALL_HANDOFF, "")

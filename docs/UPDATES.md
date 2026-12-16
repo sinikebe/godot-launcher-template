@@ -891,16 +891,27 @@ Windows, Linux and Android the launcher installs that app build for it (#137):
   brings the release app back. On Android it is installed beside the release
   app, which stays as it is: the player opens it to play that build. The dialog
   says so before anything is downloaded.
-- **An older app build on Android** installs over the app only when the game
-  gives every build the same `versionCode`. Otherwise Android refuses it, and the
-  build can only be installed once the app is uninstalled, which deletes its
-  saves. The dialog warns when the build needs an older app build.
-- **What the app leaves.** Just before the new app build goes in, the launcher
-  drops the app's staged content update (`user://update_state.json`) and its
-  chosen build (`user://build_selection.json`): the app build switched to runs
-  its own build, and a staged pack for this app build must never mount on
-  another. Should the swap fail on Linux, both are put back. An Android app
-  installed beside this one leaves both as they are.
+- **An older app build on Android** installs over the app only when its
+  `versionCode` is not lower than the installed one's. The template's pipeline
+  gives every build its `content_version` as its `versionCode`
+  (`ci/prepare_build.sh`), so with it Android refuses an older app build, and
+  the build can only be installed once the app is uninstalled, which deletes its
+  saves. A game whose pipeline gives every build the same `versionCode` is not
+  refused. The dialog warns when the build needs an older app build. The same
+  goes for a branch's app installed already with a newer build than the one
+  chosen: Android refuses to install the older one over it.
+- **What the app leaves.** Just before the new app build goes in (on Windows
+  before the game closes for the swap, on Android before the system installer
+  opens), the launcher drops the app's staged content update
+  (`user://update_state.json`) and its chosen build
+  (`user://build_selection.json`): the app build switched to runs its own build,
+  and a staged pack for this app build must never mount on another. Both are put
+  back when the Linux swap fails, or when the Windows helper or the Android
+  installer cannot be started. They are not put back when the player declines
+  Android's installer, or when the Windows swap fails after the game has closed:
+  the app then runs its own build at its next launch, and its next check offers
+  the staged update again. An Android app installed beside this one leaves both
+  as they are.
 - **Following a branch** that moves to another app build: the next check offers
   it as an app update, *New build on <branch> available*, with **Update app**.
   When it is another app, the bar asks first, saying so, even with no notes to
@@ -914,9 +925,10 @@ files the launcher refuses), and every build on macOS, the web and iOS, gets its
 release page instead, as before launcher 2.19.0.
 
 `switch_app_builds = false` in the config turns this off: the dialog then says
-which app build the build needs and offers its release page. An app built before
-launcher 2.19.0 has no such field to read, and switches; **Builds** itself is
-shown only once the game publishes a catalog.
+which app build the build needs and offers its release page. **It needs a new app
+build.** An app built before launcher 2.19.0 has no such field to read, so it
+offers the release page, as before, even once a content update brings it this
+launcher's code. After syncing the launcher, ship a `binary_version` bump.
 
 ### Keeping builds on the device
 

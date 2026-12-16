@@ -54,9 +54,11 @@ the first rename.
 build switched to runs its own build, and BuildInfo mounts a staged pack newer than an
 app build's own content without asking which app build it was made for. So
 `_leave_for_app_build()` removes `update_state.json` and `build_selection.json` just
-before the swap or the installer, never earlier (not in the editor, not on a download
-that fails), and `_restore_files()` puts them back when the Linux swap or the Windows
-helper fails to start. An ordinary app update (`_app_switch` empty) and an Android app
+before the swap, the Windows helper or the Android installer, never earlier (not in
+the editor, not on a download that fails), and `_restore_files()` puts them back when
+the Linux swap fails or the Windows helper or the Android installer cannot be started.
+A player who declines Android's installer, or a Windows swap that fails once the game
+has closed, leaves them removed: the app then runs its own build, which is safe. An ordinary app update (`_app_switch` empty) and an Android app
 installed beside this one leave both alone. `_app_switch` must never outlive the
 pending app build: `_clear_pending()` and `_interpret_manifest()` reset it, so an
 ordinary update is never taken for a switch.
@@ -119,8 +121,9 @@ game's repository, so it is never trusted for where to fetch from: a build whose
 one tag segment and one file, with escapes decoded and no climbing out -- is
 left out by `_catalog_build()`, and `choose_build()` checks again whatever it is
 handed. Its manifest and pack are then fetched and verified exactly as an
-update's are, and a build for another `binary_version` is never switched to in
-the app.
+update's are, and a build for another `binary_version` is never switched to by
+its content pack: it is installed as its app build when `_app_build_entry()` allows
+(#137), and otherwise its release page is offered.
 
 **Only the player moves a chosen build backwards or sideways.** A pinned build's
 check reports PINNED and offers nothing; a build that follows its branch is
