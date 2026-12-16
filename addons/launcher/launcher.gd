@@ -1346,7 +1346,8 @@ func _check_stream(view: Dictionary) -> void:
 	if not UpdateService.is_busy() or UpdateService.is_checking_stream():
 		if UpdateService.is_checking_stream():
 			await UpdateService.check_completed
-		elif not UpdateService.stream_update_offered():
+		# Never from a restart due: a check would offer what is downloaded already once more.
+		elif not UpdateService.stream_update_offered() and UpdateService.state != UpdateService.State.RESTART_REQUIRED:
 			await _stream_checker.call()
 		outcome = _stream_outcome()
 	view["check"] = {"outcome": outcome,
@@ -1889,7 +1890,8 @@ func _do_install_stream_update(version: int) -> void:
 func _stop_then_check_stream(branch_name: String) -> void:
 	if UpdateService.is_busy():
 		UpdateService.cancel()
-	_go_builds(_install_latest_view(_listed_branch(branch_name)))
+	var branch := _listed_branch(branch_name)
+	_go_builds(_install_latest_view(branch) if not branch.is_empty() else {"page": "branches"})
 
 
 ## Ends a choice of build made this session for the next launch, by [param end], then offers
@@ -1897,8 +1899,9 @@ func _stop_then_check_stream(branch_name: String) -> void:
 ## branch_name] opens (#143). Not when something else has been opened meanwhile.
 func _do_return_then_install(end: Callable, branch_name: String) -> void:
 	await end.call()
-	if UpdateService.stream_update_offered() and not _overlay_open:
-		_go_builds(_install_latest_view(_listed_branch(branch_name)))
+	var branch := _listed_branch(branch_name)
+	if UpdateService.stream_update_offered() and not _overlay_open and not branch.is_empty():
+		_go_builds(_install_latest_view(branch))
 
 
 func _do_return() -> void:
@@ -2198,7 +2201,8 @@ func _lay_out_list_buttons() -> void:
 	var asides: Array[Button] = []
 	var rows_tall := true
 	# A list of one column; in a grid, left and right are Godot's to find.
-	var column := _overlay_list is VBoxContainer
+	var column := (_overlay_list is BoxContainer and (_overlay_list as BoxContainer).vertical) \
+		or (_overlay_list is GridContainer and (_overlay_list as GridContainer).columns == 1)
 	for child in _overlay_list.get_children():
 		if child.has_meta(&"overlay_pair"):
 			var row: Button = child.get_child(0)
@@ -2238,7 +2242,8 @@ func _label_width(button: Button) -> float:
 	var width := _one_line_width(button, text)
 	if mode != TextServer.AUTOWRAP_OFF and words.size() > 1:
 		for split in range(1, words.size()):
-			width = minf(width, maxf(_one_line_width(button, " ".join(words.slice(0, split))),
+			# The first line with the space it ends on, which Godot counts when it wraps.
+			width = minf(width, maxf(_one_line_width(button, " ".join(words.slice(0, split)) + " "),
 				_one_line_width(button, " ".join(words.slice(split)))))
 	button.text = text
 	button.autowrap_mode = mode

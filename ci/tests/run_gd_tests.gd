@@ -2396,6 +2396,20 @@ func _test_install_latest_state() -> void:
 	_us.state = _us.State.RESTART_REQUIRED
 	eq(_us.install_latest_state(ahead), "restart", "install latest: nor while a restart is due at all")
 	_us.state = _us.State.IDLE
+	# Ending a switch due, nothing chosen running, with the own stream's update staged:
+	# the restart runs that update, and no check offers it again before it.
+	_write_text("user://ci_staged_update.pck", "staged")
+	_bi.write_state({"content_version": 6, "branch": _us._release_branch(), "pack_path": "user://ci_staged_update.pck"})
+	_bi.write_selection(a2)
+	_us._choice_awaits_restart = true
+	var serial_before: int = _us._check_serial
+	var returned: int = await _us.return_to_default()
+	eq([returned, _us._check_serial == serial_before, _us.pending_switch(), _bi.read_selection().is_empty()],
+		[_us.State.RESTART_REQUIRED, true, "", true],
+		"install latest: ending a switch with an update staged asks to restart, checking nothing")
+	_bi.clear_state()
+	DirAccess.remove_absolute("user://ci_staged_update.pck")
+	_us._finish(_us.State.IDLE, "")
 	# The app build replaced under this process: nothing installs before the restart.
 	_us._app_build_installed = true
 	eq([_us.install_latest_state(main), _us.install_latest_state(feature)], ["restart", "restart"],
@@ -3329,6 +3343,19 @@ func _test_install_latest() -> void:
 	one_line.free()
 	check(main_install.autowrap_mode != TextServer.AUTOWRAP_OFF and main_install.custom_minimum_size.x < one_line_width,
 		"install latest: beside rows of two lines its label wraps, narrower than on one (%s < %s)" % [main_install.custom_minimum_size.x, one_line_width])
+	# A label of three words still takes no more than two lines.
+	main_install.text = "Neueste Version installieren"
+	feature_install.text = "Installieren"
+	launcher._lay_out_list_buttons()
+	await process_frame
+	await process_frame
+	check(main_install.size.y <= row.get_combined_minimum_size().y + 0.5,
+		"install latest: a label of three words wraps onto two lines at most (%s <= %s)" % [main_install.size.y, row.get_combined_minimum_size().y])
+	launcher._go_builds({"page": "branches"})
+	pair = launcher._overlay_list.get_child(0)
+	row = pair.get_child(0)
+	main_install = pair.get_child(1)
+	feature_install = launcher._overlay_list.get_child(1).get_child(1)
 	# Left from a row, and right from its button, lead nowhere: past them is the screen behind.
 	eq([row.focus_neighbor_left, main_install.focus_neighbor_right, row.focus_neighbor_right, main_install.focus_neighbor_left],
 		[^".", ^".", ^"", ^""], "install latest: left and right stay in the dialog, and move between row and button")

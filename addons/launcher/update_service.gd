@@ -1165,6 +1165,10 @@ func _return_to_own_stream() -> State:
 		_choice_awaits_restart = true
 		return _finish(State.RESTART_REQUIRED, "")
 	_choice_awaits_restart = false
+	# An update of the own stream downloaded already is what the restart runs: a check now
+	# would compare against the build still mounted, and offer that update once more (#143).
+	if _staged_own_version() > BuildInfo.content_version:
+		return _finish(State.RESTART_REQUIRED, "")
 	return await check_for_updates()
 
 

@@ -898,7 +898,10 @@ branch, installs it without opening the branch (#143):
   **Return to default build** does on a release app: the game restarts on its
   own stream, whose update checks then offer what is newer. With a switch chosen
   for the next launch but nothing chosen running, it drops that switch, and when
-  the stream's check then offers an update, opens that update's page.
+  the stream's check then offers an update, opens that update's page. With an
+  update of the stream downloaded already, it asks to restart instead: the
+  restart runs that update, and nothing is checked for, or downloaded, again
+  before it.
 - **Nothing to install** is said on the button, which cannot be pressed:
   - *Latest running*: the branch's newest build runs now, or for the app's own
     stream, the catalog lists nothing newer than what it runs.
@@ -1082,7 +1085,9 @@ this session, says it is checked rather than downloaded.
 
 - **Return to default build**, in the dialog, follows the default branch. On a
   release app that ends the choice, and needs neither the catalog nor a
-  download: following the default branch is the same thing. On a branch build it
+  download: following the default branch is the same thing. An update of the
+  app's own stream downloaded already is what the restart then runs, and is not
+  checked for again before it. On a branch build it
   switches to the default branch's newest build, following it, as **Follow the
   latest** there does. When the catalog has no build of that branch, the dialog
   says so instead and the build running stays. Either way, it is not offered
