@@ -2274,16 +2274,18 @@ func _test_builds_rows() -> void:
 
 	# A branch's second line: its name under a title, then its newest build.
 	var d: String = _us.release_time_text("2026-12-01T00:00:00Z")
+	var dn := d.replace(" ", "\u00a0")
 	var builds := [_cat_build("v6", 6), _cat_build("v5", 5)]
 	var plain := {"name": "main", "default": true, "builds": builds}
 	var titled := {"name": "76-some-feature", "title": "Some feature", "default": false, "builds": builds}
-	eq([_us.branch_detail(plain), _us.branch_detail(titled)], ["v1.6\u00a0· " + d, "76-some-feature\u00a0· v1.6\u00a0· " + d],
+	eq([_us.branch_detail(plain), _us.branch_detail(titled)], ["v1.6\u00a0· " + dn, "76-some-feature\u00a0· v1.6\u00a0· " + dn],
 		"branch row: the newest build and when, under a title its name first")
 	var unnamed := _cat_build("u7", 7)
 	unnamed.erase("version_name")
 	unnamed.erase("released_at")
 	eq(_us.branch_detail({"name": "dev", "builds": [unnamed]}), "build 7", "branch row: a build with no name or date, by its number")
 	check(not _us.branch_detail(titled).contains(" ·"), "branch row: a wrapped line never starts with a dot")
+	check(d.contains(" ") and _us.branch_detail(plain).ends_with("\u00a0· " + dn), "branch row: nor splits a time from its day")
 	eq(_us.branch_detail({"name": "dev", "builds": []}), "", "branch row: no builds, nothing")
 	config.builds_show_newest = false
 	eq([_us.branch_detail(plain), _us.branch_detail(titled)], ["", "76-some-feature"],
@@ -2339,8 +2341,13 @@ func _test_install_latest_state() -> void:
 	eq([_us.install_latest_state(main), _us.install_latest_state(feature)], ["", "next"],
 		"install latest: a branch's newest chosen for the next launch runs after a restart")
 	_bi.clear_selection()
-	eq([_us.install_latest_state(main), _us.install_latest_state(feature)], ["next", ""],
-		"install latest: so does the own stream, once the choice ends")
+	eq([_us.install_latest_state(main), _us.install_latest_state(feature)], ["restart", ""],
+		"install latest: the own stream, once the choice ends, offers its newest only after the restart")
+	_write_text("user://ci_staged_update.pck", "staged")
+	_bi.write_state({"content_version": 6, "branch": _us._release_branch(), "pack_path": "user://ci_staged_update.pck"})
+	eq(_us.install_latest_state(main), "next", "install latest: unless it has downloaded its newest for that restart")
+	_bi.clear_state()
+	DirAccess.remove_absolute("user://ci_staged_update.pck")
 	_us._choice_awaits_restart = false
 	# Its newest running, pinned or followed.
 	_bi.write_selection(a2)
@@ -2350,11 +2357,37 @@ func _test_install_latest_state() -> void:
 		"install latest: a branch whose newest build runs has nothing to install")
 	eq(_us.install_latest_state({"name": "empty", "builds": []}), "running", "install latest: nor one with no builds")
 
-	# Installing the own stream's latest is its usual update: a check, then the download of
-	# whatever the check offers. One that offers nothing downloads nothing.
-	_us._choice_awaits_restart = true
-	eq(await _us.update_now(), _us.State.RESTART_REQUIRED, "install latest: a check with nothing to offer downloads nothing")
-	_us._choice_awaits_restart = false
+	# Downloading it now.
+	_us._busy = true
+	_us.state = _us.State.DOWNLOADING
+	_us._pending_choice = {"branch": "feature/a", "build": {"tag": "tag-a2"}}
+	_wipe_chosen()
+	_mount_chosen_from_clean(5)
+	_us._launch_record = {}
+	eq([_us.install_latest_state(main), _us.install_latest_state(feature)], ["", "busy"],
+		"install latest: a branch whose newest is downloading says so")
+	_us._pending_choice = {}
+	_us.pending_kind = "content"
+	eq([_us.install_latest_state(main), _us.install_latest_state(feature)], ["busy", ""],
+		"install latest: as does the own stream while its update downloads")
+	# An update offered, for the own stream's Install latest to take: only its own.
+	_us._busy = false
+	_us.state = _us.State.CONTENT_READY
+	_us.pending_artifact = {"url": DOWNLOADS + "x/content.pck", "sha256": "a".repeat(64), "size": 10}
+	check(_us.stream_update_offered(), "install latest: the own stream's update offered is one to take")
+	_us._pending_choice = {"branch": "feature/a", "build": {"tag": "tag-a2"}, "offer": true}
+	check(not _us.stream_update_offered(), "install latest: not a followed branch's build")
+	_us._pending_choice = {}
+	_us._busy = true
+	check(not _us.stream_update_offered(), "install latest: nor one downloading already")
+	_us._busy = false
+	_us._clear_pending()
+	_us.state = _us.State.IDLE
+	# The app build replaced under this process: nothing installs before the restart.
+	_us._app_build_installed = true
+	eq([_us.install_latest_state(main), _us.install_latest_state(feature)], ["restart", "restart"],
+		"install latest: once the app build is replaced, nothing before the restart")
+	_us._app_build_installed = false
 	check(_us.shows_install_latest(), "install latest: on by default")
 	config.builds_install_latest = false
 	check(not _us.shows_install_latest(), "install latest: off in the config, off")
@@ -3256,7 +3289,8 @@ func _test_install_latest() -> void:
 	launcher._builds_fetch = {"ok": true, "cached": false, "error": ""}
 	launcher._go_builds({"page": "branches"})
 	var d: String = _us.release_time_text("2026-12-01T00:00:00Z")
-	eq(_list_of(launcher), [["main  —  default\nv1.6\u00a0· " + d, true], ["feature/a  —  running\nv1.8\u00a0· " + d, true],
+	var dn := d.replace(" ", "\u00a0")
+	eq(_list_of(launcher), [["main  —  default\nv1.6\u00a0· " + dn, true], ["feature/a  —  running\nv1.8\u00a0· " + dn, true],
 		["---", false], ["Kept on this device  —  up to 1 build", true]], "install latest: the rows say what they said")
 	eq(_asides_of(launcher), [["Install latest", true], ["Install latest", true]],
 		"install latest: beside each branch, and not beside the setting")
@@ -3273,6 +3307,42 @@ func _test_install_latest() -> void:
 	eq(launcher._list_rows().map(func(b: Button) -> String: return str(b.get_meta(&"overlay_item"))),
 		["main", "@install:main", "feature/a", "@install:feature/a", "@kept"], "install latest: each after its row, in focus order")
 	eq(launcher.get_viewport().gui_get_focus_owner(), row, "install latest: focus still starts on the first branch")
+	# Beside rows of two lines its label wraps, which takes no more height and leaves the row the width.
+	var one_line := Button.new()
+	one_line.theme_type_variation = &"OverlayRowAction"
+	one_line.text = main_install.text
+	launcher._overlay_list.add_child(one_line)
+	var one_line_width := one_line.get_combined_minimum_size().x
+	one_line.free()
+	check(main_install.autowrap_mode != TextServer.AUTOWRAP_OFF and main_install.custom_minimum_size.x < one_line_width,
+		"install latest: beside rows of two lines its label wraps, narrower than on one (%s < %s)" % [main_install.custom_minimum_size.x, one_line_width])
+	# Left from a row, and right from its button, lead nowhere: past them is the screen behind.
+	eq([row.focus_neighbor_left, main_install.focus_neighbor_right, row.focus_neighbor_right, main_install.focus_neighbor_left],
+		[^".", ^".", ^"", ^""], "install latest: left and right stay in the dialog, and move between row and button")
+	var kept_row: Button = launcher._list_rows().back()
+	eq([kept_row.focus_neighbor_left, kept_row.focus_neighbor_right], [^".", ^"."], "install latest: as from a row alone")
+	# A focused row far down the list is scrolled to, not the list back to its top.
+	var many := {}
+	for i in 14:
+		many["feature/b%d" % i] = [_cat_build("tag-b%d" % i, 20 + i)]
+	many["main"] = [_cat_build("v6", 6)]
+	_us._take_catalog(_catalog(many), false)
+	launcher.size = Vector2(1280, 720)
+	launcher._go_builds({"page": "branches"})
+	await process_frame
+	await process_frame
+	var far_row: Button = launcher._overlay_list.get_child(12).get_child(0)
+	far_row.grab_focus()
+	await process_frame
+	await process_frame
+	check(launcher._overlay_scroll.scroll_vertical > 0, "install latest: a row far down, focused, is scrolled to")
+	_us._take_catalog(_catalog({
+		"feature/a": [_cat_build("tag-a2", 8), _cat_build("tag-a", 3)],
+		"main": [_cat_build("v6", 6), _cat_build("v5", 5)],
+	}), false)
+	launcher._go_builds({"page": "branches"})
+	main_install = launcher._overlay_list.get_child(0).get_child(1)
+	feature_install = launcher._overlay_list.get_child(1).get_child(1)
 
 	# Pressed: the confirmation following the branch has, for its newest build.
 	feature_install.pressed.emit()
@@ -3307,6 +3377,7 @@ func _test_install_latest() -> void:
 	(launcher._overlay_list.get_child(0).get_child(1) as Button).pressed.emit()
 	eq([launcher._overlay_title.text, launcher._overlay_primary.text], ["Return to the default build?", "Return"],
 		"install latest: on the own stream with a choice running, the choice ends")
+	eq(launcher._overlay_action.get_method(), &"_do_return", "install latest: and restarts, the update coming after")
 	launcher._overlay_back.call()
 	eq(launcher.get_viewport().gui_get_focus_owner(), launcher._overlay_list.get_child(0).get_child(1),
 		"install latest: and Back goes back to that button")
@@ -3323,23 +3394,76 @@ func _test_install_latest() -> void:
 	launcher._go_builds({"page": "branches"})
 	eq(_asides_of(launcher), [["Install latest", true], ["Latest running", false]], "install latest: the newest build running")
 
-	# Nothing chosen: the own stream's usual update, which a check finds.
+	# Nothing chosen: the own stream's usual update, which the page checks for before it
+	# offers anything, and then says as the update prompt would.
 	_wipe_chosen()
 	_mount_chosen_from_clean(5)
 	_us._launch_record = {}
 	launcher._go_builds({"page": "branches"})
 	eq(_asides_of(launcher), [["Install latest", true], ["Install latest", true]], "(setup) nothing chosen")
+	var found := {"state": _us.State.CONTENT_READY, "binary": _bi.binary_version}
+	var checks := [0]
+	launcher._stream_checker = func() -> int:
+		checks[0] += 1
+		_us.manifest = {"version_name": "1.6", "content_version": 6, "binary_version": found["binary"]}
+		_us.pending_kind = "binary" if found["state"] == _us.State.BINARY_READY else "content"
+		_us.pending_artifact = {"url": DOWNLOADS + "v6/content.pck", "sha256": "a".repeat(64), "size": 4096}
+		_us.pending_version = 6
+		if found["state"] == _us.State.UP_TO_DATE:
+			_us._clear_pending()
+		_us._finish(found["state"], "")
+		return _us.state
 	(launcher._overlay_list.get_child(0).get_child(1) as Button).pressed.emit()
-	eq([launcher._overlay_title.text, launcher._overlay_primary.text], ["Install the latest on main?", "Install"],
-		"install latest: the own stream asks first too")
-	check(launcher._overlay_body.text.begins_with("The game checks for an update, downloads and checks it, then asks to restart to run it. The latest build on main is v1.6 (build 6)."),
-		"install latest: and says it updates as usual: " + launcher._overlay_body.text)
-	var serial: int = _us._check_serial
+	eq([checks[0], launcher._overlay_title.text, launcher._overlay_primary.text], [1, "Install the latest on main?", "Install"],
+		"install latest: the own stream checks for its update first")
+	check(launcher._overlay_body.text.begins_with("The update check offers v1.6.\n\nIts content, 4.0 KB, is downloaded and checked, then the game restarts to run it."),
+		"install latest: and says what it found: " + launcher._overlay_body.text)
 	launcher._on_overlay_primary()
-	var checked := [_us._check_serial > serial, _us._switching, _us.pending_switch()]
+	var downloading := [_us._busy, _us.state, _us.pending_kind]
 	if _us.is_busy():
 		_us.cancel()
-	eq(checked, [true, false, ""], "install latest: by an update check, not a switch")
+	eq(downloading, [true, _us.State.DOWNLOADING, "content"], "install latest: Install downloads what it said")
+	# An offer the bar has already is the one offered, with no other check.
+	launcher._go_builds({"page": "branches"})
+	(launcher._overlay_list.get_child(0).get_child(1) as Button).pressed.emit()
+	eq([checks[0], launcher._overlay_primary.text], [1, "Install"], "install latest: an update offered already needs no other check")
+	_us._clear_pending()
+	_us._finish(_us.State.IDLE, "")
+	# An app build: said as such, size and all.
+	found["state"] = _us.State.BINARY_READY
+	found["binary"] = _bi.binary_version + 1
+	launcher._go_builds({"page": "branches"})
+	(launcher._overlay_list.get_child(0).get_child(1) as Button).pressed.emit()
+	check(launcher._overlay_body.text.contains(("It needs app build %d, and this is app build %d. The app, 4.0 KB, is downloaded and checked")
+		% [_bi.binary_version + 1, _bi.binary_version]), "install latest: an app build is said as one: " + launcher._overlay_body.text)
+	# An offer changed under the page is not taken: only what the page said.
+	_us._pending_choice = {"branch": "feature/a", "build": {"tag": "tag-a2"}, "offer": true}
+	launcher._on_overlay_primary()
+	check(not _us.is_busy(), "install latest: an offer that is no longer the stream's is not downloaded")
+	_us._clear_pending()
+	# Nothing newer: said, with what the list has that the stream does not offer yet.
+	found["state"] = _us.State.UP_TO_DATE
+	launcher._go_builds({"page": "branches"})
+	(launcher._overlay_list.get_child(0).get_child(1) as Button).pressed.emit()
+	eq([launcher._overlay_title.text, launcher._overlay_primary.text], ["Nothing to install", "Back"],
+		"install latest: a check that offers nothing offers nothing")
+	check(launcher._overlay_body.text.contains("v1.6 (build 6), the latest build on main in the list, is not offered to this app as an update yet."),
+		"install latest: and says the list is ahead: " + launcher._overlay_body.text)
+	launcher._on_overlay_primary()
+	eq([launcher._overlay_title.text, launcher.get_viewport().gui_get_focus_owner()],
+		["Builds", launcher._overlay_list.get_child(0).get_child(1)], "install latest: its Back goes back to the button")
+	_us._finish(_us.State.IDLE, "")
+	# A switch chosen for the next launch, with nothing running chosen: it is dropped first,
+	# then the stream's update offered as above.
+	_bi.write_selection(a2)
+	_us._choice_awaits_restart = true
+	launcher._go_builds({"page": "branches"})
+	(launcher._overlay_list.get_child(0).get_child(1) as Button).pressed.emit()
+	eq([launcher._overlay_title.text, launcher._overlay_action.get_method()], ["Return to the default build?", &"_do_return_then_install"],
+		"install latest: with a switch due and nothing chosen running, it drops the switch, then offers the update")
+	_bi.clear_selection()
+	_us._choice_awaits_restart = false
+	launcher._stream_checker = _us.check_for_updates
 	_reset_build(6)
 	launcher._go_builds({"page": "branches"})
 	eq(_asides_of(launcher)[0], ["Latest running", false], "install latest: nothing to update when the stream runs its newest")
@@ -3677,7 +3801,8 @@ func _test_builds_dialog() -> void:
 	check(launcher._overlay.visible and launcher._builds_showing, "dialog: the branch list opens")
 	eq(launcher._overlay_title.text, "Builds", "dialog: titled")
 	var d: String = _us.release_time_text("2026-12-01T00:00:00Z")
-	eq(_list_of(launcher), [["main  —  default\nv1.6\u00a0· " + d, true], ["feature/a  —  running\nv1.8\u00a0· " + d, true],
+	var dn := d.replace(" ", "\u00a0")
+	eq(_list_of(launcher), [["main  —  default\nv1.6\u00a0· " + dn, true], ["feature/a  —  running\nv1.8\u00a0· " + dn, true],
 		["---", false], ["Kept on this device  —  up to 1 build", true]],
 		"dialog: the branches, the default first, the running one marked, each with its newest build; then, set apart, the builds kept on the device")
 	check(launcher._overlay_body.text.begins_with("Running v1.3 (build 3) from feature/a, pinned to it."),
@@ -3701,7 +3826,7 @@ func _test_builds_dialog() -> void:
 		"main": [_cat_build("v6", 6), _cat_build("v5", 5), _cat_build("v4", 4), _cat_build("v2", 2)],
 	}}), false)
 	launcher._go_builds({"page": "branches"})
-	eq(_list_of(launcher)[1], ["Feature A  —  running\nfeature/a\u00a0· v1.8\u00a0· " + d, true],
+	eq(_list_of(launcher)[1], ["Feature A  —  running\nfeature/a\u00a0· v1.8\u00a0· " + dn, true],
 		"dialog: a titled branch is listed by its title, with its name under it")
 	(launcher._overlay_list.get_child(1) as Button).pressed.emit()
 	eq(launcher._overlay_title.text, "Feature A", "dialog: its page is titled by it")
@@ -4004,7 +4129,7 @@ func _test_builds_dialog() -> void:
 	_us._take_catalog(_catalog({"dev": [_cat_build("d1", 7)], "main": [_cat_build("v6", 6), _cat_build("v5", 5)]}), false)
 	inspection["result"] = {"ok": true, "size": 2048, "app_build": _bi.binary_version, "error": ""}
 	launcher._go_builds({"page": "branches"})
-	eq(_list_of(launcher), [["main  —  default\nv1.6\u00a0· " + d, true], ["dev\nv1.7\u00a0· " + d, true], ["---", false],
+	eq(_list_of(launcher), [["main  —  default\nv1.6\u00a0· " + dn, true], ["dev\nv1.7\u00a0· " + dn, true], ["---", false],
 		["Kept on this device  —  up to 1 build", true]], "dialog: a branch build lists the catalog's branches only")
 	check(launcher._overlay_body.text.begins_with(
 		"Running build 5 from feature-old, following its latest build. feature-old is not in the build catalog."),

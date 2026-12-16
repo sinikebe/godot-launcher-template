@@ -278,8 +278,15 @@ other than the branch's name.
 `builds_install_latest` on (see
 [Installing a branch's latest build](UPDATES.md#installing-a-branchs-latest-build)).
 An older app shows the rows alone until a `binary_version` bump reaches it. A
-button that reads *Latest running* or *After restart* cannot be pressed: the
-branch's newest build runs already, or will once the game restarts.
+button that reads *Latest running*, *After restart*, *Restart first* or
+*Downloading…* cannot be pressed; see
+[Installing a branch's latest build](UPDATES.md#installing-a-branchs-latest-build)
+for what each means. *Restart first* clears once the game restarts.
+
+On the app's own stream the page says *Nothing to install* when the update check
+offers nothing newer. When the list names a newer build there, it is one the
+stream's releases do not offer as an update, such as a prerelease of the
+default branch.
 
 ### The launcher says "Chosen build not started"
 

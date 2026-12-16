@@ -1760,7 +1760,8 @@ func branch_detail(branch: Dictionary) -> String:
 		parts.append(_short_build_name(newest))
 		var released := release_time_text(str(newest.get("released_at", "")))
 		if not released.is_empty():
-			parts.append(released)
+			# On one line: a time split from its day is hard to read.
+			parts.append(released.replace(" ", "\u00a0"))
 	# A no-break space before each dot, so a wrapped line never starts with one.
 	return "\u00a0· ".join(parts)
 
@@ -1887,41 +1888,67 @@ func shows_install_latest() -> bool:
 	return _config_on("builds_install_latest")
 
 
-## How the Builds dialog shows Install latest for [param branch] (#143): "running" when its
-## newest build runs now, with no restart due to change that; "next" when the restart due
-## runs it, or, on the app's own stream, goes back to that stream; "" when installing it
-## would change something. A branch with no builds has nothing to install: "running".
+## How the Builds dialog shows Install latest for [param branch] (#143), or "" when
+## installing its newest build would change something:
+## - "running": its newest build runs now, with no restart due to change that, or the
+##   branch has no builds;
+## - "next": the restart due runs it;
+## - "restart": nothing can be installed before the restart due, which does not run it:
+##   the app build replaced under this process (#140), or the end of a choice, after
+##   which the own stream's update checks offer it;
+## - "busy": it is downloading now.
 func install_latest_state(branch: Dictionary) -> String:
 	var builds: Array = branch.get("builds", [])
 	if builds.is_empty():
 		return "running"
+	if _app_build_installed:
+		return "restart"
 	var newest: Dictionary = builds[0]
+	var tag := str(newest.get("tag", ""))
 	var own := str(branch.get("name", "")) == own_stream_branch()
+	var version := int(newest.get("content_version", 0))
+	if _downloading_newest(own, tag):
+		return "busy"
 	match pending_switch():
 		"switch":
-			return "next" if next_launch_tag() == str(newest.get("tag", "")) else ""
+			return "next" if next_launch_tag() == tag else ""
 		"return":
-			return "next" if own else ""
+			if not own:
+				return ""
+			# The restart runs the own stream at its own content, or the update it has
+			# downloaded for it, whichever is newer.
+			var base := BuildInfo.content_version
+			if "base_content_version" in BuildInfo:
+				base = int(BuildInfo.get("base_content_version"))
+			return "next" if maxi(base, _staged_own_version()) >= version else "restart"
 	if not chosen_tag().is_empty():
 		return "running" if is_running_build(branch, newest) else ""
 	if not own:
 		return ""
 	# The app's own stream: at the content it runs, or has downloaded for its next launch.
 	# A catalog behind the stream's own releases has nothing newer to install.
-	var version := int(newest.get("content_version", 0))
 	if BuildInfo.content_version >= version:
 		return "running"
 	return "next" if _staged_own_version() >= version else ""
 
 
-## Checks for an update of what the app keeps to, and downloads whatever the check offers,
-## as the update bar's Download update would: Install latest on the app's own stream, once
-## the player has confirmed it (#143). The check's outcome when it offers nothing.
-func update_now() -> State:
-	var found := await check_for_updates()
-	if found == State.CONTENT_READY or found == State.BINARY_READY:
-		return await apply_pending_update()
-	return found
+## Whether the download under way is of [param tag], or, on the app's own stream
+## ([param own]) with nothing chosen, its update.
+func _downloading_newest(own: bool, tag: String) -> bool:
+	if not _busy or not (state == State.DOWNLOADING or state == State.VERIFYING):
+		return false
+	if not _pending_choice.is_empty():
+		return str((_pending_choice.get("build", {}) as Dictionary).get("tag", "")) == tag
+	return own and chosen_tag().is_empty() and pending_kind in ["content", "binary"]
+
+
+## Whether the last update check offers an update of the app's own stream, with nothing
+## chosen: what Install latest on that stream installs (#143), and not a build of the
+## branch a chosen build follows, which choosing installs.
+func stream_update_offered() -> bool:
+	return (state == State.CONTENT_READY or state == State.BINARY_READY) and not _busy \
+		and pending_kind in ["content", "binary"] and _pending_choice.is_empty() and _app_switch.is_empty() \
+		and chosen_tag().is_empty() and not pending_artifact.is_empty()
 
 
 ## Whether the Builds dialog draws a line between its branches and its settings row:

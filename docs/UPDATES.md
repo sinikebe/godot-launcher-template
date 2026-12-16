@@ -883,16 +883,28 @@ branch, installs it without opening the branch (#143):
   for the next check. It switches as choosing any build does, with the same
   checks, a build kept on the device used rather than downloaded again, and the
   restart prompt.
-- **On the app's own stream** it is the usual update: with nothing chosen, an
-  update check, then the download of what it offers, as **Download update**
-  does, then the restart prompt. With a build chosen, it ends the choice, as
-  **Return to default build** does on a release app, and the stream's update
-  checks then offer what is newer.
+- **On the app's own stream, with nothing chosen,** it is the usual update. The
+  page runs an update check first, or takes the offer the bar has already, and
+  says what it found as the update prompt does: a content update and its size,
+  or an app build, its size, and that it replaces this app or goes to Android's
+  installer. **Install** downloads exactly that. A check that offers nothing says
+  so, and when the list names a newer build than the check offers, a
+  prerelease say, that it is not offered to this app as an update yet. Where
+  the app build must come from the release page, the page offers it.
+- **On the app's own stream, with a build chosen,** it ends the choice, as
+  **Return to default build** does on a release app: the game restarts on its
+  own stream, whose update checks then offer what is newer. With a switch chosen
+  for the next launch but nothing chosen running, it drops that switch, then
+  offers the stream's update as above.
 - **Nothing to install** is said on the button, which cannot be pressed:
-  *Latest running* when the branch's newest build runs now, as for the app's own
-  stream when the catalog lists nothing newer than what it runs; *After
-  restart* when the restart due runs it, as an update downloaded for the app's
-  own stream can.
+  - *Latest running*: the branch's newest build runs now, or for the app's own
+    stream, the catalog lists nothing newer than what it runs.
+  - *After restart*: the restart due runs it, as an update downloaded for the
+    app's own stream can.
+  - *Restart first*: nothing can be installed before the restart due, which
+    does not run it: a choice ending on the own stream, whose update the checks
+    offer after the restart, or an app build installed already.
+  - *Downloading…*: it is downloading now.
 
 `builds_install_latest = false` in the config shows no button: a branch is its
 row alone, as before launcher 2.21.0. **It needs a new app build:** an app built
