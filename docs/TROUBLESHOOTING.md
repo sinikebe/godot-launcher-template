@@ -66,10 +66,11 @@ nothing checks until the player presses **Check for updates**.
 
 You are running from the Godot editor, or a locally exported build. Those report
 version `0`, so every release looks newer. That is deliberate — it makes the
-update path easy to exercise. Installed CI builds behave correctly. On Linux or
-macOS the bar says instead `Version <x> needs a new build for linux. Open the
-releases page to download it.` (`macos` on a Mac), for the same reason: the
-editor's `binary_version` is 0.
+update path easy to exercise. Installed CI builds behave correctly. On macOS, and
+on Linux when the release has no Linux build for the player's processor, the bar
+says instead `Version <x> needs a new build for macos. Open the releases page to
+download it.` (`linux` on Linux), for the same reason: the editor's
+`binary_version` is 0.
 
 ### A player cannot reach "Update now" or "Download"
 
@@ -95,10 +96,29 @@ workflow so the manifest and the artifacts are rebuilt together.
 
 ### On Windows the game closes for an update and does not come back
 
-The helper could not write over the `.exe`: it sits in a folder the player
-cannot write to, such as Program Files, or the game took more than a minute to
-close. **Fix:** keep the `.exe` somewhere the player owns, open it, and update
-again.
+The helper that swaps the new build in once the game has exited did not run, or
+could not start the game again: PowerShell may be blocked on that machine. Open the
+game: it is on the old build or the new one, never a mix of the two. If it is still
+the old one, update again, and if that keeps happening, download the new build from
+the releases page.
+
+With a launcher before 2.18.0 this also happened when the `.exe` sat in a folder
+the player cannot write to, such as Program Files. **Fix:** keep the game somewhere
+the player owns.
+
+### The bar says "This game's folder cannot be written to"
+
+The new app build could not be written beside the running game, so nothing was
+replaced: the folder is one the player cannot write to, such as Program Files, or a
+disk is full. The button opens the releases page. **Fix:** download the new build
+there, or move the game somewhere the player owns and update again.
+
+### The bar says "The update manifest lists files this app cannot install."
+
+The manifest's `files` for this platform name a path the launcher refuses to write
+(outside the game's folder, or one Windows reads differently), or list files with no
+`package` to bring them. `ci/make_manifest.py` never writes such a manifest, so it
+was edited by hand or by another tool. **Fix:** re-run the Release workflow.
 
 ### The bar says "The connection timed out." or "Secure connection failed."
 
@@ -453,6 +473,23 @@ key; the job summary and the release notes both say so. It installs and updates
 until that cache is evicted. [Set up a real
 keystore](GETTING-STARTED.md#android-set-up-signing-before-you-share-it) before
 anyone else installs it.
+
+### The Release workflow fails with "the files beside the executable changed"
+
+The export put different files beside the executable than in the previous release,
+such as a new or updated GDExtension library, while `binary_version` stayed the
+same. Installed apps get those files only with a new app build, so the release
+stops rather than leave them on the old ones. **Fix:** raise `binary_version` in
+`version.json`. If your libraries differ on every build (rebuilt in CI, with a
+timestamp in them), set the repository variable `APP_BUILD_FILES_CHECK` to `off`
+instead, and raise `binary_version` yourself when players need new ones. See
+[Native libraries](UPDATES.md#native-libraries-gdextension).
+
+### The Release workflow fails with "is not an x86_64 build"
+
+The `Linux` export preset is set to another architecture, but its build is
+published as `<Game>.x86_64`, and launchers on x86_64 machines would install it.
+**Fix:** set `binary_format/architecture` to `x86_64` in the `Linux` preset.
 
 ### The patch-notes step says "No previous release found"
 

@@ -1140,7 +1140,7 @@ func _prompt_update() -> void:
 func _say_update_prompt() -> void:
 	var notes := UpdateService.pending_notes_text()
 	var is_binary := UpdateService.state == UpdateService.State.BINARY_READY
-	var size := _format_bytes(int(UpdateService.pending_artifact.get("size", 0)))
+	var size := _format_bytes(UpdateService.pending_download_size())
 	var summary := (tr("New app build · %s") if is_binary else tr("Content update · %s")) % size
 	if not UpdateService.pending_branch().is_empty():
 		summary = tr("Build on %s · %s") % [UpdateService.pending_branch(), size]

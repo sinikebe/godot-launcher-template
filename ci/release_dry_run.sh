@@ -18,9 +18,12 @@
 #
 # Then it checks what the in-app updater and a person downloading by hand rely on:
 #   * manifest.json names at least the artifacts the template's updater looks up
-#     (Android and Windows binaries; Android, Windows, Linux and macOS content
-#     packs), and every entry it lists matches the file that would be uploaded: name,
-#     SHA-256, size, and a URL pinned to this release's tag;
+#     (Android and Windows binaries, and the Linux one when a Linux build was
+#     assembled; Android, Windows, Linux and macOS content packs), and every entry
+#     it lists matches the file that would be uploaded: name, SHA-256, size, and a
+#     URL pinned to this release's tag;
+#   * a desktop binary's "package" is the zip in the release directory, and its
+#     "files" are exactly what that zip holds beside the executable (#140);
 #   * publish_release.sh asks for a release carrying every file in the release
 #     directory, as the latest release (or as a prerelease for a branch build), and
 #     its notes link the APK and the executable.
@@ -54,6 +57,11 @@ set -euo pipefail
 # an extracted step that reads it runs under -u, and a release.yml from before it
 # existed, which still passes GITHUB_REPOSITORY, is rehearsed against the same value.
 export RELEASE_REPO="${RELEASE_REPO:-$GITHUB_REPOSITORY}"
+# The Linux executable's name (#140). Derived as prepare_build.sh derives it when a
+# ci.yml from before it does not pass it, so a release.yml that uses it still runs
+# under -u.
+EXE_STEM="${EXE_NAME%.exe}"
+export LINUX_NAME="${LINUX_NAME:-${EXE_STEM}.x86_64}"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
@@ -135,6 +143,18 @@ if [[ -n "$empty" ]]; then
 	exit 1
 fi
 
+# A release.yml from before #140 copies the executable alone. A game whose export
+# leaves files beside it, such as a GDExtension's libraries, would publish a build
+# that cannot start: said here, while it is still a pull request.
+for export in "build/windows:$EXE_NAME:windows" "build/linux:$LINUX_NAME:linux"; do
+	IFS=: read -r export_dir executable platform <<<"$export"
+	[[ -f "$export_dir/$executable" ]] || continue
+	if [[ -n "$(find "$export_dir" -mindepth 1 ! -type d ! -name "$executable" -print -quit)" ]] \
+		&& [[ ! -f "$RELEASE_DIR/${executable%.*}-$platform.zip" ]]; then
+		echo "::warning::$export_dir holds files beside $executable that this release would not publish, so the app build would start without them. Copy the template's release.yml, which zips them with it (docs/UPDATES.md, Native libraries)."
+	fi
+done
+
 run_release_step "Build update manifest"
 
 RELEASE_DIR="$RELEASE_DIR" python3 - <<'PY'
@@ -172,6 +192,9 @@ required = {
     ("content", "macos"): None,
 }
 artifacts = manifest.get("artifacts", {})
+# A Linux app build, when the release has one (#140).
+if (release / os.environ["LINUX_NAME"]).is_file():
+    required[("binary", "linux")] = os.environ["LINUX_NAME"]
 for (kind, platform), name in required.items():
     entry = artifacts.get(kind, {}).get(platform)
     if entry is None:
@@ -195,6 +218,44 @@ for kind, platforms in artifacts.items():
         url = "https://github.com/%s/releases/download/%s/%s" % (repo, urllib.parse.quote(tag, safe=""), name)
         check(entry.get("url") == url, "%s url is %r, expected %r" % (label, entry.get("url"), url))
 
+# A desktop app build: its zip, when it has one, and the files it holds (#140).
+import zipfile
+for platform, entry in artifacts.get("binary", {}).items():
+    if platform not in ("windows", "linux"):
+        continue
+    label = "binary:%s" % platform
+    executable = entry.get("file", "")
+    zip_name = "%s-%s.zip" % (executable.rsplit(".", 1)[0], platform)
+    files = entry.get("files")
+    if not isinstance(files, list):
+        problems.append("%s has no list of the files beside its executable" % label)
+        continue
+    package = entry.get("package")
+    if package is None:
+        check(not (release / zip_name).is_file(), "%s has no package, but %s is in the release directory" % (label, zip_name))
+        check(files == [], "%s lists files beside its executable but has no package to bring them" % label)
+        continue
+    path = release / package.get("file", "")
+    if package.get("file") != zip_name or not path.is_file():
+        problems.append("%s package names %r, expected %r in the release directory" % (label, package.get("file"), zip_name))
+        continue
+    data = path.read_bytes()
+    check(package.get("sha256") == hashlib.sha256(data).hexdigest(), "%s package sha256 does not match %s" % (label, zip_name))
+    check(package.get("size") == len(data), "%s package size does not match %s" % (label, zip_name))
+    url = "https://github.com/%s/releases/download/%s/%s" % (repo, urllib.parse.quote(tag, safe=""), zip_name)
+    check(package.get("url") == url, "%s package url is %r, expected %r" % (label, package.get("url"), url))
+    with zipfile.ZipFile(path) as archive:
+        held = {info.filename: archive.read(info) for info in archive.infolist() if not info.is_dir()}
+    check(executable in held and hashlib.sha256(held.get(executable, b"")).hexdigest() == entry.get("sha256"),
+          "%s package does not hold the executable published beside it" % label)
+    listed_files = {item.get("path"): item for item in files if isinstance(item, dict)}
+    check(set(listed_files) == set(held) - {executable},
+          "%s files %s are not what %s holds beside the executable %s"
+          % (label, sorted(listed_files), zip_name, sorted(set(held) - {executable})))
+    for name, item in listed_files.items():
+        if name in held:
+            check(item.get("sha256") == hashlib.sha256(held[name]).hexdigest() and item.get("size") == len(held[name]),
+                  "%s file %s does not match the one in %s" % (label, name, zip_name))
 changelog = manifest.get("changelog")
 check(isinstance(changelog, list) and changelog, "changelog is empty")
 if isinstance(changelog, list) and changelog:
@@ -271,7 +332,14 @@ else:
 
 base = ("https://github.com/%s/releases/download/%s" % (os.environ["RELEASE_REPO"], tag)
         if branch else "https://github.com/%s/releases/latest/download" % os.environ["RELEASE_REPO"])
-for name in (os.environ["APK_NAME"], os.environ["EXE_NAME"]):
+# A desktop build with files beside its executable is linked as its zip (#140).
+linked = [os.environ["APK_NAME"]]
+for platform, executable in (("windows", os.environ["EXE_NAME"]), ("linux", os.environ["LINUX_NAME"])):
+    if not (release / executable).is_file():
+        continue
+    zip_name = "%s-%s.zip" % (executable.rsplit(".", 1)[0], platform)
+    linked.append(zip_name if (release / zip_name).is_file() else executable)
+for name in linked:
     if "(%s/%s)" % (base, name) not in notes:
         problems.append("the release notes do not link %s through %s" % (name, base))
 

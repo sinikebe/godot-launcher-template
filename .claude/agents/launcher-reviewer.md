@@ -38,6 +38,18 @@ through a link, and never anything nested; it spares the mounted one and those i
 (#133). Pack-side code only edits that list, and never deletes a build directory
 itself: the running pack is reopened by path for every read, and locked on Windows.
 
+**A desktop app build goes in whole or not at all (#140).** On Windows and Linux an
+app build is its executable plus the files the manifest lists beside it (a
+GDExtension's libraries), brought by the `package` zip. Every file is written as
+`<name>.launcher-new` and checked against the manifest's size and SHA-256 before
+anything is renamed; the swap renames the executable last and puts every file back
+if a rename fails, so an executable never starts beside another build's libraries.
+Paths come from the manifest, so `install_path_problem()` must keep refusing
+anything that leaves the game's folder or that Windows reads differently, in step
+with `unsafe_reason()` in `ci/package_app_build.py` and `ci/make_manifest.py`. Linux
+reads `OS.get_executable_path()` from /proc each time, so it is read once, before
+the first rename.
+
 **A staged pack at or below `base_content_version` is stale.** It was superseded
 by a binary update that carries its own, newer content. Mounting it rolls
 content backwards. Discard and sweep. The one exception is a build the tester

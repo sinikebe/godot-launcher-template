@@ -26,6 +26,9 @@ set -euo pipefail
 : "${GAME_NAME:?GAME_NAME must be set}"
 : "${APK_NAME:?APK_NAME must be set}"
 : "${EXE_NAME:?EXE_NAME must be set}"
+# Set by a release.yml that exports a Linux app build (#140); unset or empty, a
+# release without one, as every release was before.
+LINUX_NAME="${LINUX_NAME:-}"
 : "${BINARY_VERSION:?BINARY_VERSION must be set}"
 : "${CONTENT_VERSION:?CONTENT_VERSION must be set}"
 : "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY must be set}"
@@ -145,7 +148,23 @@ with open('build/notes/changes.json', encoding='utf-8') as fh:
 	echo "### Download"
 	echo ""
 	echo "- **Android** — [${APK_NAME}](${DOWNLOAD_BASE}/${APK_NAME})"
-	echo "- **Windows** — [${EXE_NAME}](${DOWNLOAD_BASE}/${EXE_NAME}) (single self-contained file)"
+	# A desktop app build with files beside its executable, such as a GDExtension's
+	# libraries, is published as a zip of them all as well (package_app_build.py): the
+	# executable alone would start without them. That zip is the one to link.
+	WINDOWS_ZIP="${EXE_NAME%.exe}-windows.zip"
+	if [[ -f "$RELEASE_DIR/$WINDOWS_ZIP" ]]; then
+		echo "- **Windows** — [${WINDOWS_ZIP}](${DOWNLOAD_BASE}/${WINDOWS_ZIP}) (unzip it into a folder of its own, and keep its files together)"
+	else
+		echo "- **Windows** — [${EXE_NAME}](${DOWNLOAD_BASE}/${EXE_NAME}) (single self-contained file)"
+	fi
+	if [[ -n "$LINUX_NAME" && -f "$RELEASE_DIR/$LINUX_NAME" ]]; then
+		LINUX_ZIP="${LINUX_NAME%.*}-linux.zip"
+		if [[ -f "$RELEASE_DIR/$LINUX_ZIP" ]]; then
+			echo "- **Linux** — [${LINUX_ZIP}](${DOWNLOAD_BASE}/${LINUX_ZIP}) (unzip it into a folder of its own, and keep its files together)"
+		else
+			echo "- **Linux** — [${LINUX_NAME}](${DOWNLOAD_BASE}/${LINUX_NAME}) (make it executable after downloading: \`chmod +x ${LINUX_NAME}\`)"
+		fi
+	fi
 	echo ""
 	if [[ -n "$RELEASE_BRANCH" ]]; then
 		echo "Install once and this build updates itself from this tag on every launch, so"
@@ -173,6 +192,16 @@ with open('build/notes/changes.json', encoding='utf-8') as fh:
 if gh release view "$TAG" >/dev/null 2>&1; then
 	echo "Release ${TAG} exists — refreshing its assets."
 	gh release upload "$TAG" "$RELEASE_DIR"/* --clobber
+	# A rolling release keeps every asset an earlier build uploaded. An app build zip
+	# (package_app_build.py, #140) that this build no longer makes would stay beside
+	# the new executable, as a download of an older build, so it goes. Only those two
+	# names: anything else, such as a build attached by hand, is left alone.
+	LINUX_EXECUTABLE="${LINUX_NAME:-${EXE_NAME%.exe}.x86_64}"
+	for stale in "${EXE_NAME%.exe}-windows.zip" "${LINUX_EXECUTABLE%.*}-linux.zip"; do
+		if [[ ! -e "$RELEASE_DIR/$stale" ]]; then
+			gh release delete-asset "$TAG" "$stale" --yes >/dev/null 2>&1 || true
+		fi
+	done
 	gh release edit "$TAG" --title "$RELEASE_TITLE" --notes-file "$NOTES" "${RELEASE_FLAGS[@]}"
 else
 	gh release create "$TAG" "$RELEASE_DIR"/* \

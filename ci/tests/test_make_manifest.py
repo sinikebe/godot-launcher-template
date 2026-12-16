@@ -16,11 +16,13 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 import pathlib
 import sys
 import tempfile
 import types
 import unittest
+from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("make_manifest", HERE.parent / "make_manifest.py")
@@ -249,6 +251,191 @@ class EndToEnd(unittest.TestCase):
         m = self.run_main("--changes-file", str(changes), "--previous-manifest", str(previous))
         self.assertEqual([e["content_version"] for e in m["changelog"]], [7, 6])
         self.assertEqual(m["changelog"][0]["changes"], ["fixed a thing"])
+
+
+class AppBuildFiles(unittest.TestCase):
+    """A desktop app build's zip and the files it holds beside the executable (#140)."""
+
+    run_main = EndToEnd.run_main
+
+    def setUp(self):
+        EndToEnd.setUp(self)
+        # Either turns the check off; a run under CI or a shell may have them set.
+        environ = mock.patch.dict(os.environ)
+        environ.start()
+        self.addCleanup(environ.stop)
+        for name in ("RELEASE_BRANCH", "APP_BUILD_FILES_CHECK"):
+            os.environ.pop(name, None)
+
+    def write_zip(self, name, members):
+        import zipfile
+        with zipfile.ZipFile(self.tmp / name, "w") as archive:
+            for member, data in members.items():
+                archive.writestr(member, data)
+
+    def exe(self, name="Game.exe", data=b"exe bytes"):
+        path = self.tmp / name
+        path.write_bytes(data)
+        return path
+
+    def fails(self, *extra):
+        out = self.tmp / "out" / "manifest.json"
+        old = sys.argv
+        sys.argv = ["make_manifest.py", "--repo", "me/game", "--version-name", "0.1.0",
+                    "--binary-version", "2", "--content-version", "7", "--commit", "abc",
+                    "--tag", "v0.1.0+7", "--out", str(out), *extra]
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as caught:
+                mm.main()
+        finally:
+            sys.argv = old
+        return str(caught.exception)
+
+    def test_an_executable_alone_says_it_has_no_files(self):
+        m = self.run_main("--artifact", "binary:windows:%s" % self.exe())
+        entry = m["artifacts"]["binary"]["windows"]
+        self.assertEqual(entry["files"], [])
+        self.assertNotIn("package", entry)
+
+    def test_android_gets_no_list_of_files(self):
+        apk = self.tmp / "game.apk"
+        apk.write_bytes(b"apk")
+        m = self.run_main("--artifact", "binary:android:%s" % apk)
+        self.assertNotIn("files", m["artifacts"]["binary"]["android"])
+
+    def test_the_zip_beside_the_executable_is_its_package(self):
+        exe = self.exe()
+        self.write_zip("Game-windows.zip", {"Game.exe": b"exe bytes", "lib.dll": b"library", "deps/d.dll": b"dep"})
+        m = self.run_main("--artifact", "binary:windows:%s" % exe)
+        entry = m["artifacts"]["binary"]["windows"]
+        zip_bytes = (self.tmp / "Game-windows.zip").read_bytes()
+        self.assertEqual(entry["url"], "https://github.com/me/game/releases/download/v0.1.0%2B7/Game.exe")
+        self.assertEqual(entry["package"], {
+            "file": "Game-windows.zip",
+            "url": "https://github.com/me/game/releases/download/v0.1.0%2B7/Game-windows.zip",
+            "size": len(zip_bytes), "sha256": hashlib.sha256(zip_bytes).hexdigest()})
+        self.assertEqual(entry["files"], [
+            {"path": "deps/d.dll", "size": 3, "sha256": hashlib.sha256(b"dep").hexdigest()},
+            {"path": "lib.dll", "size": 7, "sha256": hashlib.sha256(b"library").hexdigest()}])
+
+    def test_the_linux_zip_is_found_by_the_executables_stem(self):
+        exe = self.exe("Game.x86_64", b"elf")
+        self.write_zip("Game-linux.zip", {"Game.x86_64": b"elf", "lib.so": b"so"})
+        m = self.run_main("--artifact", "binary:linux:%s" % exe)
+        self.assertEqual(m["artifacts"]["binary"]["linux"]["package"]["file"], "Game-linux.zip")
+        self.assertEqual([f["path"] for f in m["artifacts"]["binary"]["linux"]["files"]], ["lib.so"])
+
+    def test_a_zip_without_the_executable_or_with_another_one_is_refused(self):
+        exe = self.exe()
+        self.write_zip("Game-windows.zip", {"lib.dll": b"library"})
+        self.assertIn("does not hold Game.exe", self.fails("--artifact", "binary:windows:%s" % exe))
+        self.write_zip("Game-windows.zip", {"Game.exe": b"another build", "lib.dll": b"library"})
+        self.assertIn("another Game.exe", self.fails("--artifact", "binary:windows:%s" % exe))
+
+    def test_a_zip_holding_a_path_that_cannot_be_installed_is_refused(self):
+        exe = self.exe()
+        for bad in ("../evil.dll", "/abs.dll", "a\\b.dll", "c:x.dll", "x.launcher-old"):
+            with self.subTest(path=bad):
+                self.write_zip("Game-windows.zip", {"Game.exe": b"exe bytes", bad: b"x"})
+                self.assertIn("cannot be installed", self.fails("--artifact", "binary:windows:%s" % exe))
+
+    def test_a_zip_holding_two_paths_windows_sees_as_one_is_refused(self):
+        exe = self.exe()
+        self.write_zip("Game-windows.zip", {"Game.exe": b"exe bytes", "Lib.dll": b"a", "lib.dll": b"b"})
+        self.assertIn("different case", self.fails("--artifact", "binary:windows:%s" % exe))
+        self.write_zip("Game-windows.zip", {"Game.exe": b"exe bytes", "GAME.EXE": b"b"})
+        self.assertIn("different case", self.fails("--artifact", "binary:windows:%s" % exe))
+
+    # -- a release that changes the files must change binary_version ---------
+    def previous(self, files, binary_version=2, platform="windows"):
+        path = self.tmp / "previous.json"
+        path.write_text(json.dumps({"binary_version": binary_version, "changelog": [],
+                                    "artifacts": {"binary": {platform: {"file": "Game.exe", "files": files}}}}),
+                        encoding="utf-8")
+        return path
+
+    def listed(self, **files):
+        return [{"path": p.replace("__", "/"), "size": len(d), "sha256": hashlib.sha256(d).hexdigest()}
+                for p, d in files.items()]
+
+    def test_the_same_files_under_the_same_binary_version_pass(self):
+        exe = self.exe()
+        self.write_zip("Game-windows.zip", {"Game.exe": b"exe bytes", "lib.dll": b"library"})
+        m = self.run_main("--artifact", "binary:windows:%s" % exe,
+                          "--previous-manifest", str(self.previous(self.listed(**{"lib.dll": b"library"}))))
+        self.assertEqual(len(m["artifacts"]["binary"]["windows"]["files"]), 1)
+
+    def test_changed_or_added_files_under_the_same_binary_version_stop_the_release(self):
+        exe = self.exe()
+        self.write_zip("Game-windows.zip", {"Game.exe": b"exe bytes", "lib.dll": b"new library", "new.dll": b"n"})
+        message = self.fails("--artifact", "binary:windows:%s" % exe, "--previous-manifest",
+                             str(self.previous(self.listed(**{"lib.dll": b"library", "gone.dll": b"g"}))))
+        self.assertIn("binary:windows", message)
+        self.assertIn("added: new.dll", message)
+        self.assertIn("changed: lib.dll", message)
+        self.assertNotIn("gone.dll", message)
+        self.assertIn("Raise binary_version", message)
+        self.assertIn("APP_BUILD_FILES_CHECK", message)
+
+    def test_a_file_removed_needs_no_new_binary_version(self):
+        # Installed apps keep it beside the executable, and nothing uses it any more.
+        exe = self.exe()
+        self.write_zip("Game-windows.zip", {"Game.exe": b"exe bytes", "lib.dll": b"library"})
+        self.run_main("--artifact", "binary:windows:%s" % exe, "--previous-manifest",
+                      str(self.previous(self.listed(**{"lib.dll": b"library", "gone.dll": b"g"}))))
+
+    def test_a_previous_list_written_by_hand_is_read_leniently(self):
+        exe = self.exe()
+        self.write_zip("Game-windows.zip", {"Game.exe": b"exe bytes", "lib.dll": b"library"})
+        upper = [{"path": "lib.dll", "size": 7, "sha256": hashlib.sha256(b"library").hexdigest().upper()},
+                 {"size": 1, "sha256": "ab"}]
+        self.run_main("--artifact", "binary:windows:%s" % exe, "--previous-manifest", str(self.previous(upper)))
+
+    def test_the_check_is_skipped_on_a_branch_build_and_when_the_game_turns_it_off(self):
+        # A branch build's previous manifest is the default branch's latest release, not its own.
+        exe = self.exe()
+        self.write_zip("Game-windows.zip", {"Game.exe": b"exe bytes", "lib.dll": b"new library"})
+        previous = str(self.previous(self.listed(**{"lib.dll": b"library"})))
+        for env in ({"RELEASE_BRANCH": "dev"}, {"APP_BUILD_FILES_CHECK": "off"}, {"APP_BUILD_FILES_CHECK": " OFF "}):
+            with self.subTest(env=env), mock.patch.dict(os.environ, env):
+                self.run_main("--artifact", "binary:windows:%s" % exe, "--previous-manifest", previous)
+        for env in ({"RELEASE_BRANCH": ""}, {"APP_BUILD_FILES_CHECK": "on"}, {"APP_BUILD_FILES_CHECK": ""}):
+            with self.subTest(env=env), mock.patch.dict(os.environ, env):
+                self.assertIn("Raise binary_version",
+                              self.fails("--artifact", "binary:windows:%s" % exe, "--previous-manifest", previous))
+
+    def test_files_first_published_under_the_same_binary_version_stop_the_release(self):
+        # The previous release, from this pipeline, said its build had nothing beside it.
+        exe = self.exe()
+        self.write_zip("Game-windows.zip", {"Game.exe": b"exe bytes", "lib.dll": b"library"})
+        message = self.fails("--artifact", "binary:windows:%s" % exe, "--previous-manifest", str(self.previous([])))
+        self.assertIn("added: lib.dll", message)
+
+    def test_a_new_binary_version_may_change_them(self):
+        exe = self.exe()
+        self.write_zip("Game-windows.zip", {"Game.exe": b"exe bytes", "lib.dll": b"new library"})
+        self.run_main("--artifact", "binary:windows:%s" % exe, "--previous-manifest",
+                      str(self.previous(self.listed(**{"lib.dll": b"library"}), binary_version=1)))
+
+    def test_a_previous_release_from_an_older_pipeline_is_not_held_against_it(self):
+        exe = self.exe()
+        self.write_zip("Game-windows.zip", {"Game.exe": b"exe bytes", "lib.dll": b"library"})
+        path = self.tmp / "previous.json"
+        path.write_text(json.dumps({"binary_version": 2, "artifacts": {"binary": {"windows": {"file": "Game.exe"}}}}),
+                        encoding="utf-8")
+        self.run_main("--artifact", "binary:windows:%s" % exe, "--previous-manifest", str(path))
+
+    def test_a_platform_the_previous_release_had_no_app_build_for_is_not_held_against_it(self):
+        exe = self.exe("Game.x86_64", b"elf")
+        self.write_zip("Game-linux.zip", {"Game.x86_64": b"elf", "lib.so": b"so"})
+        self.run_main("--artifact", "binary:linux:%s" % exe,
+                      "--previous-manifest", str(self.previous([], platform="windows")))
+
+    def test_the_main_pack_of_a_build_without_an_embedded_pack_may_change(self):
+        exe = self.exe()
+        self.write_zip("Game-windows.zip", {"Game.exe": b"exe bytes", "Game.pck": b"new content"})
+        self.run_main("--artifact", "binary:windows:%s" % exe, "--previous-manifest",
+                      str(self.previous(self.listed(**{"Game.pck": b"old content"}))))
 
 
 if __name__ == "__main__":

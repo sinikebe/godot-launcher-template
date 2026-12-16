@@ -585,6 +585,37 @@ class PrepareBuild(PrepareHelpers):
         self.commit("no name", {"version.json": json.dumps({"version_name": "0.1.0", "binary_version": 2})})
         self.assertEqual(self.prepare()["game_name"], "Game")
 
+    def test_a_game_name_of_more_than_one_line_is_refused_before_any_file_is_written(self):
+        # The derived names are read back one per line and pasted into release.yml's
+        # run: blocks: a line break would hand a step the rest of the name as shell.
+        payload = "Launcher Demo\nlauncher-demo\nlauncher-demo.apk\nLauncherDemo.exe\nGame$(touch pwned).x86_64"
+        for name in ("a\nb", payload, "a\rb", "a\u2028b", "a\x07b", "a\x85b"):
+            with self.subTest(name=name):
+                self.commit("rename", {"version.json": json.dumps(dict(VERSION_JSON, game_name=name))})
+                before = self.snapshot()
+                result = self.run_script("prepare_build.sh")
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("::error::game_name", result.stderr)
+                self.assertNotIn("linux_name=", result.stdout)
+                self.assertEqual(self.snapshot(), before, "a refused name must not touch any file")
+                self.assertFalse((self.root / "pwned").exists())
+
+    def test_a_malformed_version_json_stops_with_its_own_error_not_the_game_name_one(self):
+        self.commit("broken", {"version.json": '{"game_name": "X", "version_name": "0.1.0", "binary_version": 7,}'})
+        before = self.snapshot()
+        result = self.run_script("prepare_build.sh")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("JSONDecodeError", result.stderr)
+        self.assertNotIn("::error::game_name", result.stderr)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_one_line_names_of_any_script_are_accepted(self):
+        for name, exe in (("Café Ñandú: Episode 2!", "CafandEpisode2"), ("日本語", "Game"), ("Evil$(id)", "Evilid")):
+            with self.subTest(name=name):
+                self.commit("rename", {"version.json": json.dumps(dict(VERSION_JSON, game_name=name))})
+                out = self.prepare()
+                self.assertEqual((out["exe_name"], out["linux_name"]), (exe + ".exe", exe + ".x86_64"))
+
     # -- version_name -----------------------------------------------------
     def test_plain_version_names_are_accepted_and_written_everywhere(self):
         for name in ("1.2.0", "1.0-beta", "2024.10", "rc.1", "0.1.0_x", "10", "v1"):
@@ -647,7 +678,7 @@ class PrepareBuild(PrepareHelpers):
         self.prepare(GITHUB_OUTPUT=str(target))
         got = dict(line.split("=", 1) for line in target.read_text(encoding="utf-8").splitlines())
         self.assertEqual(sorted(got), sorted([
-            "game_name", "game_slug", "apk_name", "exe_name", "version_name", "binary_version",
+            "game_name", "game_slug", "apk_name", "exe_name", "linux_name", "version_name", "binary_version",
             "content_version", "commit", "built_at", "release_branch", "tag"]))
         self.assertEqual(got["game_slug"], "launcher-demo")
         self.assertEqual(got["binary_version"], "7")
@@ -656,7 +687,7 @@ class PrepareBuild(PrepareHelpers):
         self.assertRegex(built_at, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         self.assertEqual(got, {
             "game_name": "Launcher Demo", "game_slug": "launcher-demo", "apk_name": "launcher-demo.apk",
-            "exe_name": "LauncherDemo.exe", "version_name": "0.1.0", "binary_version": "7",
+            "exe_name": "LauncherDemo.exe", "linux_name": "LauncherDemo.x86_64", "version_name": "0.1.0", "binary_version": "7",
             "content_version": "2", "commit": self.git("rev-parse", "--short=8", "HEAD"),
             "release_branch": "", "tag": "v0.1.0+2"})
 

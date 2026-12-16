@@ -32,6 +32,10 @@ env:
   # Where release.yml publishes, so the notes and the rehearsal below describe the
   # release as it would really go out.
   RELEASE_REPO: ${{ vars.RELEASE_REPO || github.repository }}
+  # "off" stops a release from comparing the files beside each desktop executable
+  # with the previous release's (#140), for a game whose libraries are rebuilt and
+  # differ on every release. A repository variable, so no synced file is edited.
+  APP_BUILD_FILES_CHECK: ${{ vars.APP_BUILD_FILES_CHECK }}
 
 jobs:
   build:
@@ -184,6 +188,16 @@ jobs:
           mkdir -p build/windows
           ~/godot/godot --headless --path . --export-release "Windows Desktop" build/windows/${{ steps.version.outputs.exe_name }}
 
+      - name: Export Linux executable
+        # As release.yml: only for a game with an export preset named "Linux".
+        run: |
+          if grep -qE '^name[[:space:]]*=[[:space:]]*"Linux"[[:space:]]*$' export_presets.cfg; then
+            mkdir -p build/linux
+            ~/godot/godot --headless --path . --export-release "Linux" build/linux/${{ steps.version.outputs.linux_name }}
+          else
+            echo "No export preset named \"Linux\", so no Linux app build."
+          fi
+
       - name: Export content packs
         # Same two packs release.yml publishes, under the same names, so this check
         # exercises what actually ships. The desktop pack is not named for Windows:
@@ -193,6 +207,20 @@ jobs:
           mkdir -p build/content
           ~/godot/godot --headless --path . --export-pack "Android" build/content/content-android.pck
           ~/godot/godot --headless --path . --export-pack "Windows Desktop" build/content/content-desktop.pck
+          # The desktop pack is published for Linux too, which is right only while the
+          # Linux preset exports the same bytes (see release.yml). A game with a
+          # "Linux" preset is checked here.
+          if grep -qE '^name[[:space:]]*=[[:space:]]*"Linux"[[:space:]]*$' export_presets.cfg; then
+            ~/godot/godot --headless --path . --export-pack "Linux" build/content/content-linux-check.pck
+            if grep -qE '^encrypt_pck[[:space:]]*=[[:space:]]*true' export_presets.cfg; then
+              # Encrypted with a random seed, two exports of one pack differ as well.
+              echo "::notice::PCK encryption is on, so the \"Linux\" preset's content pack is not compared with the desktop one. Keep their texture_format/* options and custom_features the same."
+            elif ! cmp -s build/content/content-desktop.pck build/content/content-linux-check.pck; then
+              echo "::error::The \"Linux\" preset exports a different content pack from \"Windows Desktop\", but the release publishes the Windows one for Linux. Give the two presets the same texture_format/* options and custom_features."
+              exit 1
+            fi
+            rm build/content/content-linux-check.pck
+          fi
 
       - name: Rehearse the release assembly and publish script
         # Until this step, nothing on a pull request ran the end of release.yml:
@@ -207,6 +235,7 @@ jobs:
           GAME_NAME: ${{ steps.version.outputs.game_name }}
           APK_NAME: ${{ steps.version.outputs.apk_name }}
           EXE_NAME: ${{ steps.version.outputs.exe_name }}
+          LINUX_NAME: ${{ steps.version.outputs.linux_name }}
           BINARY_VERSION: ${{ steps.version.outputs.binary_version }}
           CONTENT_VERSION: ${{ steps.version.outputs.content_version }}
           COMMIT: ${{ steps.version.outputs.commit }}
@@ -230,7 +259,8 @@ jobs:
           name: build-pr-${{ github.event.pull_request.number || github.run_id }}
           path: |
             build/android/${{ steps.version.outputs.apk_name }}
-            build/windows/${{ steps.version.outputs.exe_name }}
+            build/windows/
+            build/linux/
             build/content/*.pck
           if-no-files-found: error
           retention-days: 7

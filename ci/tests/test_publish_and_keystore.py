@@ -42,6 +42,7 @@ if [[ "$1 $2" == "release view" ]]; then
   exit 1
 fi
 [[ "$FAKE_GH_FAIL" == 1 ]] && exit 1
+[[ "$1 $2" == "release delete-asset" && "${FAKE_GH_DELETE_FAIL:-}" == 1 ]] && exit 1
 exit 0
 """
 
@@ -159,20 +160,36 @@ class PublishRelease(PublishBase):
         result = self.publish(FAKE_GH_EXISTS="1", TAG="branch-dev", RELEASE_BRANCH="dev")
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = self.gh_calls()
-        self.assertEqual([c.split()[1] for c in calls], ["view", "upload", "edit"])
+        self.assertEqual([c.split()[1] for c in calls], ["view", "upload", "delete-asset", "delete-asset", "edit"])
         self.assertIn(" --clobber", calls[1])  # refresh in place: the URL the app polls must not change
         self.assertTrue(calls[1].startswith("release upload branch-dev "))
         for name in list(ASSETS) + ["SHA256SUMS"]:
             self.assertIn("build/release/" + name, calls[1])
-        self.assertIn("--title Launcher Demo 0.1.0 (dev) --notes-file", calls[2])
-        self.assertIn("--prerelease", calls[2])
-        self.assertIn("--notes-file", calls[2])
+        self.assertIn("--title Launcher Demo 0.1.0 (dev) --notes-file", calls[4])
+        self.assertIn("--prerelease", calls[4])
+        self.assertIn("--notes-file", calls[4])
         self.assertIn("Release branch-dev exists", result.stdout)
+
+    def test_a_refresh_removes_only_the_app_build_zips_this_build_no_longer_makes(self):
+        # A rolling release keeps what an earlier push uploaded (#140).
+        (self.release / "LauncherDemo-windows.zip").write_bytes(b"zip")
+        result = self.publish(FAKE_GH_EXISTS="1", TAG="branch-dev", RELEASE_BRANCH="dev",
+                              LINUX_NAME="LauncherDemo.x86_64")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        deletes = [c for c in self.gh_calls() if c.startswith("release delete-asset")]
+        self.assertEqual(deletes, ["release delete-asset branch-dev LauncherDemo-linux.zip --yes"])
+
+    def test_a_failed_removal_does_not_fail_the_release(self):
+        # gh fails to delete an asset the release never had; that is the usual case.
+        result = self.publish(FAKE_GH_EXISTS="1", FAKE_GH_DELETE_FAIL="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Published", result.stdout)
 
     def test_an_existing_normal_release_keeps_its_latest_flag(self):
         self.publish(FAKE_GH_EXISTS="1")
-        self.assertIn("--latest", self.gh_calls()[2])
-        self.assertNotIn("--prerelease", self.gh_calls()[2])
+        edit = [c for c in self.gh_calls() if c.startswith("release edit")][0]
+        self.assertIn("--latest", edit)
+        self.assertNotIn("--prerelease", edit)
 
     def test_a_failing_gh_fails_the_step_and_nothing_is_reported_published(self):
         result = self.publish(FAKE_GH_FAIL="1")
@@ -281,6 +298,31 @@ class PublishRelease(PublishBase):
         self.assertIn("(https://github.com/me/game/releases/latest/download/launcher-demo.apk)", text)
         self.assertIn("(https://github.com/me/game/releases/latest/download/LauncherDemo.exe)", text)
         self.assertNotIn("Branch build", text)
+
+    def test_a_desktop_build_with_files_beside_it_is_linked_as_its_zip(self):
+        # #140: the executable alone would start without its libraries.
+        (self.release / "LauncherDemo-windows.zip").write_bytes(b"zip")
+        (self.release / "LauncherDemo.x86_64").write_bytes(b"elf")
+        (self.release / "LauncherDemo-linux.zip").write_bytes(b"zip")
+        self.publish(LINUX_NAME="LauncherDemo.x86_64")
+        text = self.notes_text()
+        base = "https://github.com/me/game/releases/latest/download"
+        self.assertIn("**Windows** — [LauncherDemo-windows.zip](%s/LauncherDemo-windows.zip)" % base, text)
+        self.assertIn("**Linux** — [LauncherDemo-linux.zip](%s/LauncherDemo-linux.zip)" % base, text)
+        self.assertNotIn("(%s/LauncherDemo.exe)" % base, text)
+
+    def test_a_linux_build_alone_is_linked_with_how_to_run_it(self):
+        (self.release / "LauncherDemo.x86_64").write_bytes(b"elf")
+        self.publish(LINUX_NAME="LauncherDemo.x86_64")
+        text = self.notes_text()
+        self.assertIn("**Linux** — [LauncherDemo.x86_64](https://github.com/me/game/releases/latest/download/LauncherDemo.x86_64)", text)
+        self.assertIn("chmod +x LauncherDemo.x86_64", text)
+
+    def test_no_linux_line_without_a_linux_build(self):
+        for env in ({}, {"LINUX_NAME": "LauncherDemo.x86_64"}):
+            with self.subTest(env=env):
+                self.publish(**env)
+                self.assertNotIn("**Linux**", self.notes_text())
 
     def test_a_branch_build_links_through_its_own_tag_never_through_latest(self):
         self.publish(TAG="branch-dev", RELEASE_BRANCH="dev")

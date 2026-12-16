@@ -90,14 +90,17 @@ Your push already started a build. Open the **Actions** tab.
 
 > **You should see** a *Release* run go green in a few minutes, and a new
 > release appear under **Releases** containing `deep-cavern.apk`,
-> `DeepCavern.exe`, two `.pck` files, `manifest.json`, `SHA256SUMS` and
-> `LAUNCHER-LICENSE.txt`, the launcher's licence.
+> `DeepCavern.exe`, `DeepCavern.x86_64` (the Linux build), two `.pck` files,
+> `manifest.json`, `SHA256SUMS` and `LAUNCHER-LICENSE.txt`, the launcher's
+> licence. A game whose export puts libraries beside the executable also gets
+> `DeepCavern-windows.zip` and `DeepCavern-linux.zip`.
 
 If it failed, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
 ## 5. Install it
 
-Download the `.exe` and run it, or put the `.apk` on an Android phone.
+Download the `.exe` and run it, or the `.x86_64` on Linux after `chmod +x`, or
+put the `.apk` on an Android phone.
 
 > **You should see** your game's name, a Play button, and along the bottom
 > `Up to date.` with a **Check for updates** button. Bottom right shows your
