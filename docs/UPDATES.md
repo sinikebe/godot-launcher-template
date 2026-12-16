@@ -902,9 +902,10 @@ Windows, Linux and Android the launcher installs that app build for it (#137):
   (`ci/prepare_build.sh`), so with it Android refuses an older app build, and
   the build can only be installed once the app is uninstalled, which deletes its
   saves. A game whose pipeline gives every build the same `versionCode` is not
-  refused. The dialog warns when the build needs an older app build. The same
-  goes for a branch's app installed already with a newer build than the one
-  chosen: Android refuses to install the older one over it.
+  refused. The dialog warns when the build needs an older app build than this
+  app's. It cannot see what a branch's app has installed, and Android refuses
+  just the same to install an older app build over a branch's app installed
+  already with a newer one.
 - **What the app leaves.** Just before the new app build goes in (on Windows
   before the game closes for the swap, on Android before the system installer
   opens), the launcher drops the app's staged content update
@@ -915,15 +916,20 @@ Windows, Linux and Android the launcher installs that app build for it (#137):
   installer cannot be started. When the player declines Android's installer,
   Android refuses the app build, or the Windows swap fails after the game has
   closed, the app runs its own build at its next launch. For an app build of the
-  app's own stream, that launch puts the chosen build back, and the bar asks for
-  a restart to run it: the choice is set aside beside its file
-  (`build_selection.json.launcher-left-<app build>`), and its pack is kept on
-  the device within the player's `kept_builds` limit. A choice set aside a day
-  ago or more, one whose pack is gone, or one replaced by a choice or an update
-  since, is dropped instead, as it is once that app build is installed. The
-  staged update is not put back: the next check offers it again. A switch to
-  another app, which keeps its own saves, sets nothing aside, and an Android app
-  installed beside this one leaves both files as they are.
+  app's own stream, that launch puts the chosen build back, and the next update
+  check (at launch, with `check_on_launch`) asks for a restart to run it. Before
+  the install, the choice is copied beside its file
+  (`build_selection.json.launcher-left-<N>`, N being the app build left), with
+  the staged update it was recorded against (`update_state.json.launcher-left-<N>`),
+  and the two come back together; its pack is kept on the device within the
+  player's `kept_builds` limit. A choice set aside a day ago or more, one whose
+  pack is gone, or one replaced by a choice or an update since, is dropped
+  instead, as it is once that app build is installed. A staged update's own pack
+  does not outlast the launch without it, so once the choice ends the next check
+  offers that update again; a staged update with no choice is not set aside, and
+  the next check offers it again too. A switch to another app, which keeps its
+  own saves, sets nothing aside, and an Android app installed beside this one
+  leaves both files as they are.
 - **Following a branch** that moves to another app build: the next check offers
   it as an app update, *New build on <branch> available*, with **Update app**.
   When it is another app, the bar asks first, saying so, even with no notes to

@@ -153,7 +153,8 @@ it promises a download, the confirm page reads the build's manifest through
 another app build gets a page whose only action opens its release page, unless
 `inspect_build()` answers `app_switch` (#137): then the page says which app build is
 installed, its size, that it is not pinned, and, for another branch's build, that it
-is another app with saves of its own. Its button passes that app build to
+is another app: on desktop one with saves of its own, on Android one installed beside
+this one, which the player opens. Its button passes that app build to
 `choose_build()`, and `_settle_choice()` installs an app build only when the choice
 names the same one: a choice without one (a page whose manifest could not be read,
 which promised a content pack; a followed branch's content offer) or with another ends
@@ -166,7 +167,8 @@ the answer turns the page into the release-page one, that page waits its own del
 (`_delay_confirm()`, with a token so the first timer cannot end it). The
 page warns when the build is older than the running one (saves it may not read) or
 older than `base_content_version` (no Builds button), and a return when the default
-build is older than the running one. Its state
+build is older than the running one; not for another app's build, whose saves are its
+own. Its state
 lives in `_builds_view`, so a language change or the manifest's answer says the
 same page again without fetching, and an answer for a page the player has left is
 dropped; `_builds_serial` keeps a catalog fetched for an earlier opening from
