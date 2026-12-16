@@ -1097,6 +1097,8 @@ func choose_build(branch: String, build: Dictionary, follow_latest: bool, app_bu
 func return_to_default(app_build := -1) -> State:
 	if _busy:
 		return state
+	if _app_build_installed:
+		return _finish(State.UNAVAILABLE, tr("The new app build is installed. Start the game again to run it."))
 	if default_is_own_stream():
 		return await _return_to_own_stream()
 	var build := default_build()
@@ -1507,7 +1509,8 @@ func _left_asides() -> Array:
 ## the app build, or the Windows swap failed once the game had closed. This launch ran without
 ## it; it mounts from the next one, which the bar asks for. Dropped instead when another app
 ## build set it aside (that one went in), when it is a day old or more, when its pack is gone
-## (a launch sweeps the packs of a player who keeps none), or when a choice or a staged update
+## (a launch sweeps the packs of a player who keeps none), when the staged update it was
+## recorded against was not set aside with it, or when a choice or a staged update
 ## has been recorded or ended since: _drop_left_choice() removes it then, and the files it
 ## would put back are checked to be absent all the same. [param now] is for tests.
 func _recover_left_choice(now: int = -1) -> void:
@@ -1519,7 +1522,11 @@ func _recover_left_choice(now: int = -1) -> void:
 	var selection_aside: String = paths[1] + own
 	var record: Variant = JSON.parse_string(FileAccess.get_file_as_string(selection_aside)) \
 			if FileAccess.file_exists(selection_aside) else null
+	var state_aside: String = paths[0] + own
+	var state_digest := FileAccess.get_sha256(state_aside) if FileAccess.file_exists(state_aside) else ""
+	# With the staged update it was recorded against, or BuildInfo would drop it unsaid.
 	var recoverable := record is Dictionary and record.get("pack_path") is String \
+			and str(record.get("default_state_sha256", "")) == state_digest \
 			and FileAccess.file_exists(str(record["pack_path"])) \
 			and (now if now >= 0 else int(Time.get_unix_time_from_system())) \
 				- int(FileAccess.get_modified_time(selection_aside)) < LEFT_MAX_AGE \

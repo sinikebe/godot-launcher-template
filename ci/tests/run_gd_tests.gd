@@ -4164,6 +4164,19 @@ func _test_left_choice(build: Dictionary, base: Dictionary, offered: Dictionary)
 			_us._launch_record = _make_chosen("running")
 			_us._keep_running_build("main", false)
 			_us._launch_record = saved_launch,
+		"another build chosen": func() -> void:
+			var third := _make_chosen("third")
+			var c := {"branch": "feature/third", "build": _us._catalog_build(_json(_cat_build("tag-third", 5)), DOWNLOADS),
+				"follow": false, "offer": false}
+			_us._check_serial += 1
+			_us._busy = true
+			_us._switching = true
+			_us._pending_choice = c
+			_us.pending_kind = "chosen"
+			_us._set_state(_us.State.CHECKING)
+			eq(_us._settle_choice(_us._check_serial, _us._generation, c,
+				_ok(_build_manifest(5, _bi.binary_version, third["sha256"], int(third["size"])))), _us.State.RESTART_REQUIRED,
+				"(setup) another build chosen, from its pack on the device"),
 	}
 	for what: String in since:
 		leave.call()
@@ -4199,6 +4212,8 @@ func _test_left_choice(build: Dictionary, base: Dictionary, offered: Dictionary)
 		"a choice was made since": func() -> void: _write_text(selection_path, "{}"),
 		"an update was staged since": func() -> void: _write_text(_bi.STATE_PATH, "{}"),
 		"its pack is gone": func() -> void: _wipe_chosen(),
+		"its staged update was not set aside with it": func() -> void:
+			DirAccess.remove_absolute(_bi.STATE_PATH + own),
 		"it is a day old": func() -> void: pass,
 	}
 	for what: String in dropped:
@@ -4359,6 +4374,9 @@ func _test_app_build_switch() -> void:
 	_us._app_build_installed = true
 	eq([_us.choose_build("main", build, false, other), _us.last_error], [_us.State.UNAVAILABLE,
 		"The new app build is installed. Start the game again to run it."], "app switch: none once an app build is in place")
+	_bi.selected_tag = "tag-x"
+	eq([_us.return_to_default(), _us.pending_switch()], [_us.State.UNAVAILABLE, ""], "app switch: nor a return")
+	_bi.selected_tag = ""
 	_us._app_build_installed = false
 
 	var choice := {"branch": "main", "build": build, "follow": false, "offer": false, "app_build": other}
