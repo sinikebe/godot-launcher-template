@@ -188,6 +188,9 @@ var _action_connections: Array = []
 ## What the update button offered when a press of it began, as _update_action() says it,
 ## or "" (#144).
 var _update_press_action := ""
+## What each of the dialog's buttons read, with the page's title, as a press of it began:
+## {button: "<title>\n<text>"} (#153).
+var _dialog_presses := {}
 ## What is wrong with the screen, as logged. See _screen_problem().
 var _screen_problems := PackedStringArray()
 ## The SCREEN_HOOKS the screen has, and that take what the launcher passes them.
@@ -344,8 +347,12 @@ func _ready() -> void:
 	_update_button.button_down.connect(_on_update_button_down)
 	_update_button.pressed.connect(_on_update_button_pressed)
 	_update_button.button_up.connect(_on_update_button_up)
-	_overlay_primary.pressed.connect(_on_overlay_primary)
-	_overlay_secondary.pressed.connect(_on_overlay_secondary)
+	# A press of a dialog's button does what it read on the page it began on (#153).
+	for button: Button in [_overlay_primary, _overlay_secondary]:
+		button.button_down.connect(_on_dialog_button_down.bind(button))
+		button.button_up.connect(_on_dialog_button_up.bind(button))
+	_overlay_primary.pressed.connect(_on_dialog_button_pressed.bind(_overlay_primary, _on_overlay_primary))
+	_overlay_secondary.pressed.connect(_on_dialog_button_pressed.bind(_overlay_secondary, _on_overlay_secondary))
 	# The launcher's own size is the screen's: _fit_overlay() measures against it.
 	resized.connect(_fit_overlay)
 	# A title that wraps, as a long branch name does, is only as tall as its width makes
@@ -2037,6 +2044,7 @@ func _show_overlay(title: String, body: String, primary_text: String,
 	_fit_overlay()
 	_overlay_open = true
 	_overlay.show()
+	_hold_focus_in_dialog(true)
 	if not _resaying:
 		_overlay_primary.grab_focus()
 	if opening:
@@ -2135,6 +2143,7 @@ func _hide_overlay() -> void:
 	_overlay_back = Callable()
 	_builds_showing = false
 	_fill_overlay_list([])
+	_hold_focus_in_dialog(false)
 	# Back where the player was: the Builds button, What's new, or the menu.
 	if is_instance_valid(_focus_before_overlay) and _focus_before_overlay.is_visible_in_tree() \
 			and _focus_before_overlay.focus_mode != Control.FOCUS_NONE:
@@ -2162,6 +2171,80 @@ func _hide_overlay_after_screen(serial: int) -> void:
 func _hide_closed_overlay(serial: int) -> void:
 	if serial == _overlay_serial and not _overlay_open and is_instance_valid(_overlay):
 		_overlay.hide()
+
+
+## While a dialog is open, nothing behind it can take the keyboard's or a gamepad's focus,
+## so arrows, the d-pad and Tab stay in the dialog (#124, #77, #106): the launcher's whole
+## tree is unfocusable, %Dialog excepted. A screen's own control set to take focus whatever
+## its parents say keeps its own setting.
+func _hold_focus_in_dialog(hold: bool) -> void:
+	focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED if hold else Control.FOCUS_BEHAVIOR_INHERITED
+	_overlay.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_ENABLED
+
+
+## The page [param button], one of the dialog's, is on, as a press of it is checked against.
+func _dialog_page(button: Button) -> String:
+	return _overlay_title.text + "\n" + button.text
+
+
+func _on_dialog_button_down(button: Button) -> void:
+	_dialog_presses[button] = _dialog_page(button)
+
+
+## Ends the press under way: Godot sends button_up after the release's pressed, and alone for
+## a press that never presses.
+func _on_dialog_button_up(button: Button) -> void:
+	_dialog_presses.erase(button)
+
+
+## A press of the dialog's [param button] does [param act] when the dialog shows the page the
+## press began on, or nothing: a page put up while it is held, as the restart prompt is when a
+## download ends, must not take a press of Close for Restart now (#153). With no press under
+## way, as for one made by code, it acts.
+func _on_dialog_button_pressed(button: Button, act: Callable) -> void:
+	var at_down := str(_dialog_presses.get(button, ""))
+	if not at_down.is_empty() and at_down != _dialog_page(button):
+		return
+	act.call()
+
+
+## While a dialog with no list is open, Up and Down, from the arrows or a d-pad, scroll its text
+## three lines; Page Up and Page Down a boxful; Home and End to either end (#77). Its focus is
+## held in its buttons, which would otherwise take them and leave the text unread past the
+## first screenful. Text that fits leaves them to the buttons, as a list's rows have them.
+func _input(event: InputEvent) -> void:
+	if _scroll_dialog_text(event):
+		get_viewport().set_input_as_handled()
+
+
+## Scrolls the open dialog's text for [param event], as _input() says, and whether it did.
+func _scroll_dialog_text(event: InputEvent) -> bool:
+	if not _screen_built or not _overlay_open or not _overlay.is_visible_in_tree() or _overlay_list.visible \
+			or not event.is_pressed():
+		return false
+	var bar := _overlay_scroll.get_v_scroll_bar()
+	var most := maxf(bar.max_value - bar.page, 0.0)
+	if most <= 0.0:
+		return false
+	var line := float(_overlay_body.get_line_height()) + _overlay_body.get_theme_constant("line_spacing")
+	var page := maxf(_overlay_scroll.size.y - line, line)
+	var by := 0.0
+	if event.is_action_pressed("ui_down", true):
+		by = 3.0 * line
+	elif event.is_action_pressed("ui_up", true):
+		by = -3.0 * line
+	elif event.is_action_pressed("ui_page_down", true):
+		by = page
+	elif event.is_action_pressed("ui_page_up", true):
+		by = -page
+	elif event.is_action_pressed("ui_end"):
+		by = most
+	elif event.is_action_pressed("ui_home"):
+		by = -most
+	if by == 0.0:
+		return false
+	_overlay_scroll.scroll_vertical = int(clampf(_overlay_scroll.scroll_vertical + by, 0.0, most))
+	return true
 
 
 func _on_overlay_primary() -> void:
