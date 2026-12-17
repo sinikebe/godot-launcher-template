@@ -728,6 +728,57 @@ still would not boot each other's content.
 The menu stamp leads with `branch dev · …` so a build on a device says which one
 it is.
 
+### Branches that are one app
+
+Some games ship several test branches as one installed app: one Android package
+id, signed with one key, and one save directory, while the release app stays
+apart. The config's `app_identities` says which (#148):
+
+```
+app_identities = {"qa": "test", "beta": "test"}
+```
+
+Each branch named maps to the name of the app its builds are. Branches mapped
+to one name are one app: `prepare_build.sh` gives their builds that name's
+package segment (`.test`), app label (`(test)`) and user dir, instead of each
+branch's own. A branch not named is an app of its own, named after itself, so a
+branch joins another's app by being mapped to that branch's name. The release
+app, built from the default branch, shares with no branch. Every name follows
+the rule for branch names, and `prepare_build.sh` refuses a mapping it cannot
+read before writing anything.
+
+The launcher reads the same field to tell whether a build it switches to is
+this app or another
+([A build that needs another app build](#a-build-that-needs-another-app-build)):
+from a `qa` build, a `beta` build that needs another app build is this same
+app, which it replaces with its saves. The safety net above still holds:
+`beta`'s build discards a content pack `qa`'s staged, as it is another stream's.
+Names that `prepare_build.sh` makes one package segment or one directory name,
+`Test` and `test`, or `test.app` and `test-app`, are one app to the launcher
+too. An app built before launcher 2.22.0 cannot read the field, and treats every
+branch as an app of its own.
+
+- **Keep the config a `.tres`.** `prepare_build.sh` reads the field from a text
+  config only, and so does the launcher: with a binary `.res` one, every branch
+  is an app of its own, and the launcher warns once when the field is set.
+- **Keep the field the same on every branch.** It is in the config, which each
+  branch builds from its own copy: a build of `beta` is the `test` app only if
+  `beta`'s copy says so, whatever `qa`'s says.
+- **Changing a branch's app makes its next build a new app.** Each build has
+  the name it was built with stamped into it, as its package id and save
+  directory are, and the launcher reads it from there rather than from a config
+  a content update can change. So mapping a branch that already has builds on
+  devices, or mapping it elsewhere, needs a `binary_version` bump: the next
+  build is the new app, which Android installs beside the old one, and its
+  saves start apart from the old one's.
+- **Android orders one app's builds by `versionCode`,** which the template's
+  pipeline makes each build's `content_version`, its branch's commit count. The
+  branches of one app count apart, so a build of one may have a lower
+  `versionCode` than the installed build of another: Android then refuses to
+  install it over, and it can only be installed once the app is uninstalled,
+  which deletes its saves. The **Builds** dialog warns when the build's
+  content version is below the installed app's.
+
 ### Using it
 
 Merge the change into the branch. The workflow publishes, and the branch build
@@ -995,7 +1046,11 @@ Windows, Linux and Android the launcher installs that app build for it (#137):
   app's stay on the device, and are there again when **Return to default build**
   brings the release app back. On Android it is installed beside the release
   app, which stays as it is: the player opens it to play that build. The dialog
-  says so before anything is downloaded.
+  says so before anything is downloaded, naming the app as its icon does. A
+  branch the config's `app_identities` makes this same app
+  ([Branches that are one app](#branches-that-are-one-app)) is not another app:
+  its app build replaces this one, as an app build of this app's own stream does,
+  and keeps this app's saves and settings, which the dialog says instead.
 - **An older app build on Android** installs over the app only when its
   `versionCode` is not lower than the installed one's. The template's pipeline
   gives every build its `content_version` as its `versionCode`
@@ -1026,7 +1081,9 @@ Windows, Linux and Android the launcher installs that app build for it (#137):
     when the helper or the installer cannot be started.
   - **On Android**, when the player declines the installer or Android refuses
     the app build, the app's next launch puts back what it set aside, for an app
-    build of the app's own stream. The next update check (at launch, with
+    build of this same app: its own stream's, or a branch's the config makes
+    this app ([Branches that are one app](#branches-that-are-one-app)). The next
+    update check (at launch, with
     `check_on_launch`) asks for a restart to run it, and downloads nothing. A
     staged update that was dropped is copied beside its file first
     (`update_state.json.launcher-left-<N>`, N being the app build left), and its

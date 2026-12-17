@@ -1181,7 +1181,7 @@ func _explain_install_handoff() -> void:
 func _install_handoff_text(android: bool) -> String:
 	var app_switch := UpdateService.pending_app_switch()
 	if android and bool(app_switch.get("other_app", false)):
-		return tr("Confirm the install in the system installer. It installs the %s app beside this one: open it once the install finishes to play that build.") % str(app_switch["branch"])
+		return tr("Confirm the install in the system installer. It installs the %s app beside this one: open it once the install finishes to play that build.") % _app_name(str(app_switch["branch"]))
 	return tr("Confirm the update in the system installer. The game will reopen on the new version once the install finishes.")
 
 
@@ -1816,7 +1816,8 @@ func _say_confirm() -> void:
 		if running:
 			lines.append(tr("It is running already, so nothing is downloaded."))
 		elif app_switch:
-			lines.append_array(_app_switch_lines(branch_name, int(inspect["app_build"]), int(inspect.get("size", 0))))
+			lines.append_array(_app_switch_lines(branch_name, int(inspect["app_build"]), int(inspect.get("size", 0)),
+				int(inspect.get("content_version", -1))))
 		elif bool(inspect.get("on_device", false)):
 			lines.append(tr("It is on this device already: it is checked, then the game restarts to run it. Should the check fail, it is downloaded again."))
 		elif inspect.is_empty():
@@ -1866,27 +1867,41 @@ func _do_choose(branch: String, build: Dictionary, follow: bool, app_build := -1
 
 ## What switching to a build of [param branch] that needs app build [param app_build] does
 ## (#137): that app build, [param size] bytes, is downloaded, checked and installed.
-func _app_switch_lines(branch: String, app_build: int, size: int) -> PackedStringArray:
+func _app_switch_lines(branch: String, app_build: int, size: int, content: int = -1) -> PackedStringArray:
 	var lines := PackedStringArray()
 	if BuildInfo.is_android():
 		lines.append(tr("It needs app build %d, and this is app build %d. The app, %s, is downloaded and checked, then Android asks you to install it.") % [
 			app_build, BuildInfo.binary_version, _format_bytes(size)])
-		if not UpdateService.is_other_app(branch) and app_build < BuildInfo.binary_version:
+		if UpdateService.app_build_may_be_refused(branch, app_build, content):
 			lines.append(tr("Android may refuse to install an older app build over this one. It can then only be installed once this app is uninstalled, which deletes its saves."))
 	else:
 		lines.append(tr("It needs app build %d, and this is app build %d. The app, %s, is downloaded and checked, then it replaces this one and the game restarts on it.") % [
 			app_build, BuildInfo.binary_version, _format_bytes(size)])
 	if UpdateService.is_other_app(branch):
 		lines.append(_other_app_line(branch))
+	elif branch != UpdateService.own_stream_branch():
+		# Another branch's build that the game makes this same app (#148).
+		if BuildInfo.is_android():
+			lines.append(tr("Builds of %s are this same app: Android installs it over this one, and it keeps this app's saves.") % branch)
+		else:
+			lines.append(tr("Builds of %s are this same app: it replaces this one, and keeps this app's saves and settings.") % branch)
 	return lines
 
 
 ## What becomes of saves when the app build a build of [param branch] needs is another app,
-## a branch's (#137).
+## a branch's (#137): the app named as the game names it (#148), which is what its icon says.
 func _other_app_line(branch: String) -> String:
+	var app := _app_name(branch)
 	if BuildInfo.is_android():
-		return tr("It is the %s app, which Android installs beside this one. Open it to play this build.") % branch
-	return tr("It is the %s app, which keeps its own saves and settings. This app's saves stay on this device, for when you come back to it.") % branch
+		return tr("It is the %s app, which Android installs beside this one. Open it to play this build.") % app
+	return tr("It is the %s app, which keeps its own saves and settings. This app's saves stay on this device, for when you come back to it.") % app
+
+
+## The name of the app the builds of [param branch] are, as their icon says it (#148): the
+## branch's own for the default branch, whose app is the release app.
+func _app_name(branch: String) -> String:
+	var app := UpdateService.app_identity(branch)
+	return app if not app.is_empty() else branch
 
 
 func _say_other_app_build() -> void:
@@ -1922,7 +1937,8 @@ func _say_stream_update(back: Dictionary) -> void:
 			lines.append(tr("The update check offers v%s.") % str(UpdateService.manifest.get("version_name", UpdateService.pending_version)))
 			if UpdateService.state == UpdateService.State.BINARY_READY:
 				var app_build := int(UpdateService.manifest.get("binary_version", BuildInfo.binary_version))
-				lines.append_array(_app_switch_lines(branch_name, app_build, size))
+				lines.append_array(_app_switch_lines(branch_name, app_build, size,
+					int(UpdateService.manifest.get("content_version", -1))))
 			else:
 				lines.append(tr("Its content, %s, is downloaded and checked, then the game restarts to run it.") % _format_bytes(size))
 			lines.append(tr("Your saves are not touched."))

@@ -5603,6 +5603,140 @@ func _test_left_choice(build: Dictionary, base: Dictionary, offered: Dictionary)
 	config.kept_builds = saved_kept
 
 
+## Branches a game's LauncherConfig.app_identities makes one installed app (#148): a build of
+## one is this app on another, so switching to it replaces this app, keeps its saves, and
+## leaves what a launch of this app would need should the switch never go in.
+func _test_shared_app(base: Dictionary, offered: Dictionary) -> void:
+	var config: LauncherConfig = _bi.config
+	var saved_identities := config.app_identities.duplicate()
+	# What the app it runs in was stamped with, a release app's "" on CI: the pretend qa build
+	# below names itself from the config, as an app stamped before launcher 2.22.0 does.
+	var saved_stamp: Variant = _us._identity_stamp
+	_us._identity_stamp = null
+	var selection_path: String = _us._build_info_constant("SELECTION_PATH")
+	var own := "." + "launcher-left-%d" % _bi.binary_version
+	eq([_us.app_identity("main"), _us.app_identity("qa"), _us.is_other_app("qa")], ["", "qa", true],
+		"shared app: with no mapping, each branch is an app of its own, as before")
+	# The stamp is the one in the build_version.gd the app was built with, none from an older one.
+	eq(_us._stamped_identity(), (load("res://build_version.gd") as Script).get_script_constant_map().get("APP_IDENTITY"),
+		"shared app: the identity stamped into the app is read")
+	config.app_identities = {"qa": "test", "beta": "test"}
+	eq([_us.app_identity("main"), _us.app_identity("qa"), _us.app_identity("beta"), _us.app_identity("other")],
+		["", "test", "test", "other"], "shared app: branches mapped to one name are that app; others their own")
+	eq([_us.is_other_app("main"), _us.is_other_app("qa")], [false, true],
+		"shared app: to the release app, a mapped branch's build is still another app")
+	# Not from a binary config, which ci/prepare_build.sh cannot read: every branch its own app.
+	var config_setting: String = _bi.CONFIG_PATH_SETTING
+	var saved_path: Variant = ProjectSettings.get_setting(config_setting, null)
+	ProjectSettings.set_setting(config_setting, "res://launcher_config.res")
+	eq(_us.app_identity("qa"), "qa", "shared app: a .res config's mapping is not read, as the pipeline cannot")
+	ProjectSettings.set_setting(config_setting, saved_path)
+	_bi.release_branch = "qa"
+	eq([_us.is_other_app("qa"), _us.is_other_app("beta"), _us.is_other_app("other"), _us.is_other_app("main")],
+		[false, false, true, true], "shared app: to a qa build, beta's builds are this app; other's and the release's are not")
+
+	# Switching to beta's app build from qa's: this app, replaced; its staged update stays, as
+	# beta's build discards an update staged by qa's, and its choice is set aside.
+	_wipe_chosen()
+	_bi.clear_state()
+	DirAccess.make_dir_recursive_absolute(_bi.CONTENT_DIR)
+	var pack: String = _bi.CONTENT_DIR.path_join("content-99.pck")
+	_write_text(pack, "qa's update")
+	_bi.write_state({"content_version": 99, "branch": "qa", "pack_path": pack,
+		"size": FileAccess.open(pack, FileAccess.READ).get_length(), "sha256": FileAccess.get_sha256(pack)})
+	_bi.write_selection(_make_chosen("qa-choice"))
+	var state_bytes := _read_bytes(_bi.STATE_PATH)
+	var beta := offered.duplicate()
+	beta["branch"] = "beta"
+	_us._clear_pending()
+	_us._settle_chosen_offer(_start_check(), beta, _ok(base))
+	eq(_us.pending_app_switch().get("other_app"), false, "shared app: the switch is to this app")
+	check(_us._switch_discards(_bi.read_state()), "shared app: beta's build discards qa's staged update, newer as it is")
+	var left: Dictionary = _us._leave_for_app_build(false, true)
+	eq([left.keys(), _read_bytes(_bi.STATE_PATH) == state_bytes, FileAccess.file_exists(pack), FileAccess.file_exists(selection_path)],
+		[[], true, true, true], "shared app: for beta's newer app build, qa's staged update and choice stay, for it to drop")
+	_us._restore_files(left)
+	_us._clear_pending()
+
+	# The confirmation says so: this same app, replaced, with its saves.
+	var launcher: Node = (load("res://addons/launcher/launcher.tscn") as PackedScene).instantiate()
+	root.add_child(launcher)
+	var lines: PackedStringArray = launcher._app_switch_lines("beta", _bi.binary_version + 1, 10)
+	eq(lines[lines.size() - 1], "Builds of beta are this same app: it replaces this one, and keeps this app's saves and settings.",
+		"shared app: the confirmation says it is this same app, with its saves")
+	check(not "\n".join(lines).contains("its own saves"), "shared app: and not that it keeps saves of its own")
+	_bi.release_branch = ""
+	lines = launcher._app_switch_lines("qa", _bi.binary_version + 1, 10)
+	eq(lines[lines.size() - 1], "It is the test app, which keeps its own saves and settings. This app's saves stay on this device, for when you come back to it.",
+		"shared app: from the release app, the other app is named as its icon is")
+	root.remove_child(launcher)
+	launcher.free()
+
+	# The app's own name is the one stamped into it, which a content update's config cannot
+	# change: a qa app built before qa was mapped stays the qa app.
+	_bi.release_branch = "qa"
+	_us._identity_stamp = "qa"
+	eq([_us.own_app_identity(), _us.is_other_app("beta"), _us.is_other_app("qa")], ["qa", true, true],
+		"shared app: an app's own name is the stamped one, whatever a later config says: qa's new builds are the test app")
+	_us._identity_stamp = "test"
+	check(not _us.is_other_app("beta"), "shared app: stamped as the test app, beta's builds are this app")
+	# Names the pipeline makes one package segment and one directory are one app.
+	config.app_identities = {"beta": "Test", "rc": "test.app"}
+	check(not _us.is_other_app("beta"), "shared app: names that differ only in case are one app")
+	_us._identity_stamp = "test-app"
+	check(not _us.is_other_app("rc"), "shared app: nor in punctuation")
+	eq([_us._app_key("1x", true), _us._app_key("1x", false), _us._app_key("Rc.1", true)], ["b1x", "1x", "rc_1"],
+		"shared app: keys as prepare_build.sh makes a package segment and a directory name")
+	_us._identity_stamp = null
+	config.app_identities = {"qa": "test", "beta": "test"}
+
+	# Android refuses an older versionCode, each build's content version, and branches that are one
+	# app number theirs apart: the warning goes by content.
+	var saved_base: int = _bi.base_content_version
+	_bi.base_content_version = 50
+	eq([_us.app_build_may_be_refused("beta", _bi.binary_version + 1, 40), _us.app_build_may_be_refused("beta", _bi.binary_version - 1, 60),
+		_us.app_build_may_be_refused("other", _bi.binary_version + 1, 40), _us.app_build_may_be_refused("beta", _bi.binary_version - 1, -1)],
+		[true, false, false, true], "shared app: Android may refuse an app build of lower content, whatever its app build")
+	_bi.base_content_version = saved_base
+
+	# Abandoned for an older app build of beta: qa's staged update stays, its choice comes back.
+	_wipe_chosen()
+	_bi.clear_state()
+	_write_text(pack, "qa's update")
+	_bi.write_state({"content_version": 99, "branch": "qa", "pack_path": pack,
+		"size": FileAccess.open(pack, FileAccess.READ).get_length(), "sha256": FileAccess.get_sha256(pack)})
+	_bi.write_selection(_make_chosen("qa-choice"))
+	state_bytes = _read_bytes(_bi.STATE_PATH)
+	var selection_bytes := _read_bytes(selection_path)
+	var older := base.duplicate(true)
+	older["binary_version"] = _bi.binary_version - 1
+	_us._clear_pending()
+	_us._settle_chosen_offer(_start_check(), beta, _ok(older))
+	_us._leave_for_app_build(false, true)
+	_us._choice_awaits_restart = false
+	_us._note_launch_staged()
+	eq([_read_bytes(_bi.STATE_PATH) == state_bytes, _read_bytes(selection_path) == selection_bytes, _us._choice_awaits_restart,
+		_us._left_asides()], [true, true, true, []], "shared app: abandoned, qa's choice comes back against its staged update")
+	_us._clear_pending()
+
+	# Back to the default branch's app, which is another app: what this one staged and chose is
+	# dropped on Windows and Linux, as for any other app.
+	var default_build := offered.duplicate()
+	default_build["branch"] = _us.default_branch()
+	_us._settle_chosen_offer(_start_check(), default_build, _ok(base))
+	left = _us._leave_for_app_build()
+	eq([_us.pending_app_switch().get("other_app"), left.keys()], [true, [_bi.STATE_PATH, selection_path]],
+		"shared app: returning to the release app leaves this one, as another app")
+	_us._restore_files(left)
+	_us._clear_pending()
+
+	config.app_identities = saved_identities
+	_bi.release_branch = ""
+	_us._identity_stamp = saved_stamp
+	_wipe_chosen()
+	_bi.clear_state()
+
+
 ## A switch to an app build of the app's own stream that never goes in leaves the app its
 ## staged update, with its pack, as well as its choice (#149).
 func _test_abandoned_switch(base: Dictionary, offered: Dictionary) -> void:
@@ -5831,7 +5965,7 @@ func _test_app_build_switch() -> void:
 		[entry["url"], other, "1.4", false],
 		"app switch: the build's own app build for this platform is taken up")
 	eq(_us._inspected(build, _ok(base)), {"ok": true, "refused": false, "size": exe.size(), "on_device": false,
-		"app_build": other, "app_switch": true, "error": ""}, "app switch: the confirmation reads what it downloads")
+		"app_build": other, "app_switch": true, "error": "", "content_version": 4}, "app switch: the confirmation reads what it downloads")
 	var packaged := base.duplicate(true)
 	packaged["artifacts"]["binary"][platform]["package"] = {"file": "game-linux.zip", "url": DOWNLOADS + "tag-b/game-linux.zip",
 		"sha256": "cd".repeat(32), "size": 12345}
@@ -5949,6 +6083,7 @@ func _test_app_build_switch() -> void:
 
 	await _test_left_choice(build, base, offered)
 	await _test_abandoned_switch(base, offered)
+	await _test_shared_app(base, offered)
 
 	config.update_repo = saved[0]
 	config.build_catalog_url = saved[1]

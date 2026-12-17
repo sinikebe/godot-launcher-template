@@ -55,8 +55,9 @@ should it never go in (#149).** The app build switched to runs its own build, an
 mounts a staged pack newer than an app build's own content without asking which app build it
 was made for. So `_leave_for_app_build()` deals with `update_state.json` and
 `build_selection.json` just before the swap, the Windows helper or the Android installer,
-never earlier (not in the editor, not on a download that fails). For an app build of the
-app's own stream, the staged update stays in place when `_switch_discards()` says that app
+never earlier (not in the editor, not on a download that fails). For an app build of this
+same app (its own stream's, or a branch `app_identities` makes this app), the staged update
+stays in place when `_switch_discards()` says that app
 build discards it (its content, `_app_switch.content_version`, at or above the update's, or
 the update another stream's), and then so does the choice when that app build is newer
 (`pending_version > binary_version`): every BuildInfo since #121 drops a choice with a lower
@@ -173,7 +174,12 @@ another app build gets a page whose only action opens its release page, unless
 `inspect_build()` answers `app_switch` (#137): then the page says which app build is
 installed, its size, that it is not pinned, and, for another branch's build, that it
 is another app: on desktop one with saves of its own, on Android one installed beside
-this one, which the player opens. Its button passes that app build to
+this one, which the player opens. Unless the config's `app_identities` makes that branch
+this same app (#148): `is_other_app()` compares `_app_key()`s of `app_identity(branch)` and
+`own_app_identity()` (the `APP_IDENTITY` stamped into build_version.gd, read by name, or from
+an older app the config's name for its own stream), folded as prepare_build.sh folds a
+package segment (Android) or a directory name; the page then says the build replaces this
+app and keeps its saves, and `app_build_may_be_refused()` warns by content version. Its button passes that app build to
 `choose_build()`, and `_settle_choice()` installs an app build only when the choice
 names the same one: a choice without one (a page whose manifest could not be read,
 which promised a content pack; a followed branch's content offer) or with another ends

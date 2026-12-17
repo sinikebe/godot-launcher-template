@@ -134,6 +134,24 @@ var background_stretch: int = 3
 ## launcher 2.19.0 or later: an older one cannot read this field, and offers the release page.
 @export var switch_app_builds: bool = true
 
+## Branches whose builds are one installed app (#148). Each branch named here maps to the
+## name of the app its builds are, and branches mapped to the same name share one Android
+## package id, one app name and one save directory: a build of one installs over a build of
+## another, rather than beside it, and keeps its saves. A branch not named here is an app of
+## its own, named after itself, as before launcher 2.22.0, so a branch joins another's app by
+## being mapped to that branch's name. The default branch's builds are always the release
+## app, which no branch can share. Names follow the rule for branch names
+## (branch_is_valid()), and none is empty.
+##
+## ci/prepare_build.sh reads it to give a branch build its identity, and the launcher to tell
+## whether a build it switches to (#137) is this app or another, both from a .tres config only:
+## a binary .res one makes every branch an app of its own. Keep it the same on every branch:
+## each builds from its own copy. A build's own name is stamped into it, so changing
+## a branch's app makes its next build a new app, which needs a binary_version bump. Empty,
+## the default, every branch is an app of its own. An app built before launcher 2.22.0
+## treats every branch so.
+@export var app_identities: Dictionary[String, String] = {}
+
 ## Each branch in Builds names, on a second line, its newest build and when it was released,
 ## so a tester sees which branches have moved without opening them (#138). Off, a branch's
 ## row shows the branch alone, as before launcher 2.20.0: its name, or a title the catalog

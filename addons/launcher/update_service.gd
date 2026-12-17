@@ -154,6 +154,12 @@ var _kept_before_leaving := {}
 ## [from, to] once _leave_for_app_build() has moved the staged update's pack out of the content
 ## directory, for _restore_files() to move back; [] otherwise, as when it copied the pack.
 var _moved_pack: Array = []
+## This app's own name among the apps a game's branches make, as ci/prepare_build.sh stamped
+## it into the app (#148): "" for the release app. null from an app stamped before launcher
+## 2.22.0, whose name is then read from the config.
+var _identity_stamp: Variant = null
+## Whether _app_identities() has said that a binary config's field is not read.
+var _warned_identities := false
 ## The choice record of the chosen build mounted at launch, or {} when none is. Kept
 ## because a later choice overwrites the record before the restart that mounts it, and
 ## choosing the running build again must be able to put it back.
@@ -189,6 +195,7 @@ var _verified_apk_path := ""
 
 func _ready() -> void:
 	set_process(false)
+	_identity_stamp = _stamped_identity()
 	# Its requests already run whatever the tree's pause; so does the progress it reports of
 	# them, for a launcher a game opened with its tree paused, which runs all the same (#106).
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -414,9 +421,88 @@ func switches_app_builds() -> bool:
 ## Whether a build of [param branch] that needs another app build comes with another app
 ## (#137). A branch build is an app of its own: on Windows and Linux it keeps its own saves
 ## and settings, and on Android it is installed beside the release app, not over it. A build
-## of the app's own stream comes with this app.
+## of the app's own stream comes with this app, and so does one of a branch the game's
+## LauncherConfig.app_identities makes the same app as it (#148).
 func is_other_app(branch: String) -> bool:
-	return branch != own_stream_branch()
+	var android := BuildInfo.is_android()
+	return _app_key(app_identity(branch), android) != _app_key(own_app_identity(), android)
+
+
+## This app's own name among the apps the game's branches make (#148): the one stamped into
+## it, which no content update changes, as none changes its package id or save directory; from
+## an app built before launcher 2.22.0, the one the config gives its own stream.
+func own_app_identity() -> String:
+	return str(_identity_stamp) if _identity_stamp is String else app_identity(own_stream_branch())
+
+
+## APP_IDENTITY in the build stamp the app was built with, or null. Read by name: an app
+## stamped before launcher 2.22.0 has none.
+func _stamped_identity() -> Variant:
+	var script := BuildInfo.get_script() as Script
+	var stamp: Variant = script.get_script_constant_map().get("BuildVersion") if script != null else null
+	if stamp is Script and (stamp as Script).get_script_constant_map().has("APP_IDENTITY"):
+		return str((stamp as Script).get_script_constant_map()["APP_IDENTITY"])
+	return null
+
+
+## What tells two app names apart once ci/prepare_build.sh has made them an Android package
+## id's segment ([param android]) or a directory name: neither case nor a run of anything
+## but letters and digits counts, so names it makes one are one app here too (#148).
+static func _app_key(identity: String, android: bool) -> String:
+	if identity.is_empty():
+		return ""
+	var joiner := "_" if android else "-"
+	var key := RegEx.create_from_string("[^a-z0-9]+").sub(identity.to_lower(), joiner, true)
+	key = key.lstrip(joiner).rstrip(joiner)
+	if key.is_empty():
+		key = "branch"
+	if android and not (key.unicode_at(0) >= 97 and key.unicode_at(0) <= 122):
+		key = "b" + key
+	return key
+
+
+## Whether Android may refuse to install, over this app, the app build of a build of
+## [param branch], of content [param content] and app build [param app_build]: it refuses an
+## older versionCode, which the template's pipeline makes each build's content version, and
+## branches that are one app (#148) number theirs apart. Without a content version, as from a
+## manifest that gives none, by the app build.
+func app_build_may_be_refused(branch: String, app_build: int, content: int) -> bool:
+	if is_other_app(branch):
+		return false
+	if content >= 0:
+		return content < BuildInfo.base_content_version
+	return app_build < BuildInfo.binary_version
+
+
+## The installed app the builds of [param branch] are (#148): "" for the default branch's,
+## which are the release app; otherwise the name LauncherConfig.app_identities maps the
+## branch to, or the branch's own. Builds of one name are one app: one Android package id,
+## one save directory, as ci/prepare_build.sh gives them from the same field.
+func app_identity(branch: String) -> String:
+	if branch == default_branch():
+		return ""
+	var name: Variant = _app_identities().get(branch)
+	if name is String and not (name as String).is_empty():
+		return name
+	return branch
+
+
+## LauncherConfig.app_identities, from a text config: ci/prepare_build.sh cannot read a binary
+## .res one, so every branch is an app of its own then, here as there (#148). {} from an app
+## whose config has no such field.
+func _app_identities() -> Dictionary:
+	var config := BuildInfo.config
+	var identities: Variant = config.get("app_identities") if "app_identities" in config else null
+	if not identities is Dictionary or (identities as Dictionary).is_empty():
+		return {}
+	var path := str(ProjectSettings.get_setting(_build_info_constant("CONFIG_PATH_SETTING"),
+			_build_info_constant("DEFAULT_CONFIG_PATH")))
+	if path.get_extension() != "tres":
+		if not _warned_identities:
+			_warned_identities = true
+			push_warning("[Launcher] app_identities is set in %s, which is not a .tres: ci/prepare_build.sh cannot read it there, so every branch is an app of its own. Save the config as a .tres." % path)
+		return {}
+	return identities
 
 
 ## The switch the pending app build is for (#137): {branch, tag, version_name, other_app,
@@ -1083,7 +1169,8 @@ func _inspected(build: Dictionary, response: Dictionary) -> Dictionary:
 	var read := _read_chosen_manifest(build, response)
 	if read.has("binary"):
 		return {"ok": true, "refused": false, "size": _app_build_size(read["binary"]), "on_device": false,
-				"app_build": int(read["app_build"]), "app_switch": true, "error": ""}
+				"app_build": int(read["app_build"]), "app_switch": true, "error": "",
+				"content_version": int(read["content_version"])}
 	if read.has("app_build"):
 		return {"ok": true, "refused": false, "size": 0, "on_device": false, "app_build": int(read["app_build"]),
 				"app_switch": false, "error": ""}
@@ -1570,9 +1657,14 @@ func _leave_for_app_build(defer := false, move_pack: bool = BuildInfo.is_android
 
 
 ## Whether the app build being switched to (#137) discards [param staged], this app's staged
-## update, at its launch, as BuildInfo discards a pack at or below the app build's own content.
-## That content is the switched-to build's (#149).
+## update, at its launch, as BuildInfo discards a pack at or below the app build's own content,
+## which is the switched-to build's (#149), and one staged by another branch's build, as a
+## build of another branch that is this same app finds this app's (#148).
 func _switch_discards(staged: Dictionary) -> bool:
+	var branch := str(_app_switch.get("branch", ""))
+	var stamped := "" if branch == default_branch() else branch
+	if str(staged.get("branch", "")) != stamped:
+		return true
 	var own: Variant = _app_switch.get("content_version")
 	var version: Variant = staged.get("content_version")
 	return _is_number(own) and _is_number(version) and int(version) <= int(own)
