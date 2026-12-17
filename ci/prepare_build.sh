@@ -96,6 +96,11 @@ BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 # /releases/latest/ serves to every player.
 RELEASE_BRANCH="${RELEASE_BRANCH:-}"
 
+# The config the build reads: project.godot's launcher/config_path, as BuildInfo
+# reads it, or the default.
+LAUNCHER_CONFIG="$(sed -n 's|^config_path="res://\(.*\)"$|\1|p' project.godot 2>/dev/null | head -1)"
+LAUNCHER_CONFIG="${LAUNCHER_CONFIG:-launcher_config.tres}"
+
 if [[ -n "$RELEASE_BRANCH" ]]; then
 	# Mirrors LauncherConfig.branch_is_valid(). The name is used verbatim as
 	# a git tag suffix and as one URL path segment, so a slash cannot work, and a
@@ -116,30 +121,83 @@ if [[ -n "$RELEASE_BRANCH" ]]; then
 		exit 1
 	fi
 
+	# The app this branch's builds are (#148): the name the config's app_identities
+	# maps the branch to, so that branches mapped to one name share one Android
+	# package id, one app name and one user dir, or the branch's own name. Read here,
+	# before anything is written, and refused whole when it cannot be read: a wrong
+	# identity ships an APK that installs over another app, or beside its own.
+	#
 	# Android package segments are [A-Za-z_][A-Za-z0-9_]*: no dots, no hyphens, and
-	# no leading digit. So the branch name is mapped for that use rather than
-	# inserted. The mapping does not have to agree with the tag -- nothing outside
-	# the APK ever reads the package id.
-	mapfile -t _BRANCH < <(python3 - <<'PYEOF'
-import os, re
+	# no leading digit. So the name is mapped for that use rather than inserted.
+	# The mapping does not have to agree with the tag -- nothing outside the APK
+	# ever reads the package id.
+	_BRANCH_OUT="$(LAUNCHER_CONFIG="$LAUNCHER_CONFIG" python3 - <<'PYEOF'
+import json, os, pathlib, re, sys
 
 branch = os.environ["RELEASE_BRANCH"]
-segment = re.sub(r"[^a-z0-9]+", "_", branch.lower()).strip("_") or "branch"
+config = pathlib.Path(os.environ["LAUNCHER_CONFIG"])
+NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def usable(name):
+    return isinstance(name, str) and bool(NAME.match(name)) and ".." not in name \
+        and not name.endswith(".") and not name.endswith(".lock")
+
+
+def refuse(why):
+    print(f"::error::app_identities in {config} {why} A wrong identity ships an APK that installs "
+          "over another app, or beside its own, so nothing is built.", file=sys.stderr)
+    sys.exit(1)
+
+
+identities = {}
+raw = config.read_bytes() if config.is_file() else b""
+try:
+    text = raw.decode("utf-8")
+except UnicodeDecodeError:
+    # A binary .res: nothing here can read it. Without the field, it is no matter.
+    if b"app_identities" in raw:
+        refuse("cannot be read from a binary resource: save the config as a .tres.")
+    text = ""
+# Godot writes it as app_identities = Dictionary[String, String]({ "a": "b", ... }),
+# one pair a line, and as a plain {...} from an untyped field. The names in it
+# cannot hold a brace, so the first one closes it. Any other way of writing it, and
+# a second line that looks like it (inside a multi-line string, say), would be read
+# here otherwise than Godot reads it: refused rather than guessed at.
+lines = re.findall(r"^[ \t]*app_identities[ \t]*=.*$", text, re.M)
+start = re.search(r"^app_identities = (?:Dictionary\[String, String\]\()?\{", text, re.M)
+if len(lines) > 1 or (lines and start is None):
+    refuse("is not written as Godot writes it, on one line of its own: save the config from Godot.")
+if start:
+    end = text.find("}", start.end())
+    try:
+        identities = json.loads(text[start.end() - 1:end + 1]) if end >= 0 else None
+    except ValueError:
+        identities = None
+    if not isinstance(identities, dict) or not all(usable(k) and usable(v) for k, v in identities.items()):
+        refuse("could not be read as branch names mapped to app names, each a name that could be "
+               "a branch's (letters, digits, dot, underscore and hyphen, starting with a letter or digit).")
+identity = identities.get(branch, branch)
+segment = re.sub(r"[^a-z0-9]+", "_", identity.lower()).strip("_") or "branch"
 if not segment[0].isalpha():
     segment = "b" + segment
 print(segment)
 # Same idea for a directory name, where a hyphen reads better than an underscore.
-print(re.sub(r"[^a-z0-9]+", "-", branch.lower()).strip("-") or "branch")
+print(re.sub(r"[^a-z0-9]+", "-", identity.lower()).strip("-") or "branch")
+print(identity)
 PYEOF
-	)
+	)"
+	mapfile -t _BRANCH <<<"$_BRANCH_OUT"
 	BRANCH_PACKAGE_SEGMENT="${_BRANCH[0]}"
 	BRANCH_SLUG="${_BRANCH[1]}"
+	APP_IDENTITY="${_BRANCH[2]}"
 	# The rolling tag: it is refreshed in place on every push to the branch, so the
 	# URL the branch build polls is fixed even though its contents change.
 	TAG="branch-${RELEASE_BRANCH}"
 else
 	BRANCH_PACKAGE_SEGMENT=""
 	BRANCH_SLUG=""
+	APP_IDENTITY=""
 	TAG="v${VERSION_NAME}+${CONTENT_VERSION}"
 fi
 
@@ -149,10 +207,6 @@ fi
 # which ignores the variable. Only a warning: moving a game that has already
 # shipped to a releases repository does this on purpose, once.
 PUBLISH_TO="${RELEASE_REPO:-${GITHUB_REPOSITORY:-}}"
-# The config the build reads: project.godot's launcher/config_path, as BuildInfo
-# reads it, or the default.
-LAUNCHER_CONFIG="$(sed -n 's|^config_path="res://\(.*\)"$|\1|p' project.godot 2>/dev/null | head -1)"
-LAUNCHER_CONFIG="${LAUNCHER_CONFIG:-launcher_config.tres}"
 if [[ -n "$PUBLISH_TO" && -f "$LAUNCHER_CONFIG" ]]; then
 	POLLS="$(sed -n 's/^update_repo = "\(.*\)"$/\1/p' "$LAUNCHER_CONFIG" | head -1)"
 	if [[ -n "$POLLS" && "${POLLS,,}" != "${PUBLISH_TO,,}" ]]; then
@@ -221,6 +275,11 @@ const IS_CI_BUILD: bool = ${IS_CI_BUILD}
 ## /releases/latest/ like every normal release.
 const RELEASE_BRANCH: String = "${RELEASE_BRANCH}"
 
+## The app this build is, as the config's app_identities names it: "" for the release
+## app. Its package id and save directory come from it, so the launcher reads it from
+## here rather than from a config a content update can change.
+const APP_IDENTITY: String = "${APP_IDENTITY}"
+
 ## What landed in this build, newest first. Baked in so the app can show its own
 ## patch notes with no network access.
 const CHANGES := ${CHANGES_LITERAL}
@@ -250,12 +309,13 @@ fi
 # The names carry a "(branch)" label as well, because two icons with the same
 # name on one home screen is its own kind of bug.
 if [[ -n "$RELEASE_BRANCH" && -f export_presets.cfg ]]; then
-	RELEASE_BRANCH="$RELEASE_BRANCH" BRANCH_PACKAGE_SEGMENT="$BRANCH_PACKAGE_SEGMENT" python3 - <<'PYEOF'
+	APP_IDENTITY="$APP_IDENTITY" BRANCH_PACKAGE_SEGMENT="$BRANCH_PACKAGE_SEGMENT" python3 - <<'PYEOF'
 import os, pathlib, re, subprocess, sys
 
-branch = os.environ["RELEASE_BRANCH"]
+# The app's name, not the branch's: branches that share an app share its icon (#148).
+identity = os.environ["APP_IDENTITY"]
 segment = os.environ["BRANCH_PACKAGE_SEGMENT"]
-label = f" ({branch})"
+label = f" ({identity})"
 path = pathlib.Path("export_presets.cfg")
 text = path.read_text(encoding="utf-8")
 
@@ -402,6 +462,7 @@ echo "content_version=${CONTENT_VERSION}"
 echo "commit=${COMMIT}"
 echo "built_at=${BUILT_AT}"
 echo "release_branch=${RELEASE_BRANCH}"
+echo "app_identity=${APP_IDENTITY}"
 echo "tag=${TAG}"
 
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
@@ -417,6 +478,7 @@ if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
 		echo "commit=${COMMIT}"
 		echo "built_at=${BUILT_AT}"
 		echo "release_branch=${RELEASE_BRANCH}"
+		echo "app_identity=${APP_IDENTITY}"
 		echo "tag=${TAG}"
 	} >> "$GITHUB_OUTPUT"
 fi

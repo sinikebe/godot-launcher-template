@@ -118,9 +118,10 @@ trap 'rm -f "$NOTES"' EXIT
 	echo ""
 	if [[ -n "$RELEASE_BRANCH" ]]; then
 		echo "> **Branch build — not a release.** This is the rolling prerelease for"
-		echo "> \`${RELEASE_BRANCH}\`, refreshed on every push to that branch. It is a"
-		echo "> separate app: its own Android package id, its own name, and its own saved"
-		echo "> data, so it installs beside the released app rather than replacing it."
+		echo "> \`${RELEASE_BRANCH}\`, refreshed on every push to that branch. It is not"
+		echo "> the released app: its Android package id, its name and its saved data are"
+		echo "> its branch's, or those of the app the config's app_identities makes it, so"
+		echo "> it installs beside the released app rather than replacing it."
 		echo "> Only a build exported for \`${RELEASE_BRANCH}\` polls this tag; nothing built"
 		echo "> from the default branch can reach it."
 		echo ""

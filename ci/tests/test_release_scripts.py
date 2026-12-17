@@ -679,7 +679,7 @@ class PrepareBuild(PrepareHelpers):
         got = dict(line.split("=", 1) for line in target.read_text(encoding="utf-8").splitlines())
         self.assertEqual(sorted(got), sorted([
             "game_name", "game_slug", "apk_name", "exe_name", "linux_name", "version_name", "binary_version",
-            "content_version", "commit", "built_at", "release_branch", "tag"]))
+            "content_version", "commit", "built_at", "release_branch", "app_identity", "tag"]))
         self.assertEqual(got["game_slug"], "launcher-demo")
         self.assertEqual(got["binary_version"], "7")
         self.assertEqual(got["tag"], "v0.1.0+2")
@@ -689,7 +689,7 @@ class PrepareBuild(PrepareHelpers):
             "game_name": "Launcher Demo", "game_slug": "launcher-demo", "apk_name": "launcher-demo.apk",
             "exe_name": "LauncherDemo.exe", "linux_name": "LauncherDemo.x86_64", "version_name": "0.1.0", "binary_version": "7",
             "content_version": "2", "commit": self.git("rev-parse", "--short=8", "HEAD"),
-            "release_branch": "", "tag": "v0.1.0+2"})
+            "release_branch": "", "app_identity": "", "tag": "v0.1.0+2"})
 
     def test_stdout_and_github_output_agree_and_the_file_is_appended_to(self):
         target = pathlib.Path(self._dir.name) / "gh_output"
@@ -938,6 +938,103 @@ class BranchBuild(PrepareHelpers):
         presets = self.read("export_presets.cfg")
         self.assertIn('package/unique_name="com.example.game"', presets)
         self.assertNotIn("(", presets)
+        self.assertEqual(self.read("project.godot"), PROJECT)
+
+
+class SharedAppIdentity(PrepareHelpers):
+    """app_identities in the launcher config makes several branches one installed app (#148)."""
+
+    TYPED = ('[resource]\napp_identities = Dictionary[String, String]({\n'
+             '"dev": "test",\n"qa": "test"\n})\nupdate_repo = "me/game"\n')
+
+    def config(self, text, path="launcher_config.tres"):
+        target = self.root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+
+    def identity_of(self, branch):
+        self.git("checkout", "-q", "--", "export_presets.cfg", "project.godot")
+        out = self.prepare(RELEASE_BRANCH=branch)
+        presets, project = self.read("export_presets.cfg"), self.read("project.godot")
+        package = re.search(r'^package/unique_name="(.*)"$', presets, re.M).group(1)
+        user_dir = re.search(r'^config/custom_user_dir_name="(.*)"$', project, re.M).group(1)
+        name = re.search(r'^application/product_name="(.*)"$', presets, re.M).group(1)
+        return out["app_identity"], package, user_dir, name, out["tag"]
+
+    def test_branches_mapped_to_one_name_share_its_package_id_user_dir_and_label(self):
+        self.config(self.TYPED)
+        for branch in ("dev", "qa"):
+            with self.subTest(branch=branch):
+                self.assertEqual(self.identity_of(branch),
+                                 ("test", "com.example.game.test", "launcher-demo-test", "Game (test)", "branch-" + branch))
+
+    def test_a_branch_not_mapped_is_an_app_of_its_own(self):
+        self.config(self.TYPED)
+        self.assertEqual(self.identity_of("other"),
+                         ("other", "com.example.game.other", "launcher-demo-other", "Game (other)", "branch-other"))
+
+    def test_a_branch_joins_another_by_being_mapped_to_its_name(self):
+        self.config('[resource]\napp_identities = Dictionary[String, String]({\n"beta": "qa"\n})\n')
+        self.assertEqual(self.identity_of("beta")[:3], self.identity_of("qa")[:3])
+
+    def test_an_untyped_dictionary_and_the_config_path_setting_are_read(self):
+        self.config('[resource]\napp_identities = {\n"dev": "test"\n}\n', "config/game.tres")
+        (self.root / "project.godot").write_text(PROJECT + '\n[launcher]\n\nconfig_path="res://config/game.tres"\n',
+                                                 encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "config path")
+        self.assertEqual(self.identity_of("dev")[:2], ("test", "com.example.game.test"))
+
+    def test_a_mapping_that_cannot_be_read_is_refused_before_anything_is_written(self):
+        before = {n: self.read(n) for n in self.files}
+        for text in ('"dev": "a/b"', '"dev": ""', '"x y": "test"', '"dev": "test.lock"', '"dev": 1', '"dev" "test"'):
+            with self.subTest(pairs=text):
+                self.config('[resource]\napp_identities = Dictionary[String, String]({\n%s\n})\n' % text)
+                result = self.run_script("prepare_build.sh", RELEASE_BRANCH="qa")
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("::error::app_identities", result.stderr)
+                for name, content in before.items():
+                    self.assertEqual(self.read(name), content, name)
+
+    def test_the_identity_is_stamped_into_the_build(self):
+        self.config(self.TYPED)
+        self.identity_of("qa")
+        self.assertEqual(self.const("APP_IDENTITY"), '"test"')
+        self.git("checkout", "-q", "--", "export_presets.cfg", "project.godot")
+        self.prepare()
+        self.assertEqual(self.const("APP_IDENTITY"), '""')
+
+    def test_a_binary_config_without_the_field_builds_as_before(self):
+        (self.root / "launcher_config.res").write_bytes(b"RSRC\xff\xfe\x00binary update_repo")
+        (self.root / "project.godot").write_text(PROJECT + '\n[launcher]\n\nconfig_path="res://launcher_config.res"\n',
+                                                 encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "binary config")
+        self.assertEqual(self.identity_of("qa")[:2], ("qa", "com.example.game.qa"))
+
+    def test_a_binary_config_with_the_field_is_refused(self):
+        (self.root / "launcher_config.res").write_bytes(b"RSRC\xff\xfe\x00app_identities\x00")
+        (self.root / "project.godot").write_text(PROJECT + '\n[launcher]\n\nconfig_path="res://launcher_config.res"\n',
+                                                 encoding="utf-8")
+        result = self.run_script("prepare_build.sh", RELEASE_BRANCH="qa")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("save the config as a .tres", result.stderr)
+
+    def test_what_godot_would_read_otherwise_is_refused_not_guessed(self):
+        for text in ('app_identities={"qa": "test"}\n',
+                     'app_identities = Dictionary[String,String]({"qa": "test"})\n',
+                     'tagline = "a\napp_identities = {}\n"\napp_identities = Dictionary[String, String]({\n"qa": "test"\n})\n'):
+            with self.subTest(text=text):
+                self.config("[resource]\n" + text)
+                result = self.run_script("prepare_build.sh", RELEASE_BRANCH="qa")
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("::error::app_identities", result.stderr)
+
+    def test_a_normal_build_is_the_release_app_whatever_the_mapping(self):
+        self.config(self.TYPED)
+        out = self.prepare()
+        self.assertEqual(out["app_identity"], "")
+        self.assertIn('package/unique_name="com.example.game"', self.read("export_presets.cfg"))
         self.assertEqual(self.read("project.godot"), PROJECT)
 
 
