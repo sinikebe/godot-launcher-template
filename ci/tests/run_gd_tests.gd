@@ -5506,9 +5506,8 @@ func _test_left_choice(build: Dictionary, base: Dictionary, offered: Dictionary)
 	_bi.write_selection(_make_chosen("second"))
 	_us._settle_chosen_offer(_start_check(), own_stream, _ok(base))
 	_us._leave_for_app_build()
-	eq([str((JSON.parse_string(_read_bytes(selection_path + own).get_string_from_utf8()) as Dictionary).get("tag")),
-		FileAccess.file_exists(_bi.STATE_PATH + own)], ["tag-second", false],
-		"left choice: a second leave sets aside its own pair, not half of the first")
+	eq([str(_bi.read_selection().get("tag")), _us._left_asides()], ["tag-second", []],
+		"left choice: a second leave drops what the first set aside; its own choice, for a newer app build, stays (#149)")
 
 	# A choice recorded or ended since is the player's: nothing left before comes back.
 	var since := {
@@ -5610,12 +5609,20 @@ func _test_abandoned_switch(base: Dictionary, offered: Dictionary) -> void:
 	var config: LauncherConfig = _bi.config
 	var saved_kept := config.kept_builds
 	config.kept_builds = 2
+	var real_binary: int = _bi.binary_version
+	_bi.binary_version = 5
 	var selection_path: String = _us._build_info_constant("SELECTION_PATH")
 	var own := "." + "launcher-left-%d" % _bi.binary_version
 	var own_stream := offered.duplicate()
 	own_stream["branch"] = _us.own_stream_branch()
-	# A staged update of [param version], with a pack, and the switch to base's app build, of
-	# content 4, offered; with a choice when [param label] is given.
+	# The build switched to, of content 4: on app build 6, newer than this one, or 4, older.
+	var newer := base.duplicate(true)
+	newer["binary_version"] = 6
+	var older := base.duplicate(true)
+	older["binary_version"] = 4
+	var target := [newer]
+	# A staged update of [param version], with a pack, and the switch to target's app build
+	# offered; with a choice when [param label] is given.
 	var stage := func(version: int, label: String) -> String:
 		_wipe_chosen()
 		_bi.clear_state()
@@ -5630,7 +5637,7 @@ func _test_abandoned_switch(base: Dictionary, offered: Dictionary) -> void:
 		if not label.is_empty():
 			_bi.write_selection(_make_chosen(label))
 		_us._clear_pending()
-		_us._settle_chosen_offer(_start_check(), own_stream, _ok(base))
+		_us._settle_chosen_offer(_start_check(), own_stream, _ok(target[0]))
 		return pack
 	# What a launch of this app with no staged update does to the content directory.
 	var launch_without_state := func() -> void:
@@ -5647,18 +5654,40 @@ func _test_abandoned_switch(base: Dictionary, offered: Dictionary) -> void:
 	eq([left, _read_bytes(_bi.STATE_PATH) == state_bytes, FileAccess.file_exists(pack), _us._left_asides()], [{}, true, true, []],
 		"abandoned switch: a staged update the app build switched to discards is left as it is")
 	check(_us._switch_discards(_bi.read_state()), "abandoned switch: (that app build discards it as stale)")
-	# With a choice: the choice is set aside, and comes back with the staged update still in place.
+	# At the build's own content it stays; one above it would mount there, and is set aside.
+	stage.call(4, "")
+	eq(_us._leave_for_app_build(false, true), {}, "abandoned switch: a staged update at the build's content stays")
+	stage.call(5, "")
+	eq(_us._leave_for_app_build(false, true).keys(), [_bi.STATE_PATH], "abandoned switch: one above it is set aside")
+	# With a choice, for a newer app build: the choice stays too. That app build drops a choice made
+	# on an older one, saying nothing, and this app, started again, runs it still.
 	pack = stage.call(3, "up")
 	state_bytes = _read_bytes(_bi.STATE_PATH)
 	var selection_bytes := _read_bytes(selection_path)
 	left = _us._leave_for_app_build(false, true)
+	eq([left, _read_bytes(_bi.STATE_PATH) == state_bytes, _read_bytes(selection_path) == selection_bytes, _us._left_asides(), _kept_tags()],
+		[{}, true, true, [], []], "abandoned switch: with a choice, for a newer app build, both stay")
+	_bi.binary_version = 6
+	_bi.selection_error = ""
+	var mounted: bool = _bi._mount_selected_build()
+	_bi.binary_version = 5
+	eq([mounted, _bi.selection_error, FileAccess.file_exists(selection_path)], [false, "", false],
+		"abandoned switch: which that app build drops, saying nothing")
+	# For an older app build, which would refuse the choice: it is set aside, and comes back with
+	# the staged update still in place.
+	target[0] = older
+	pack = stage.call(3, "down")
+	state_bytes = _read_bytes(_bi.STATE_PATH)
+	selection_bytes = _read_bytes(selection_path)
+	left = _us._leave_for_app_build(false, true)
 	eq([left.keys(), FileAccess.file_exists(_bi.STATE_PATH + own), FileAccess.file_exists(selection_path + own)],
-		[[selection_path], false, true], "abandoned switch: with a choice, only the choice leaves")
+		[[selection_path], false, true], "abandoned switch: with a choice, for an older app build, only the choice leaves")
 	launch_without_state.call()
 	eq([_read_bytes(_bi.STATE_PATH) == state_bytes, _read_bytes(selection_path) == selection_bytes, _us._choice_awaits_restart,
 		_us._left_asides()], [true, true, true, []], "abandoned switch: and comes back, against the staged update left in place")
 	eq(_bi._selection_problem(_bi.read_selection()), "", "abandoned switch: a choice the next launch mounts")
 	eq(_kept_tags(), [], "abandoned switch: chosen again, no longer kept")
+	target[0] = newer
 
 	# Older content on the app build switched to, on Android: set aside, its pack moved out of the
 	# content directory, which the next launch without a staged update empties.
@@ -5709,18 +5738,42 @@ func _test_abandoned_switch(base: Dictionary, offered: Dictionary) -> void:
 	_us._restore_files(left)
 	eq([_read_bytes(_bi.STATE_PATH) == state_bytes, FileAccess.file_exists(pack), _us._left_asides()], [true, true, []],
 		"abandoned switch: put back at once should the installer not open")
-	# Not put back, and the moved pack removed: a day old, or another update staged since.
-	for what: String in ["it is a day old", "an update was staged since"]:
-		pack = stage.call(99, "")
-		_us._leave_for_app_build(false, true)
-		_bi._sweep_content_dir("")
-		if what != "it is a day old":
-			_write_text(_bi.STATE_PATH, "{}")
-		var before := _read_bytes(_bi.STATE_PATH)
-		var now := int(Time.get_unix_time_from_system())
-		_us._recover_left_choice(now + _us.LEFT_MAX_AGE if what == "it is a day old" else now)
-		eq([_read_bytes(_bi.STATE_PATH), FileAccess.file_exists(pack), _us._left_asides()], [before, false, []],
-			"abandoned switch: not put back, and nothing left aside, when %s" % what)
+	# However long after: set aside for this app build, it can only be this app build's.
+	var now := int(Time.get_unix_time_from_system())
+	pack = stage.call(99, "")
+	state_bytes = _read_bytes(_bi.STATE_PATH)
+	_us._leave_for_app_build(false, true)
+	_bi._sweep_content_dir("")
+	_us._recover_left_choice(now + 30 * _us.LEFT_MAX_AGE)
+	eq([_read_bytes(_bi.STATE_PATH) == state_bytes, FileAccess.file_exists(pack), _us._left_asides()], [true, true, []],
+		"abandoned switch: a staged update comes back however long after")
+	# A choice a day old does not, and its record stays away: the staged update comes back alone.
+	pack = stage.call(99, "old")
+	state_bytes = _read_bytes(_bi.STATE_PATH)
+	_us._leave_for_app_build(false, true)
+	_bi._sweep_content_dir("")
+	_us._choice_awaits_restart = false
+	_us._recover_left_choice(now + _us.LEFT_MAX_AGE)
+	eq([_read_bytes(_bi.STATE_PATH) == state_bytes, FileAccess.file_exists(pack), FileAccess.file_exists(selection_path),
+		_us._choice_awaits_restart, _us._left_asides()], [true, true, false, false, []],
+		"abandoned switch: a choice a day old stays away, and the staged update comes back without it")
+	# Another update staged since: not put back, and the pack set aside removed.
+	pack = stage.call(99, "")
+	_us._leave_for_app_build(false, true)
+	_bi._sweep_content_dir("")
+	_write_text(_bi.STATE_PATH, "{}")
+	var before := _read_bytes(_bi.STATE_PATH)
+	_us._recover_left_choice()
+	eq([_read_bytes(_bi.STATE_PATH), FileAccess.file_exists(pack), _us._left_asides(), DirAccess.dir_exists_absolute(_us.LEFT_PACK_DIR)],
+		[before, false, [], false], "abandoned switch: not put back, and nothing left aside, when an update was staged since")
+	# A launcher before 2.21.5 puts the records back without the pack: it goes back where they name it.
+	pack = stage.call(99, "early")
+	_us._leave_for_app_build(false, true)
+	for path: String in [_bi.STATE_PATH, selection_path]:
+		DirAccess.rename_absolute(path + own, path)
+	_us._recover_left_choice()
+	eq([FileAccess.file_exists(pack), _us._left_asides()], [true, []],
+		"abandoned switch: a pack set aside goes back where records an earlier launcher put back name it")
 
 	# On Windows the helper drops the records once the swap has worked: until then nothing goes.
 	pack = stage.call(99, "win")
@@ -5736,6 +5789,8 @@ func _test_abandoned_switch(base: Dictionary, offered: Dictionary) -> void:
 		_us._left_asides(), _kept_tags()], [true, true, false, [], []],
 		"abandoned switch: a failed Windows swap starts the game as it was, nothing left aside or kept")
 	var script := "\n".join(_us._windows_swap_script())
+	check(script.contains("if (Test-Path -LiteralPath $l) { Remove-Item -LiteralPath $l -Force }"),
+		"abandoned switch: a record the Windows helper cannot drop undoes the swap")
 	var drops := script.find("$Leave.Split('|')")
 	check(drops > script.find("'.launcher-new') -Destination $t") and drops < script.find("\n} catch {"),
 		"abandoned switch: the Windows helper drops the records after the swap, never when it fails")
@@ -5746,6 +5801,7 @@ func _test_abandoned_switch(base: Dictionary, offered: Dictionary) -> void:
 	_bi.clear_state()
 	_remove_tree(_us.LEFT_PACK_DIR)
 	config.kept_builds = saved_kept
+	_bi.binary_version = real_binary
 
 
 func _test_app_build_switch() -> void:

@@ -1013,10 +1013,14 @@ Windows, Linux and Android the launcher installs that app build for it (#137):
   - The **staged update stays where it is** when the app build switched to ships
     content at or above it, as a newer build's does: that app build discards it
     at launch as stale, and this app, should it start again instead, still runs
-    it (#149). Otherwise it is dropped, and so is the chosen build.
+    it (#149). So does the **chosen build**, then, when that app build is newer
+    than this one: it drops a choice made on an older app build without a word,
+    and this app, started again, runs it still. Whatever is not left in place is
+    dropped.
   - **On Windows** the helper that swaps the app build in drops them only once
     the swap has worked. When it fails, the game starts again on the build it
-    had, as it was.
+    had, as it was. One the helper cannot delete undoes the swap: the old build
+    is safe with it, the new one is not.
   - **On Linux** they are put back when the swap fails; on Windows and Android,
     when the helper or the installer cannot be started.
   - **On Android**, when the player declines the installer or Android refuses
@@ -1027,25 +1031,28 @@ Windows, Linux and Android the launcher installs that app build for it (#137):
     (`update_state.json.launcher-left-<N>`, N being the app build left), and its
     pack goes to `user://launcher_left/`, out of the content directory a launch
     without a staged update empties: copied there while it is the pack the game
-    runs, as Godot reads a mounted pack from its path, else moved. Putting the
-    staged update back is done by launcher 2.21.5 or later: when the code that
-    next launch runs, the app build's own content then, is older, the next check
-    offers that update again, and the pack set aside stays until a launch of
-    launcher 2.21.5 or later drops it, as the app build switched to does once
-    installed, if it was built with one.
-  - **A chosen build** is copied beside its file
+    runs, as Godot reads a mounted pack from its path, else moved. It comes back
+    however long after, unless the app has staged or chosen anything since: set
+    aside for this app build, it can only be this app build's, and the launch
+    checks it again. Putting it back is done by launcher 2.21.5 or later: when
+    the code that next launch runs, the app build's own content then, is older,
+    the next check offers that update again, and the pack set aside stays until
+    a launch of launcher 2.21.5 or later drops it, as the app build switched to
+    does once installed, if it was built with one.
+  - **A chosen build** that is dropped is copied beside its file
     (`build_selection.json.launcher-left-<N>`) and comes back with the staged
     update its record was made against: the one set aside with it, or the one
     left in place. Its pack is kept on the device within the player's
     `kept_builds` limit, ahead of the build running now. A choice set aside a day
     ago or more, one whose pack is gone, or one whose staged update is not there
-    to come back with it, is dropped instead. So is one the player replaced or
-    ended later in that session: a build of this app build chosen, **Return to
-    default build**, or a content update downloaded. Once that app build is
-    installed, its first launch (on Android, once the player opens it) drops the
-    choice too, if it was built with launcher 2.10.0 or later. An older one,
-    which never cleans up chosen builds, leaves it, and coming back to this app
-    within the day then brings it back.
+    to come back with it, is dropped instead, and the staged update comes back
+    without it. So is one the player replaced or ended later in that session: a
+    build of this app build chosen, **Return to default build**, or a content
+    update downloaded. Once that app build is installed, its first launch (on
+    Android, once the player opens it) drops the choice too, if it was built
+    with launcher 2.10.0 or later. An older one, which never cleans up chosen
+    builds, leaves it, and coming back to this app within the day then brings it
+    back.
   - A switch to **another app**, which keeps its own saves, sets nothing aside,
     and an Android app installed beside this one leaves both files as they are.
 - **Following a branch** that moves to another app build: the next check offers
@@ -1142,4 +1149,6 @@ The fastest loop, without touching a phone:
    `config/name` in `project.godot` (your game's name after `ci/new_game.sh`).
    A branch build uses `%APPDATA%\<game>-<branch>`, such as `deep-cavern-dev`.
    Delete `update_state.json` and `content/` there to reset a machine to stock
-   content, and `changelog.json` to forget cached patch notes.
+   content, with `launcher_left/` and any `*.launcher-left-*` beside them, which
+   an app build switch that never went in left (#149), and `changelog.json` to
+   forget cached patch notes.
