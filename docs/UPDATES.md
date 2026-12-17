@@ -807,8 +807,10 @@ repository works:
 - **Each build needs `tag`, `manifest_url` and `content_version`.**
   `version_name` and `released_at` are shown when given; other keys are ignored.
   The `content_version` must be the one in the build's own manifest: a build
-  whose release is another build's is refused before anything is downloaded,
-  since it would run under this tag as that other build.
+  whose manifest gives another `content_version` is refused before anything is
+  downloaded, since it would run under this tag as that other build. A catalog
+  entry pointing at a release that is replaced, such as the rolling
+  `branch-<name>` prerelease, is refused once that release moves on.
 - **A build is its tag.** Give every build its own release: a branch whose newest
   entry keeps the same tag is never offered as newer, so the template's rolling
   `branch-<name>` prerelease, replaced on every push, cannot be followed this way.

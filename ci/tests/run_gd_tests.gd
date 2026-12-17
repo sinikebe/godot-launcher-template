@@ -3776,6 +3776,36 @@ func _test_startup_check() -> void:
 	if _us.is_busy():
 		_us.cancel()
 	eq(after_staged, [_us.State.RESTART_REQUIRED, false, ""], "startup check: a check with an update staged offers nothing again")
+	# Nor does a game's own code download the update offered once it is staged.
+	_us.pending_kind = "content"
+	_us.pending_artifact = {"url": DOWNLOADS + "v6/content.pck", "sha256": "a".repeat(64), "size": 4096}
+	_us.pending_version = 6
+	_us._finish(_us.State.CONTENT_READY, "")
+	_us.apply_pending_update()
+	var after_apply := [_us.state, _us.is_busy()]
+	if _us.is_busy():
+		_us.cancel()
+	eq(after_apply, [_us.State.RESTART_REQUIRED, false], "startup check: nor is the staged update downloaded again on request")
+	_us._clear_pending()
+	_us._finish(_us.State.IDLE, "")
+	# An update that runs already, staged as the app started, is no reason not to check.
+	_reset_build(6)
+	_us.check_for_updates()
+	var after_mounted := [_us.state, _us.is_busy()]
+	if _us.is_busy():
+		_us.cancel()
+	eq(after_mounted, [_us.State.CHECKING, true], "startup check: an update staged and running already does not stop a check")
+	_reset_build(5)
+	# Nor one staged before the app started, left unmounted under a chosen build.
+	var saved_at_launch: int = _us._staged_at_launch
+	_us._staged_at_launch = 6
+	_us._finish(_us.State.IDLE, "")
+	_us.check_for_updates()
+	var after_earlier := [_us.state, _us.is_busy()]
+	if _us.is_busy():
+		_us.cancel()
+	eq(after_earlier, [_us.State.CHECKING, true], "startup check: nor one staged before the app started")
+	_us._staged_at_launch = saved_at_launch
 	_bi.clear_state()
 	# After a cancelled installer, a check is still made.
 	_us._finish(_us.State.INSTALL_HANDOFF, "")
@@ -3810,10 +3840,10 @@ func _test_startup_check() -> void:
 	launcher = (load("res://addons/launcher/launcher.tscn") as PackedScene).instantiate()
 	root.add_child(launcher)
 	await _wait_msec(700)
-	var started: bool = _us._check_serial > serial_before
+	var started := [_us._check_serial > serial_before, _us.is_busy()]
 	if _us.is_busy():
 		_us.cancel()
-	check(started, "startup check: an ordinary start still checks")
+	eq(started, [true, true], "startup check: an ordinary start still checks")
 	root.remove_child(launcher)
 	launcher.free()
 

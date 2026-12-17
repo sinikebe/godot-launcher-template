@@ -426,7 +426,7 @@ releasing it does nothing, and the update waits for a press of its own. Play
 works throughout, and a download carries on into the game unless cancelled. It
 moves only while the app runs, though: in the background it waits, and if the
 server gives up on the connection meanwhile, the download fails and starts
-again from the beginning when the player retries. Once an update is downloaded,
+again from the beginning when the player retries. Once a content update is downloaded,
 nothing is checked for until the restart, even when the launcher opens again
 meanwhile: the bar keeps offering **Restart**.
 **What's new** shows the notes of the last 20 releases, offline too. Errors
