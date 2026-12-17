@@ -248,6 +248,17 @@ understand the build catalog." means its `schema` is newer than this launcher
 reads. While offline, or while the catalog is broken, the dialog shows the last
 copy it loaded and says so.
 
+### "The build catalog lists … as build N, but its release is build M"
+
+Said in the Builds dialog, or in the bar for a branch the game follows. The
+catalog entry's `content_version` is not the one in the manifest its
+`manifest_url` points at, so the release is another build's than the catalog
+says. Nothing was downloaded or changed. Correct the entry, or point it at the
+right release (see [The catalog](UPDATES.md#the-catalog)). An entry pointing at
+a release that is replaced on every push, such as the rolling `branch-<name>`
+prerelease, does this as soon as the branch is pushed again: give each build
+its own release.
+
 ### A build is missing from the Builds dialog
 
 The catalog lists it, but its `manifest_url` is not a release download of

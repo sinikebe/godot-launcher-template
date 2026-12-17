@@ -406,7 +406,12 @@ func _ready() -> void:
 	if _config.check_on_launch and _config.updates_enabled() and not past_checking:
 		# Let the launcher paint before touching the network.
 		await get_tree().create_timer(0.4).timeout
-		await UpdateService.check_for_updates()
+		# The updater may have moved on meanwhile: a download that was under way as the
+		# launcher opened, finished now, has staged an update that a check would offer to
+		# download again (#145).
+		if is_inside_tree() and not UpdateService.state in [UpdateService.State.RESTART_REQUIRED,
+				UpdateService.State.INSTALL_HANDOFF, UpdateService.State.NEEDS_PERMISSION]:
+			await UpdateService.check_for_updates()
 
 
 ## Handles Back, and follows a language change made while the launcher is

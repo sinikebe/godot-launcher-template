@@ -123,6 +123,9 @@ var _catalog_read := false
 var chosen_branch_gone: bool = false
 
 var _busy := false
+## The update of the own stream staged as this process started, as _staged_own_version()
+## reads it: one downloaded since differs (#145).
+var _staged_at_launch := 0
 ## The kept builds' record as last read or written (#133), or null until then. Only this
 ## node writes it, so the copy in memory is the file's.
 var _kept: Variant = null
@@ -183,6 +186,8 @@ func _ready() -> void:
 	# Nothing has written the record since BuildInfo mounted it: autoloads are made first.
 	_launch_record = _mounted_record()
 	_recover_left_choice()
+	# What was staged as this process started, so an update downloaded since is told apart.
+	_staged_at_launch = _staged_own_version()
 	# Read now, so a list the game's lower kept_builds cuts down is written cut down, and the
 	# next launch frees that space, whether or not anything opens the Builds dialog (#133).
 	_kept_record()
@@ -447,6 +452,10 @@ func check_for_updates() -> State:
 	# would compare against the build still mounted, and offer what is already chosen.
 	if _choice_awaits_restart:
 		return _finish(State.RESTART_REQUIRED, "")
+	# Nor an update of the own stream downloaded this session, which mounts at the next
+	# launch: a check would offer it again, to be downloaded twice (#145).
+	if _staged_this_session():
+		return _finish(State.RESTART_REQUIRED, "")
 	# The new app build is in place, and this process is the old one: the check would
 	# offer the build already installed (#140).
 	if _app_build_installed:
@@ -662,6 +671,9 @@ func cancel() -> State:
 func apply_pending_update() -> State:
 	if _busy:
 		return state
+	# The update offered is downloaded and staged already, for the restart: not again (#145).
+	if pending_kind == "content" and _staged_this_session() and _staged_own_version() >= pending_version:
+		return state if state == State.RESTART_REQUIRED else _finish(State.RESTART_REQUIRED, "")
 	if pending_kind == "chosen":
 		if _pending_choice.is_empty():
 			return state
@@ -1427,6 +1439,14 @@ func _read_chosen_manifest(build: Dictionary, response: Dictionary) -> Dictionar
 	if int(schema) > SUPPORTED_SCHEMA:
 		return {"state": State.UNAVAILABLE,
 			"error": tr("This build is too old to understand the update feed. Please reinstall from GitHub.")}
+	# The build the catalog lists, and no other: a release whose manifest is another build's
+	# would be recorded under this tag and run as that one, its checksum passing all the same
+	# (#150). Refused before anything is downloaded or the choice changed.
+	var listed: Variant = build.get("content_version")
+	if _is_number(listed) and int(listed) != int(content):
+		return {"state": State.FAILED,
+			"error": tr("The build catalog lists %s as build %d, but its release is build %d, so it is not installed. The catalog needs correcting.") % [
+				tag, int(listed), int(content)]}
 	# A pack mounts only on the app build it was made for. Another one is installed in the
 	# app when it can be (#137), and that app build carries the build's own content.
 	if int(binary) != BuildInfo.binary_version:
@@ -1721,6 +1741,14 @@ func is_default_older_than_running() -> bool:
 		return false
 	var default := maxi(int(BuildInfo.get("base_content_version")), _staged_own_version())
 	return default < BuildInfo.content_version
+
+
+## Whether an update of the own stream has been downloaded and staged since this process
+## started, newer than what runs: the next launch mounts it (#145). One staged before stays
+## unmounted while a chosen build runs, and is not one.
+func _staged_this_session() -> bool:
+	var staged := _staged_own_version()
+	return staged > BuildInfo.content_version and staged != _staged_at_launch
 
 
 ## The content version of the update the app has installed for its own stream, as BuildInfo
