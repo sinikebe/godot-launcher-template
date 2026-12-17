@@ -3834,16 +3834,18 @@ func _test_startup_check() -> void:
 	root.remove_child(launcher)
 	launcher.free()
 	_bi.clear_state()
-	# An ordinary start still checks.
+	# An ordinary start still checks: it gets as far as asking, however fast the answer comes.
 	_us._finish(_us.State.IDLE, "")
-	serial_before = _us._check_serial
+	var states := []
+	var note_state := func(next: int) -> void: states.append(next)
+	_us.state_changed.connect(note_state)
 	launcher = (load("res://addons/launcher/launcher.tscn") as PackedScene).instantiate()
 	root.add_child(launcher)
 	await _wait_msec(700)
-	var started := [_us._check_serial > serial_before, _us.is_busy()]
+	_us.state_changed.disconnect(note_state)
 	if _us.is_busy():
 		_us.cancel()
-	eq(started, [true, true], "startup check: an ordinary start still checks")
+	check(states.has(_us.State.CHECKING), "startup check: an ordinary start still checks (%s)" % [states])
 	root.remove_child(launcher)
 	launcher.free()
 
