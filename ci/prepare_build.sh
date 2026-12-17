@@ -151,14 +151,12 @@ def refuse(why):
 
 
 identities = {}
-raw = config.read_bytes() if config.is_file() else b""
-try:
-    text = raw.decode("utf-8")
-except UnicodeDecodeError:
-    # A binary .res: nothing here can read it. Without the field, it is no matter.
-    if b"app_identities" in raw:
-        refuse("cannot be read from a binary resource: save the config as a .tres.")
-    text = ""
+# Read from a text config only. A binary .res, which nothing here can read, and which
+# Godot fills with every field, defaults and all, makes every branch an app of its own,
+# as before the field existed; the launcher reads it the same way.
+text = config.read_text(encoding="utf-8", errors="replace") if config.suffix == ".tres" and config.is_file() else ""
+if config.is_file() and config.suffix != ".tres":
+    print(f"app_identities: {config} is not a .tres, so every branch is an app of its own.", file=sys.stderr)
 # Godot writes it as app_identities = Dictionary[String, String]({ "a": "b", ... }),
 # one pair a line, and as a plain {...} from an untyped field. The names in it
 # cannot hold a brace, so the first one closes it. Any other way of writing it, and

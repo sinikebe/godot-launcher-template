@@ -758,6 +758,9 @@ Names that `prepare_build.sh` makes one package segment or one directory name,
 too. An app built before launcher 2.22.0 cannot read the field, and treats every
 branch as an app of its own.
 
+- **Keep the config a `.tres`.** `prepare_build.sh` reads the field from a text
+  config only, and so does the launcher: with a binary `.res` one, every branch
+  is an app of its own, and the launcher warns once when the field is set.
 - **Keep the field the same on every branch.** It is in the config, which each
   branch builds from its own copy: a build of `beta` is the `test` app only if
   `beta`'s copy says so, whatever `qa`'s says.

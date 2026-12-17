@@ -5617,11 +5617,20 @@ func _test_shared_app(base: Dictionary, offered: Dictionary) -> void:
 	var own := "." + "launcher-left-%d" % _bi.binary_version
 	eq([_us.app_identity("main"), _us.app_identity("qa"), _us.is_other_app("qa")], ["", "qa", true],
 		"shared app: with no mapping, each branch is an app of its own, as before")
+	# The stamp is the one in the build_version.gd the app was built with, none from an older one.
+	eq(_us._stamped_identity(), (load("res://build_version.gd") as Script).get_script_constant_map().get("APP_IDENTITY"),
+		"shared app: the identity stamped into the app is read")
 	config.app_identities = {"qa": "test", "beta": "test"}
 	eq([_us.app_identity("main"), _us.app_identity("qa"), _us.app_identity("beta"), _us.app_identity("other")],
 		["", "test", "test", "other"], "shared app: branches mapped to one name are that app; others their own")
 	eq([_us.is_other_app("main"), _us.is_other_app("qa")], [false, true],
 		"shared app: to the release app, a mapped branch's build is still another app")
+	# Not from a binary config, which ci/prepare_build.sh cannot read: every branch its own app.
+	var config_setting: String = _bi.CONFIG_PATH_SETTING
+	var saved_path: Variant = ProjectSettings.get_setting(config_setting, null)
+	ProjectSettings.set_setting(config_setting, "res://launcher_config.res")
+	eq(_us.app_identity("qa"), "qa", "shared app: a .res config's mapping is not read, as the pipeline cannot")
+	ProjectSettings.set_setting(config_setting, saved_path)
 	_bi.release_branch = "qa"
 	eq([_us.is_other_app("qa"), _us.is_other_app("beta"), _us.is_other_app("other"), _us.is_other_app("main")],
 		[false, false, true, true], "shared app: to a qa build, beta's builds are this app; other's and the release's are not")

@@ -1004,21 +1004,16 @@ class SharedAppIdentity(PrepareHelpers):
         self.prepare()
         self.assertEqual(self.const("APP_IDENTITY"), '""')
 
-    def test_a_binary_config_without_the_field_builds_as_before(self):
-        (self.root / "launcher_config.res").write_bytes(b"RSRC\xff\xfe\x00binary update_repo")
+    def test_a_binary_config_makes_every_branch_an_app_of_its_own(self):
+        # Godot writes every field into a .res, an empty app_identities too: none is read there.
+        (self.root / "launcher_config.res").write_bytes(
+            b"RSRC\x00\x00\x00\x00\x04\x00\x00\x00app_identities\x00\x1b\x00\x00\x00\x01\xff\xfe"
+            b'\x04\x00\x00\x00"qa": "test"')
         (self.root / "project.godot").write_text(PROJECT + '\n[launcher]\n\nconfig_path="res://launcher_config.res"\n',
                                                  encoding="utf-8")
         self.git("add", "-A")
         self.git("commit", "-qm", "binary config")
-        self.assertEqual(self.identity_of("qa")[:2], ("qa", "com.example.game.qa"))
-
-    def test_a_binary_config_with_the_field_is_refused(self):
-        (self.root / "launcher_config.res").write_bytes(b"RSRC\xff\xfe\x00app_identities\x00")
-        (self.root / "project.godot").write_text(PROJECT + '\n[launcher]\n\nconfig_path="res://launcher_config.res"\n',
-                                                 encoding="utf-8")
-        result = self.run_script("prepare_build.sh", RELEASE_BRANCH="qa")
-        self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn("save the config as a .tres", result.stderr)
+        self.assertEqual(self.identity_of("qa")[:3], ("qa", "com.example.game.qa", "launcher-demo-qa"))
 
     def test_what_godot_would_read_otherwise_is_refused_not_guessed(self):
         for text in ('app_identities={"qa": "test"}\n',

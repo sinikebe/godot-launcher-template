@@ -158,6 +158,8 @@ var _moved_pack: Array = []
 ## it into the app (#148): "" for the release app. null from an app stamped before launcher
 ## 2.22.0, whose name is then read from the config.
 var _identity_stamp: Variant = null
+## Whether _app_identities() has said that a binary config's field is not read.
+var _warned_identities := false
 ## The choice record of the chosen build mounted at launch, or {} when none is. Kept
 ## because a later choice overwrites the record before the restart that mounts it, and
 ## choosing the running build again must be able to put it back.
@@ -479,13 +481,28 @@ func app_build_may_be_refused(branch: String, app_build: int, content: int) -> b
 func app_identity(branch: String) -> String:
 	if branch == default_branch():
 		return ""
-	var config := BuildInfo.config
-	if "app_identities" in config:
-		var identities: Variant = config.get("app_identities")
-		var name: Variant = identities.get(branch) if identities is Dictionary else null
-		if name is String and not (name as String).is_empty():
-			return name
+	var name: Variant = _app_identities().get(branch)
+	if name is String and not (name as String).is_empty():
+		return name
 	return branch
+
+
+## LauncherConfig.app_identities, from a text config: ci/prepare_build.sh cannot read a binary
+## .res one, so every branch is an app of its own then, here as there (#148). {} from an app
+## whose config has no such field.
+func _app_identities() -> Dictionary:
+	var config := BuildInfo.config
+	var identities: Variant = config.get("app_identities") if "app_identities" in config else null
+	if not identities is Dictionary or (identities as Dictionary).is_empty():
+		return {}
+	var path := str(ProjectSettings.get_setting(_build_info_constant("CONFIG_PATH_SETTING"),
+			_build_info_constant("DEFAULT_CONFIG_PATH")))
+	if path.get_extension() != "tres":
+		if not _warned_identities:
+			_warned_identities = true
+			push_warning("[Launcher] app_identities is set in %s, which is not a .tres: ci/prepare_build.sh cannot read it there, so every branch is an app of its own. Save the config as a .tres." % path)
+		return {}
+	return identities
 
 
 ## The switch the pending app build is for (#137): {branch, tag, version_name, other_app,

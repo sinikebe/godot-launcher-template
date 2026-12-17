@@ -144,8 +144,9 @@ var background_stretch: int = 3
 ## (branch_is_valid()), and none is empty.
 ##
 ## ci/prepare_build.sh reads it to give a branch build its identity, and the launcher to tell
-## whether a build it switches to (#137) is this app or another. Keep it the same on every
-## branch: each builds from its own copy. A build's own name is stamped into it, so changing
+## whether a build it switches to (#137) is this app or another, both from a .tres config only:
+## a binary .res one makes every branch an app of its own. Keep it the same on every branch:
+## each builds from its own copy. A build's own name is stamped into it, so changing
 ## a branch's app makes its next build a new app, which needs a binary_version bump. Empty,
 ## the default, every branch is an app of its own. An app built before launcher 2.22.0
 ## treats every branch so.
