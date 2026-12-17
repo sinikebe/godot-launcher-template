@@ -323,9 +323,11 @@ No part or hook changed. The launcher's root has `process_mode` set to Always,
 so it works on a tree a game paused before coming back to it (#106). Your
 screen inherits it: set `process_mode` on a node of yours for it to stop with
 the pause. When the dialog's text cap changes, as the dialog opens or the
-window is resized, the launcher has every container between `%DialogScroll`
-and `%Dialog` lay its children out again (#130); an animation of your own
-that sets the position or size of one of them can be undone by that.
+window is resized, every container from `%DialogScroll`'s parent up to
+`%Dialog`, `%Dialog` included, lays its children out again (#130). As any
+layout of them does, that resets the position, size, scale and rotation of
+what they hold, `%DialogFrame` included: animate its `modulate`, or a node
+outside them.
 
 ### Launcher 2.21.3, still version 1
 

@@ -3873,23 +3873,29 @@ func _test_first_dialog_fits() -> void:
 	config.check_on_launch = false
 	var lines := "\n".join(range(30).map(func(i: int) -> String: return "Line %d" % i))
 	var outside := []
-	for height: float in [720.0, 1000.0]:
-		var launcher: Node = (load("res://addons/launcher/launcher.tscn") as PackedScene).instantiate()
-		root.add_child(launcher)
-		launcher.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		launcher.size = Vector2(1280, height)
-		await process_frame
-		launcher._show_overlay("Update ready", lines, "Restart now", Callable(launcher, "_hide_overlay"), "Later", Callable())
-		for i in 4:
+	# Measured short, its buttons fall below its frame; measured tall, as a short title is, its
+	# frame rises above the window.
+	for title: String in ["Update ready", "OK"]:
+		for height: float in [720.0, 1000.0]:
+			var window := Control.new()
+			window.size = Vector2(1280, height)
+			root.add_child(window)
+			var launcher: Node = (load("res://addons/launcher/launcher.tscn") as PackedScene).instantiate()
+			window.add_child(launcher)
 			await process_frame
-		var frame: Rect2 = launcher._overlay_dialog.get_global_rect()
-		for button: Button in [launcher._overlay_primary, launcher._overlay_secondary]:
-			var at := button.get_global_rect()
-			if at.end.y > minf(frame.end.y, height) or not launcher._overlay_scroll.size.y > 0.0:
-				outside.append([height, button.text, at.end.y, frame.end.y])
-		root.remove_child(launcher)
-		launcher.free()
-	eq(outside, [], "first dialog: its buttons are in its frame and on screen")
+			launcher._show_overlay(title, lines, "Restart now", Callable(launcher, "_hide_overlay"), "Later", Callable())
+			for i in 4:
+				await process_frame
+			var frame: Rect2 = launcher._overlay_dialog.get_global_rect()
+			if frame.position.y < 0.0 or frame.end.y > height or not launcher._overlay_scroll.size.y > 0.0:
+				outside.append([title, height, "frame", frame])
+			for button: Button in [launcher._overlay_primary, launcher._overlay_secondary]:
+				var at := button.get_global_rect()
+				if at.end.y > minf(frame.end.y, height):
+					outside.append([title, height, button.text, at.end.y, frame.end.y])
+			root.remove_child(window)
+			window.free()
+	eq(outside, [], "first dialog: it is on screen, and its buttons are in its frame")
 	config.check_on_launch = saved
 
 
@@ -3936,14 +3942,18 @@ func _test_paused_return() -> void:
 	_us.state_changed.connect(note_state)
 	launcher = (load("res://addons/launcher/launcher.tscn") as PackedScene).instantiate()
 	root.add_child(launcher)
-	await _wait_msec(700)
+	await _wait_msec(1000)
 	_us.state_changed.disconnect(note_state)
 	var deadline: SceneTreeTimer = _us._check_deadline
-	var left := deadline.time_left if deadline != null and deadline != deadline_before else -1.0
+	var left := [-1.0, -1.0]
+	if deadline != null and deadline != deadline_before:
+		left[0] = deadline.time_left
+		await _wait_msec(200)
+		left[1] = deadline.time_left
 	if _us.is_busy():
 		_us.cancel()
 	check(states.has(_us.State.CHECKING), "paused return: with time stopped, the launch check is made (%s)" % [states])
-	check(left > 0.0 and left < _us.CHECK_DEADLINE - 0.1, "paused return: and its deadline runs in real time (%s left)" % left)
+	check(left[1] > 0.0 and left[1] < left[0], "paused return: and its deadline runs in real time (%s left)" % [left])
 	eq(Engine.time_scale, 0.0, "paused return: time is left stopped")
 	Engine.time_scale = 1.0
 	root.remove_child(launcher)
