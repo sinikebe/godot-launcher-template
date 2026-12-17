@@ -5609,6 +5609,10 @@ func _test_left_choice(build: Dictionary, base: Dictionary, offered: Dictionary)
 func _test_shared_app(base: Dictionary, offered: Dictionary) -> void:
 	var config: LauncherConfig = _bi.config
 	var saved_identities := config.app_identities.duplicate()
+	# What the app it runs in was stamped with, a release app's "" on CI: the pretend qa build
+	# below names itself from the config, as an app stamped before launcher 2.22.0 does.
+	var saved_stamp: Variant = _us._identity_stamp
+	_us._identity_stamp = null
 	var selection_path: String = _us._build_info_constant("SELECTION_PATH")
 	var own := "." + "launcher-left-%d" % _bi.binary_version
 	eq([_us.app_identity("main"), _us.app_identity("qa"), _us.is_other_app("qa")], ["", "qa", true],
@@ -5719,7 +5723,7 @@ func _test_shared_app(base: Dictionary, offered: Dictionary) -> void:
 
 	config.app_identities = saved_identities
 	_bi.release_branch = ""
-	_us._identity_stamp = null
+	_us._identity_stamp = saved_stamp
 	_wipe_chosen()
 	_bi.clear_state()
 
