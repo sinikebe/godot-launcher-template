@@ -90,6 +90,8 @@ func _initialize() -> void:
 	_test_update_button_press()
 	await _test_startup_check()
 	await _test_dialog_input()
+	await _test_first_dialog_fits()
+	await _test_paused_return()
 	# Last: it hides files from this process's res://, which nothing after it may need.
 	_test_removal_pack()
 	_cleanup()
@@ -3861,6 +3863,94 @@ func _test_startup_check() -> void:
 	config.update_repo = saved[0]
 	config.check_on_launch = saved[1]
 	config.show_update_bar = saved[2]
+
+
+## The first dialog a launcher opens, long enough to scroll, keeps its buttons in its frame and
+## on screen (#130). It is measured before its title and text have their width.
+func _test_first_dialog_fits() -> void:
+	var config: LauncherConfig = _bi.config
+	var saved := config.check_on_launch
+	config.check_on_launch = false
+	var lines := "\n".join(range(30).map(func(i: int) -> String: return "Line %d" % i))
+	var outside := []
+	for height: float in [720.0, 1000.0]:
+		var launcher: Node = (load("res://addons/launcher/launcher.tscn") as PackedScene).instantiate()
+		root.add_child(launcher)
+		launcher.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		launcher.size = Vector2(1280, height)
+		await process_frame
+		launcher._show_overlay("Update ready", lines, "Restart now", Callable(launcher, "_hide_overlay"), "Later", Callable())
+		for i in 4:
+			await process_frame
+		var frame: Rect2 = launcher._overlay_dialog.get_global_rect()
+		for button: Button in [launcher._overlay_primary, launcher._overlay_secondary]:
+			var at := button.get_global_rect()
+			if at.end.y > minf(frame.end.y, height) or not launcher._overlay_scroll.size.y > 0.0:
+				outside.append([height, button.text, at.end.y, frame.end.y])
+		root.remove_child(launcher)
+		launcher.free()
+	eq(outside, [], "first dialog: its buttons are in its frame and on screen")
+	config.check_on_launch = saved
+
+
+## A game that comes back to the launcher with its tree paused, or with Engine.time_scale at 0,
+## gets a launcher that works all the same, and finds both as it left them (#106).
+func _test_paused_return() -> void:
+	var config: LauncherConfig = _bi.config
+	var saved := [config.check_on_launch, config.update_repo]
+	config.check_on_launch = false
+	config.update_repo = REPO
+	_us._finish(_us.State.IDLE, "")
+	paused = true
+	var launcher: Node = (load("res://addons/launcher/launcher.tscn") as PackedScene).instantiate()
+	root.add_child(launcher)
+	launcher.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	launcher.size = Vector2(1280, 720)
+	await process_frame
+	await process_frame
+	eq([launcher.can_process(), launcher._play_button.can_process(), _us.can_process()], [true, true, true],
+		"paused return: the launcher and the updater run on a paused tree")
+	# A key press reaches a dialog's button, as a player's would.
+	var done := []
+	launcher._show_overlay("Patch notes", "Notes.", "Close", func() -> void: done.append("close"), "", Callable())
+	launcher._overlay_primary.grab_focus()
+	await process_frame
+	for down: bool in [true, false]:
+		var accept := InputEventAction.new()
+		accept.action = "ui_accept"
+		accept.pressed = down
+		Input.parse_input_event(accept)
+		await process_frame
+		await process_frame
+	eq([done, paused], [["close"], true], "paused return: a dialog's button answers a key, and the tree stays paused")
+	root.remove_child(launcher)
+	launcher.free()
+	paused = false
+
+	# With time stopped, the launch check is still made, and its deadline still runs.
+	config.check_on_launch = true
+	Engine.time_scale = 0.0
+	var states := []
+	var note_state := func(next: int) -> void: states.append(next)
+	var deadline_before: SceneTreeTimer = _us._check_deadline
+	_us.state_changed.connect(note_state)
+	launcher = (load("res://addons/launcher/launcher.tscn") as PackedScene).instantiate()
+	root.add_child(launcher)
+	await _wait_msec(700)
+	_us.state_changed.disconnect(note_state)
+	var deadline: SceneTreeTimer = _us._check_deadline
+	var left := deadline.time_left if deadline != null and deadline != deadline_before else -1.0
+	if _us.is_busy():
+		_us.cancel()
+	check(states.has(_us.State.CHECKING), "paused return: with time stopped, the launch check is made (%s)" % [states])
+	check(left > 0.0 and left < _us.CHECK_DEADLINE - 0.1, "paused return: and its deadline runs in real time (%s left)" % left)
+	eq(Engine.time_scale, 0.0, "paused return: time is left stopped")
+	Engine.time_scale = 1.0
+	root.remove_child(launcher)
+	launcher.free()
+	_us._finish(_us.State.IDLE, "")
+	config.check_on_launch = saved[0]
+	config.update_repo = saved[1]
 
 
 ## A dialog's input (#153, #124, #77, #106): a press of its buttons acts on the page it began

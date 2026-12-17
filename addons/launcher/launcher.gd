@@ -423,8 +423,9 @@ func _ready() -> void:
 		UpdateService.State.NEEDS_PERMISSION,
 	]
 	if _config.check_on_launch and _config.updates_enabled() and not past_checking:
-		# Let the launcher paint before touching the network.
-		await get_tree().create_timer(0.4).timeout
+		# Let the launcher paint before touching the network. In real time: a game that came
+		# back here with Engine.time_scale at 0 would otherwise never check (#106).
+		await get_tree().create_timer(0.4, true, false, true).timeout
 		# The updater may have moved on meanwhile: a download that was under way as the
 		# launcher opened, finished now, has staged an update that a check would offer to
 		# download again (#145).
@@ -2124,11 +2125,29 @@ func _fit_overlay_height() -> void:
 	var room := size.y - 2.0 * OVERLAY_MARGIN - rest_of_dialog
 	if _overlay_text_cap > 0.0:
 		room = minf(room, _overlay_text_cap)
-	_overlay_scroll.custom_maximum_size.y = maxf(room, 0.0)
+	var cap := maxf(room, 0.0)
+	var cap_changed := cap != _overlay_scroll.custom_maximum_size.y
+	_overlay_scroll.custom_maximum_size.y = cap
 	# Godot 4.7 applies a lowered maximum at once but not a raised one: until
 	# something recalculates the scroll's minimum size, it keeps its old height.
 	# A window made taller would otherwise leave the text in its old, smaller box.
 	_overlay_scroll.update_minimum_size()
+	if not cap_changed:
+		return
+	# Nor does a container lay its children out again when its minimum size comes back
+	# to the last one it reported. The first dialog of a session is measured before its
+	# title and text have their width, a title one pixel wide and hundreds tall, which
+	# makes the frame's minimum about what it is once the cap is right; laid out in
+	# between at a smaller height, it would stay there, its buttons below it and off
+	# screen (#130). Only when the cap changes: a screen's animation of the frame,
+	# which a sort would undo, changes its size but never the cap.
+	outer = _overlay_scroll.get_parent()
+	while outer is Control:
+		if outer is Container:
+			(outer as Container).queue_sort()
+		if outer == _overlay:
+			break
+		outer = outer.get_parent()
 
 
 ## Keeps the Back that just closed a dialog, or cancelled an update, from

@@ -317,6 +317,16 @@ receives the pack sees it, whichever app build they have installed.
 Each version of the launcher's screen parts, and each part or hook added
 within one, with the launcher version that brought it.
 
+### Launcher 2.21.4, still version 1
+
+No part or hook changed. The launcher's root has `process_mode` set to Always,
+so it works on a tree a game paused before coming back to it (#106). Your
+screen inherits it: set `process_mode` on a node of yours for it to stop with
+the pause. When the dialog's text cap changes, as the dialog opens or the
+window is resized, the launcher has every container between `%DialogScroll`
+and `%Dialog` lay its children out again (#130); an animation of your own
+that sets the position or size of one of them can be undone by that.
+
 ### Launcher 2.21.3, still version 1
 
 No part or hook changed. While a dialog is open, nothing outside `%Dialog`
