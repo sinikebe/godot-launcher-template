@@ -609,7 +609,11 @@ changes: to restyle at run time, change your own theme, not theirs. The colour o
 a background the screen's text reads against, raise `background_dim`, or make
 the screen [your own](#your-own-screen).
 In every dialog, `ui_cancel` goes back as Android's Back does. Godot binds only
-Escape to it; bind a gamepad's B as well if your game is played with one.
+Escape to it; bind a gamepad's B as well if your game is played with one. While
+a dialog is open, the arrows, the d-pad and Tab stay in it, and Up and Down,
+Page Up and Page Down, Home and End scroll its text when it is longer than its
+box. A press of a dialog's button that another page replaces before the release
+does nothing.
 
 ### Your own screen
 

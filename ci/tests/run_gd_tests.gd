@@ -89,6 +89,7 @@ func _initialize() -> void:
 	await _test_install_latest()
 	_test_update_button_press()
 	await _test_startup_check()
+	await _test_dialog_input()
 	# Last: it hides files from this process's res://, which nothing after it may need.
 	_test_removal_pack()
 	_cleanup()
@@ -3079,6 +3080,11 @@ func _test_game_screen() -> void:
 	# its closing one plays.
 	launcher._show_overlay("Title", "Body", "OK", Callable(launcher, "_hide_overlay"), "", Callable())
 	check(screen.calls.has("opening") and launcher._overlay_open and launcher._overlay.visible, "game screen: told when a dialog opens")
+	# Its own %Dialog holds the keyboard's focus too (#124): nothing outside it can take it.
+	var next_focus: Control = launcher._overlay_primary.find_next_valid_focus()
+	check(launcher._quit_button.get_focus_mode_with_override() == Control.FOCUS_NONE
+		and (next_focus == null or launcher._overlay.is_ancestor_of(next_focus)),
+		"game screen: an open dialog of its own holds the focus")
 	launcher._show_overlay("Again", "Body", "OK", Callable(launcher, "_hide_overlay"), "", Callable())
 	eq(screen.calls.count("opening"), 1, "game screen: and not when an open one says something else")
 	var played := [0]
@@ -3855,6 +3861,292 @@ func _test_startup_check() -> void:
 	config.update_repo = saved[0]
 	config.check_on_launch = saved[1]
 	config.show_update_bar = saved[2]
+
+
+## A dialog's input (#153, #124, #77, #106): a press of its buttons acts on the page it began
+## on, focus stays in it while it is open, and its text scrolls from the keyboard.
+func _test_dialog_input() -> void:
+	var config: LauncherConfig = _bi.config
+	var saved := [config.check_on_launch, config.update_repo]
+	config.check_on_launch = false
+	config.update_repo = REPO
+	_us._finish(_us.State.IDLE, "")
+	var launcher: Node = (load("res://addons/launcher/launcher.tscn") as PackedScene).instantiate()
+	root.add_child(launcher)
+	launcher.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	launcher.size = Vector2(1280, 720)
+	await process_frame
+	var primary: Button = launcher._overlay_primary
+	var secondary: Button = launcher._overlay_secondary
+	var done := []
+	var close := func() -> void: done.append("close")
+	var restart := func() -> void: done.append("restart")
+	var later := func() -> void: done.append("later")
+
+	# Close held on the patch notes, the restart prompt put up under it: the release does nothing.
+	launcher._show_overlay("Patch notes", "Notes.", "Close", close, "", Callable())
+	primary.button_down.emit()
+	launcher._show_overlay("Update ready", "Restart?", "Restart now", restart, "Later", Callable())
+	primary.pressed.emit()
+	primary.button_up.emit()
+	eq([done, launcher._overlay_open, launcher._overlay_title.text], [[], true, "Update ready"],
+		"dialog input: a press of Close the restart prompt replaces restarts nothing")
+	# Then a press of its own restarts.
+	primary.button_down.emit()
+	primary.pressed.emit()
+	primary.button_up.emit()
+	eq(done, ["restart"], "dialog input: a press that begins on Restart now restarts")
+	# The second button likewise.
+	done.clear()
+	launcher._show_overlay("Patch notes", "Notes.", "Close", close, "Later", Callable())
+	launcher._overlay_secondary_action = later
+	secondary.button_down.emit()
+	launcher._show_overlay("Update ready", "Restart?", "Restart now", restart, "Back", Callable())
+	launcher._overlay_secondary_action = later
+	secondary.pressed.emit()
+	secondary.button_up.emit()
+	eq(done, [], "dialog input: nor does the second button's, on another page")
+	# A page said again as it was, as a Builds page is when its build's manifest is read, keeps the press.
+	launcher._show_overlay("Update ready", "Restart?", "Restart now", restart, "Back", Callable())
+	launcher._overlay_secondary_action = later
+	secondary.button_down.emit()
+	launcher._show_overlay("Update ready", "Restart, read again.", "Restart now", restart, "Back", Callable())
+	launcher._overlay_secondary_action = later
+	secondary.pressed.emit()
+	secondary.button_up.emit()
+	eq(done, ["later"], "dialog input: a page said again as it was keeps the press")
+	# The main button's own text is part of its page.
+	done.clear()
+	launcher._show_overlay("Update ready", "Restart?", "Later", close, "", Callable())
+	primary.button_down.emit()
+	launcher._show_overlay("Update ready", "Restart?", "Restart now", restart, "", Callable())
+	primary.pressed.emit()
+	primary.button_up.emit()
+	eq(done, [], "dialog input: nor a main button whose text changed under the press")
+	# Back means going back whatever page it is on: held while the page's title changes, it acts.
+	launcher._show_overlay("Switch to v1.8?", "Checking…", "Switch", restart, "Back", Callable())
+	launcher._overlay_secondary_action = later
+	secondary.button_down.emit()
+	launcher._show_overlay("Another app build needed", "Needs app build 2.", "Open release page", restart, "Back", Callable())
+	launcher._overlay_secondary_action = later
+	secondary.pressed.emit()
+	secondary.button_up.emit()
+	eq(done, ["later"], "dialog input: Back held while its page's title changes still goes back")
+	# A press the window lost the focus during is let go of: nothing of it is left to hold back the next.
+	done.clear()
+	launcher._show_overlay("Patch notes", "Notes.", "Close", close, "", Callable())
+	primary.button_down.emit()
+	launcher._notification(Window.NOTIFICATION_WM_WINDOW_FOCUS_OUT)
+	eq([launcher._dialog_presses, primary.disabled], [{}, false], "dialog input: losing the window's focus lets go of a press")
+	launcher._show_overlay("Update ready", "Restart?", "Restart now", restart, "", Callable())
+	primary.pressed.emit()
+	eq(done, ["restart"], "dialog input: and holds back no other")
+	# Held for real, Enter on Close, the window losing the focus, the restart prompt put up and
+	# Enter let go: the press was let go of with the focus, so the release restarts nothing.
+	done.clear()
+	launcher._show_overlay("Patch notes", "Notes.", "Close", close, "", Callable())
+	primary.grab_focus()
+	await process_frame
+	var accept := InputEventAction.new()
+	accept.action = "ui_accept"
+	accept.pressed = true
+	Input.parse_input_event(accept)
+	await process_frame
+	await process_frame
+	check(primary.is_pressed() and launcher._dialog_presses.has(primary), "(setup) Enter holds Close down")
+	launcher._notification(Window.NOTIFICATION_WM_WINDOW_FOCUS_OUT)
+	launcher._show_overlay("Update ready", "Restart?", "Restart now", restart, "", Callable())
+	var let_go := InputEventAction.new()
+	let_go.action = "ui_accept"
+	let_go.pressed = false
+	Input.parse_input_event(let_go)
+	await process_frame
+	await process_frame
+	eq([done, primary.is_pressed()], [[], false], "dialog input: Enter held across the window losing its focus restarts nothing")
+	# A press made by code acts.
+	done.clear()
+	launcher._show_overlay("Patch notes", "Notes.", "Close", close, "", Callable())
+	primary.pressed.emit()
+	eq(done, ["close"], "dialog input: a press from code acts")
+
+	# While a dialog is open, nothing behind it takes the focus: arrows, d-pad and Tab stay in it.
+	var play: Control = launcher._play_button
+	play.grab_focus()
+	launcher._show_overlay("Title", "Body", "OK", Callable(launcher, "_hide_overlay"), "Later", Callable())
+	await process_frame
+	var outside := []
+	for button: Button in [primary, secondary]:
+		for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+			var to: Control = button.find_valid_focus_neighbor(side)
+			if to != null and not launcher._overlay.is_ancestor_of(to):
+				outside.append([button.text, side, to.name])
+		for to: Control in [button.find_next_valid_focus(), button.find_prev_valid_focus()]:
+			if to != null and not launcher._overlay.is_ancestor_of(to):
+				outside.append([button.text, "tab", to.name])
+	eq(outside, [], "dialog input: no arrow, d-pad or Tab leads out of an open dialog")
+	eq(play.get_focus_mode_with_override(), Control.FOCUS_NONE, "dialog input: nothing behind it can take focus")
+	# Nor a control on a screen's own CanvasLayer under the dialog, nor one of a game scene the
+	# launcher is added after: focus that reaches one goes back into the dialog.
+	var layer := CanvasLayer.new()
+	layer.layer = -1
+	var on_layer := Button.new()
+	layer.add_child(on_layer)
+	launcher._screen.add_child(layer)
+	var around := Button.new()
+	root.add_child(around)
+	root.move_child(around, launcher.get_index())
+	secondary.grab_focus()
+	await process_frame
+	var strays := []
+	for stray: Button in [on_layer, around]:
+		stray.grab_focus()
+		await process_frame
+		strays.append(launcher.get_viewport().gui_get_focus_owner())
+	eq(strays, [secondary, secondary], "dialog input: focus that strays outside it comes back to where it was in it")
+	# Nor one on a CanvasLayer of the screen's at the dialog's own layer, a menu sharing it with
+	# %Dialog: inside the launcher, it is drawn under the dialog all the same.
+	var shared := CanvasLayer.new()
+	shared.layer = launcher._canvas_layer_of(launcher._overlay)
+	var on_shared := Button.new()
+	shared.add_child(on_shared)
+	launcher._screen.add_child(shared)
+	launcher._bounced_frame = -1
+	on_shared.grab_focus()
+	await process_frame
+	eq(launcher.get_viewport().gui_get_focus_owner(), secondary, "dialog input: nor does a control on the screen's own layer at the dialog's")
+	shared.free()
+	layer.free()
+	around.free()
+	# A game's own control above the dialog, a console say, keeps the focus it takes.
+	var console_layer := CanvasLayer.new()
+	console_layer.layer = 120
+	var console := LineEdit.new()
+	console_layer.add_child(console)
+	root.add_child(console_layer)
+	console.grab_focus()
+	await process_frame
+	await process_frame
+	eq(launcher.get_viewport().gui_get_focus_owner(), console, "dialog input: a game's control above the dialog keeps the focus")
+	# A game's control that takes the focus back itself trades it with the dialog once a frame
+	# at most, not for ever.
+	var keeper := Button.new()
+	root.add_child(keeper)
+	root.move_child(keeper, launcher.get_index())
+	var takes := [0]
+	var keep := func(focused: Control) -> void:
+		if focused != keeper and takes[0] < 50:
+			takes[0] += 1
+			keeper.grab_focus.call_deferred()
+	launcher.get_viewport().gui_focus_changed.connect(keep)
+	launcher._dialog_focus = secondary
+	launcher._bounced_frame = -1
+	keeper.grab_focus()
+	await process_frame
+	await process_frame
+	launcher.get_viewport().gui_focus_changed.disconnect(keep)
+	check(takes[0] < 5, "dialog input: a game's control that holds the focus too trades it once a frame at most (%d)" % takes[0])
+	console_layer.free()
+	keeper.free()
+	secondary.grab_focus()
+	await process_frame
+	# Said again without the button that had the focus, the page gives it to its main button.
+	launcher._resaying = true
+	launcher._show_overlay("Title", "Body", "OK", Callable(launcher, "_hide_overlay"), "", Callable())
+	launcher._resaying = false
+	eq(launcher.get_viewport().gui_get_focus_owner(), primary, "dialog input: a page said again without its focused button focuses its main one")
+	launcher._hide_overlay()
+	eq([play.get_focus_mode_with_override(), launcher.get_viewport().gui_get_focus_owner()], [Control.FOCUS_ALL, play],
+		"dialog input: once it closes, focus is back where it was, and the menu takes it again")
+	eq(launcher._overlay.focus_behavior_recursive, Control.FOCUS_BEHAVIOR_DISABLED,
+		"dialog input: nor can focus go into the dialog while it closes")
+	# With the launcher hidden, a dialog open in it takes nothing from the game: not by the
+	# focus it takes, not by being said again.
+	var game_button := Button.new()
+	root.add_child(game_button)
+	root.move_child(game_button, launcher.get_index())
+	launcher._show_overlay("Title", "Body", "OK", Callable(launcher, "_hide_overlay"), "", Callable())
+	launcher.visible = false
+	game_button.grab_focus()
+	await process_frame
+	launcher._resaying = true
+	launcher._show_overlay("Title", "Body", "OK", Callable(launcher, "_hide_overlay"), "", Callable())
+	launcher._resaying = false
+	await process_frame
+	eq(launcher.get_viewport().gui_get_focus_owner(), game_button, "dialog input: a hidden launcher's dialog leaves the game its focus")
+	launcher.visible = true
+	launcher._hide_overlay()
+	game_button.free()
+	# A focus setting the game gave the launcher itself is put back as the dialog closes.
+	launcher.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_ENABLED
+	launcher._show_overlay("Title", "Body", "OK", Callable(launcher, "_hide_overlay"), "", Callable())
+	launcher._hide_overlay()
+	eq(launcher.focus_behavior_recursive, Control.FOCUS_BEHAVIOR_ENABLED, "dialog input: the launcher's own setting is put back")
+	launcher.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
+
+	# Its text scrolls from the keyboard and a gamepad: Up and Down, Page Up and Page Down, Home and End.
+	var lines := "\n".join(range(80).map(func(i: int) -> String: return "Line %d" % i))
+	launcher._show_overlay("What's new", lines, "OK", Callable(launcher, "_hide_overlay"), "", Callable())
+	await process_frame
+	await process_frame
+	var key := func(action: String) -> int:
+		var event := InputEventAction.new()
+		event.action = action
+		event.pressed = true
+		launcher._input(event)
+		return launcher._overlay_scroll.scroll_vertical
+	var bar: ScrollBar = launcher._overlay_scroll.get_v_scroll_bar()
+	var most := int(bar.max_value - bar.page)
+	check(most > 0, "(setup) the text is longer than its box")
+	var steps := [key.call("ui_down"), key.call("ui_page_down"), key.call("ui_end"), key.call("ui_up"), key.call("ui_home")]
+	check(steps[0] > 0 and steps[1] > steps[0] and steps[2] == most and steps[3] < most and steps[4] == 0,
+		"dialog input: the text scrolls by line, by page and to either end (%s of %d)" % [steps, most])
+	eq(launcher.get_viewport().gui_get_focus_owner(), primary, "dialog input: focus stays on its button")
+	# At either end the key is the buttons', which may sit one above the other.
+	var at_end := InputEventAction.new()
+	at_end.pressed = true
+	at_end.action = "ui_up"
+	var top_up: bool = launcher._scroll_dialog_text(at_end)
+	key.call("ui_end")
+	at_end.action = "ui_down"
+	var end_down: bool = launcher._scroll_dialog_text(at_end)
+	eq([top_up, end_down], [false, false], "dialog input: Up at the top and Down at the end are the buttons'")
+	# A stick held over is one press, as Godot's focus moves take it: not one scroll per motion.
+	var stick := InputEventJoypadMotion.new()
+	stick.axis = JOY_AXIS_LEFT_Y
+	stick.axis_value = -1.0
+	check(not launcher._scroll_dialog_text(stick), "dialog input: a stick's motion that presses nothing scrolls nothing")
+	# Nor does anything scroll while the dialog closes, nor with no %DialogScroll to scroll.
+	launcher._overlay_open = false
+	at_end.action = "ui_home"
+	var closing: bool = launcher._scroll_dialog_text(at_end)
+	launcher._overlay_open = true
+	launcher._overlay_scroll.visible = false
+	var no_scroll: bool = launcher._scroll_dialog_text(at_end)
+	launcher._overlay_scroll.visible = true
+	eq([closing, no_scroll], [false, false], "dialog input: nor while it closes, nor with nothing showing to scroll")
+	launcher._hide_overlay()
+	# Text that fits leaves Up and Down to the buttons.
+	launcher._show_overlay("Short", "One line.", "OK", Callable(launcher, "_hide_overlay"), "Later", Callable())
+	await process_frame
+	await process_frame
+	var event := InputEventAction.new()
+	event.action = "ui_down"
+	event.pressed = true
+	check(not launcher._scroll_dialog_text(event), "dialog input: Down over text that fits is the buttons'")
+	launcher._hide_overlay()
+	# And a list's rows keep Up and Down: the Builds dialog's.
+	launcher._show_overlay("Builds", lines, "Close", Callable(launcher, "_hide_overlay"), "", Callable())
+	launcher._fill_overlay_list([{"id": "a", "text": "A"}, {"id": "b", "text": "B"}])
+	await process_frame
+	check(not launcher._scroll_dialog_text(event), "dialog input: and over a list, its rows'")
+	var below: Control = (launcher._overlay_list.get_child(0) as Control).find_valid_focus_neighbor(SIDE_BOTTOM)
+	eq(below, launcher._overlay_list.get_child(1), "dialog input: Down moves from row to row")
+	launcher._hide_overlay()
+
+	root.remove_child(launcher)
+	launcher.free()
+	config.check_on_launch = saved[0]
+	config.update_repo = saved[1]
 
 
 ## The default screen's text is styled by theme type variations, which a game's own

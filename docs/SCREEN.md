@@ -93,8 +93,8 @@ else changes.
 | `DialogScroll` | `ScrollContainer` | Holds the text. Set to the vertical scroll mode **Maximize First**: it grows with its text up to a height that keeps the dialog's buttons on screen, and scrolls past it. Scrolled back to the top for each new dialog, and its `panel` style removed | Long text pushes the buttons off a short screen, and the [CI check](#check-it-in-ci) fails on it |
 | `DialogBody` | `Label` | The dialog's text | **Required** in `%Dialog` |
 | `DialogList` | any `Container` | Emptied, and filled with a row for each item of a list, such as the builds, and a copy of `%DialogDivider` where the list has a line. A row with a button beside it, as each branch in the Builds dialog has, is an `HBoxContainer` holding the two, with the meta `overlay_pair`. Hidden when there is none. A script that walks its children, to animate the rows say, meets those lines and boxes among them: do not type the loop's variable as `Button`. A row, and a button beside one, is a `Button` with the meta `overlay_item`, its item's id, which a line never has, even one that is a `Button` | **Required** in `%Dialog` |
-| `DialogPrimary` | `Button` | The dialog's main button: its text, and what it does. It takes focus when a dialog opens | **Required** in `%Dialog` |
-| `DialogSecondary` | `Button` | The second button, such as "Later": shown only when a dialog has one | **Required** in `%Dialog` |
+| `DialogPrimary` | `Button` | The dialog's main button: its text, and what it does. It takes focus when a dialog opens. A press does what it read, under the title it was under, as it began: should another page come up while it is held, as the restart prompt does when a download ends, the release does nothing. The launcher connects its `button_down` and `button_up` for that | **Required** in `%Dialog` |
+| `DialogSecondary` | `Button` | The second button, such as "Later": shown only when a dialog has one. A press does what it read as it began, whatever the title, since Back or Later means the same on any page: a page said again under another title while it is held keeps the press | **Required** in `%Dialog` |
 | `DialogRow` | `Button` | A pattern for the list's rows. The launcher takes it out of the tree and copies it for each row, keeping its look, its script, its children and the signals connected to it in the editor, to nodes inside the row or outside it. It shows each copy, sets its `text`, `disabled`, `mouse_filter` and `auto_translate_mode`, and connects its `pressed`. In a `%DialogList` of one column, a `VBoxContainer` or a `GridContainer` of one column, its `focus_neighbor_left`, and its `focus_neighbor_right` unless a button is beside it, lead nowhere where unset, rather than out of the dialog. Beside a `%DialogRowAction` it sets its `size_flags_horizontal` to Expand Fill. Put it in `%DialogList`, so you see it there while editing. A copy's children are not your scene's, so `%` does not reach them: a script on the row finds them with `$`, or make the row the root of a scene of its own. A row's `text` can run to more than one line, separated by line breaks: a branch in the Builds dialog can have a second line saying its newest build. A script on the row can split it in its `_ready()`, which runs once the text is set | Rows are plain buttons of the theme's `OverlayListButton` variation |
 | `DialogDivider` | any `Control` | A pattern for a line between a list's rows, such as the one in the Builds dialog that sets the **Kept on this device** row apart from the branches. The launcher takes it out of the tree and copies it wherever a list has a line, keeping its look, its script and the signals connected to it in the editor, as it does `%DialogRow`'s. It shows each copy, with `focus_mode` None and `mouse_filter` Pass, so that focus moves past it and a swipe on it scrolls the list. Put it in `%DialogList`, so you see it there while editing. `builds_divider = false` in the config draws no line, whatever the screen has | No line. The launcher's own dialog has one, an `HSeparator` of the theme's `OverlayDivider` variation |
 | `DialogRowAction` | `Button` | A pattern for a button beside a row, such as **Install latest** beside each branch in the Builds dialog. The launcher takes it out of the tree and copies it for each such button, as it does `%DialogRow`, keeping its look, its script, its children and the signals connected to it in the editor, and sets each copy's `text`, `disabled`, `mouse_filter` and `auto_translate_mode`, and connects its `pressed`. It also sets each copy's `custom_minimum_size.x`, so that every such button in a list is as wide as the widest needs: its text on one line, or with `autowrap_mode` on, on two lines, a word never split. In a `%DialogList` of one column, its `focus_neighbor_right` leads nowhere where unset, rather than out of the dialog. The row beside it takes the width it leaves. Put it in `%DialogList`, so you see it there while editing. `builds_install_latest = false` in the config shows none, whatever the screen has | A button of the theme's `OverlayRowAction` variation, whose label wraps beside rows of two lines |
@@ -106,9 +106,19 @@ Some notes on these:
   what is underneath. The default dialog does this with a full-screen root
   whose `mouse_filter` is **Stop**, holding a dim and a centred `%DialogFrame`.
   While a dialog is open the launcher ignores its own parts being pressed:
-  Play, Quit, Update, What's new and Builds. Your own buttons still answer, if
-  `%Dialog` is only the box, and so do their shortcuts. Until `%Dialog` is hidden, after its closing
-  animation, it still takes the taps it covers.
+  Play, Quit, Update, What's new and Builds. Nothing outside `%Dialog` keeps
+  the keyboard's or a gamepad's focus either, so arrows, the d-pad and Tab stay
+  in the dialog. The launcher sets its own `focus_behavior_recursive` to
+  Disabled while a dialog is open, and `%Dialog`'s to Enabled, and puts back
+  what the launcher had as it closes. What that cannot reach, a control on a
+  CanvasLayer of your screen or of a game scene around the launcher, is
+  caught as it takes the focus, when it is drawn behind the dialog: on a lower
+  canvas layer, or on the dialog's and before it. The focus goes back into the
+  dialog, at most once a frame. A control of yours drawn above the dialog, a
+  console say, keeps the focus it takes. Your own buttons still answer the mouse
+  and their shortcuts, if `%Dialog` is only the box.
+  Until `%Dialog` is hidden, after its closing animation, it still takes the
+  taps it covers.
 - **Put `%DialogBody` and `%DialogList` inside `%DialogScroll`**, which belongs
   between the title and the buttons. The cap is worked out from the size of
   everything around the scroll inside `%Dialog`, however that is arranged.
@@ -140,6 +150,12 @@ Some notes on these:
 - **Back and `ui_cancel` close dialogs**, as on the default screen. Outside one,
   Back does what the README's [Back on Android](../README.md#back-on-android)
   says.
+- **The keyboard and a gamepad scroll a dialog's text**: Up and Down three lines,
+  Page Up and Page Down a boxful, Home and End to either end, when the text is
+  longer than `%DialogScroll` and the dialog has no list, whose rows keep Up and
+  Down. At either end of the text the keys are the buttons' again, so a second
+  button above or below the first can be reached. A stick held over scrolls
+  once, as Godot's focus moves take it.
 
 ## Hooks
 
@@ -300,6 +316,18 @@ receives the pack sees it, whichever app build they have installed.
 
 Each version of the launcher's screen parts, and each part or hook added
 within one, with the launcher version that brought it.
+
+### Launcher 2.21.3, still version 1
+
+No part or hook changed. While a dialog is open, nothing outside `%Dialog`
+keeps the focus (#124, #77, #106): the launcher sets `focus_behavior_recursive`
+on itself and on `%Dialog`, puts its own back as the dialog closes, and returns
+to the dialog any focus taken behind it, on a CanvasLayer of yours say; a control
+drawn above the dialog keeps its focus. A
+press of `%DialogPrimary` does nothing when the page has changed under it, nor
+one of `%DialogSecondary` whose text has (#153): the launcher connects their
+`button_down` and `button_up` as well as their `pressed`. Up, Down, Page Up,
+Page Down, Home and End scroll a dialog's text (#77).
 
 ### Launcher 2.21.1, still version 1
 
