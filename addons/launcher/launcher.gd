@@ -197,6 +197,9 @@ var _focus_behavior_before := Control.FOCUS_BEHAVIOR_INHERITED
 var _dialog_focus: Control = null
 ## Whether _hold_focus_in_dialog() holds the focus now.
 var _overlay_held := false
+## The frame focus was last put back into the dialog in: once a frame at most, so a game's own
+## control that takes the focus back as well cannot make the two trade it for ever.
+var _bounced_frame := -1
 ## What is wrong with the screen, as logged. See _screen_problem().
 var _screen_problems := PackedStringArray()
 ## The SCREEN_HOOKS the screen has, and that take what the launcher passes them.
@@ -435,8 +438,14 @@ func _ready() -> void:
 ## screen; the parts refilled here are filled with tr() instead -- so a placeholder
 ## can be filled after translating -- and nothing else would ever refill them.
 func _notification(what: int) -> void:
-	# A press the window lost the focus during never ends, and must not hold back the next.
-	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+	# A press the window lost the focus during is let go of here, as Godot does a mouse's but
+	# not a key's: its release must not act on a page put up meanwhile, and the next press
+	# must not be held back. Disabling a button ends its press, sending button_up.
+	if (what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT) and _screen_built:
+		for button: BaseButton in [_overlay_primary, _overlay_secondary, _update_button]:
+			if is_instance_valid(button) and not button.disabled:
+				button.disabled = true
+				button.disabled = false
 		_dialog_presses.clear()
 		_update_press_action = ""
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
@@ -2060,8 +2069,9 @@ func _show_overlay(title: String, body: String, primary_text: String,
 	_hold_focus_in_dialog(true)
 	var owner_now := get_viewport().gui_get_focus_owner()
 	# Said again, focus stays where it was, unless the page no longer has it, as a second
-	# button the page said again has not.
-	if not _resaying or owner_now == null or not _overlay.is_ancestor_of(owner_now):
+	# button the page said again has not. Not from a game while the launcher is hidden.
+	if not _resaying or (_overlay.is_visible_in_tree()
+			and (owner_now == null or (not _overlay.is_ancestor_of(owner_now) and _is_behind_dialog(owner_now)))):
 		_overlay_primary.grab_focus()
 	if opening:
 		# Also stops a closing animation still under way from hiding this one.
@@ -2207,17 +2217,37 @@ func _hold_focus_in_dialog(hold: bool) -> void:
 	_overlay_held = hold
 
 
-## Puts focus that has left the open dialog back into it: where it was in the dialog, or its
-## main button. Focus the player cannot see, behind the dialog, would have Enter press Play.
+## Puts focus that has gone behind the open dialog back into it: where it was in the dialog,
+## or its main button. Focus the player cannot see, behind the dialog, would have Enter press
+## Play. A game's own control above the dialog, a console say, keeps the focus it takes.
 func _on_focus_changed(control: Control) -> void:
 	if not _overlay_open or not _overlay.is_visible_in_tree():
 		return
 	if _overlay.is_ancestor_of(control):
 		_dialog_focus = control
 		return
+	if not _is_behind_dialog(control) or _bounced_frame == Engine.get_process_frames():
+		return
+	_bounced_frame = Engine.get_process_frames()
 	var back: Control = _dialog_focus if is_instance_valid(_dialog_focus) and _dialog_focus.is_visible_in_tree() \
 		and _overlay.is_ancestor_of(_dialog_focus) else _overlay_primary
 	back.grab_focus.call_deferred()
+
+
+## Whether [param control], outside the dialog, is drawn under it: on a lower canvas layer, or
+## on the dialog's and before it, as the launcher's own screen and a game scene the launcher
+## is added after are.
+func _is_behind_dialog(control: Control) -> bool:
+	var dialog_layer := _canvas_layer_of(_overlay)
+	var layer := _canvas_layer_of(control)
+	if layer != dialog_layer:
+		return layer < dialog_layer
+	return is_ancestor_of(control) or not control.is_greater_than(self)
+
+
+static func _canvas_layer_of(control: Control) -> int:
+	var layer := control.get_canvas_layer_node()
+	return layer.layer if layer != null else 0
 
 
 ## What a press of [param button], one of the dialog's, is checked against: the main button's

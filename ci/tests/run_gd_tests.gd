@@ -3932,14 +3932,15 @@ func _test_dialog_input() -> void:
 	secondary.pressed.emit()
 	secondary.button_up.emit()
 	eq(done, ["later"], "dialog input: Back held while its page's title changes still goes back")
-	# A press the window lost the focus during, which never ends, does not hold back the next.
+	# A press the window lost the focus during is let go of: nothing of it is left to hold back the next.
 	done.clear()
 	launcher._show_overlay("Patch notes", "Notes.", "Close", close, "", Callable())
 	primary.button_down.emit()
 	launcher._notification(Window.NOTIFICATION_WM_WINDOW_FOCUS_OUT)
+	eq([launcher._dialog_presses, primary.disabled], [{}, false], "dialog input: losing the window's focus lets go of a press")
 	launcher._show_overlay("Update ready", "Restart?", "Restart now", restart, "", Callable())
 	primary.pressed.emit()
-	eq(done, ["restart"], "dialog input: a press the window lost the focus during holds back no other")
+	eq(done, ["restart"], "dialog input: and holds back no other")
 	# A press made by code acts.
 	done.clear()
 	launcher._show_overlay("Patch notes", "Notes.", "Close", close, "", Callable())
@@ -3962,14 +3963,16 @@ func _test_dialog_input() -> void:
 				outside.append([button.text, "tab", to.name])
 	eq(outside, [], "dialog input: no arrow, d-pad or Tab leads out of an open dialog")
 	eq(play.get_focus_mode_with_override(), Control.FOCUS_NONE, "dialog input: nothing behind it can take focus")
-	# Nor a control on a screen's own CanvasLayer, nor one of a game scene around the launcher:
-	# focus that reaches one goes back into the dialog.
+	# Nor a control on a screen's own CanvasLayer under the dialog, nor one of a game scene the
+	# launcher is added after: focus that reaches one goes back into the dialog.
 	var layer := CanvasLayer.new()
+	layer.layer = -1
 	var on_layer := Button.new()
 	layer.add_child(on_layer)
 	launcher._screen.add_child(layer)
 	var around := Button.new()
 	root.add_child(around)
+	root.move_child(around, launcher.get_index())
 	secondary.grab_focus()
 	await process_frame
 	var strays := []
@@ -3980,6 +3983,38 @@ func _test_dialog_input() -> void:
 	eq(strays, [secondary, secondary], "dialog input: focus that strays outside it comes back to where it was in it")
 	layer.free()
 	around.free()
+	# A game's own control above the dialog, a console say, keeps the focus it takes.
+	var console_layer := CanvasLayer.new()
+	console_layer.layer = 120
+	var console := LineEdit.new()
+	console_layer.add_child(console)
+	root.add_child(console_layer)
+	console.grab_focus()
+	await process_frame
+	await process_frame
+	eq(launcher.get_viewport().gui_get_focus_owner(), console, "dialog input: a game's control above the dialog keeps the focus")
+	# A game's control that takes the focus back itself trades it with the dialog once a frame
+	# at most, not for ever.
+	var keeper := Button.new()
+	root.add_child(keeper)
+	root.move_child(keeper, launcher.get_index())
+	var takes := [0]
+	var keep := func(focused: Control) -> void:
+		if focused != keeper and takes[0] < 50:
+			takes[0] += 1
+			keeper.grab_focus.call_deferred()
+	launcher.get_viewport().gui_focus_changed.connect(keep)
+	launcher._dialog_focus = secondary
+	launcher._bounced_frame = -1
+	keeper.grab_focus()
+	await process_frame
+	await process_frame
+	launcher.get_viewport().gui_focus_changed.disconnect(keep)
+	check(takes[0] < 5, "dialog input: a game's control that holds the focus too trades it once a frame at most (%d)" % takes[0])
+	console_layer.free()
+	keeper.free()
+	secondary.grab_focus()
+	await process_frame
 	# Said again without the button that had the focus, the page gives it to its main button.
 	launcher._resaying = true
 	launcher._show_overlay("Title", "Body", "OK", Callable(launcher, "_hide_overlay"), "", Callable())
@@ -3990,6 +4025,23 @@ func _test_dialog_input() -> void:
 		"dialog input: once it closes, focus is back where it was, and the menu takes it again")
 	eq(launcher._overlay.focus_behavior_recursive, Control.FOCUS_BEHAVIOR_DISABLED,
 		"dialog input: nor can focus go into the dialog while it closes")
+	# With the launcher hidden, a dialog open in it takes nothing from the game: not by the
+	# focus it takes, not by being said again.
+	var game_button := Button.new()
+	root.add_child(game_button)
+	root.move_child(game_button, launcher.get_index())
+	launcher._show_overlay("Title", "Body", "OK", Callable(launcher, "_hide_overlay"), "", Callable())
+	launcher.visible = false
+	game_button.grab_focus()
+	await process_frame
+	launcher._resaying = true
+	launcher._show_overlay("Title", "Body", "OK", Callable(launcher, "_hide_overlay"), "", Callable())
+	launcher._resaying = false
+	await process_frame
+	eq(launcher.get_viewport().gui_get_focus_owner(), game_button, "dialog input: a hidden launcher's dialog leaves the game its focus")
+	launcher.visible = true
+	launcher._hide_overlay()
+	game_button.free()
 	# A focus setting the game gave the launcher itself is put back as the dialog closes.
 	launcher.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_ENABLED
 	launcher._show_overlay("Title", "Body", "OK", Callable(launcher, "_hide_overlay"), "", Callable())

@@ -112,9 +112,11 @@ Some notes on these:
   Disabled while a dialog is open, and `%Dialog`'s to Enabled, and puts back
   what the launcher had as it closes. What that cannot reach, a control on a
   CanvasLayer of your screen or of a game scene around the launcher, is
-  caught as it takes the focus: the focus goes back into the dialog. Your own
-  buttons still answer the mouse and their shortcuts, if `%Dialog` is only the
-  box.
+  caught as it takes the focus, when it is drawn behind the dialog: on a lower
+  canvas layer, or on the dialog's and before it. The focus goes back into the
+  dialog, at most once a frame. A control of yours drawn above the dialog, a
+  console say, keeps the focus it takes. Your own buttons still answer the mouse
+  and their shortcuts, if `%Dialog` is only the box.
   Until `%Dialog` is hidden, after its closing animation, it still takes the
   taps it covers.
 - **Put `%DialogBody` and `%DialogList` inside `%DialogScroll`**, which belongs
@@ -320,7 +322,8 @@ within one, with the launcher version that brought it.
 No part or hook changed. While a dialog is open, nothing outside `%Dialog`
 keeps the focus (#124, #77, #106): the launcher sets `focus_behavior_recursive`
 on itself and on `%Dialog`, puts its own back as the dialog closes, and returns
-to the dialog any focus taken outside it, on a CanvasLayer of yours say. A
+to the dialog any focus taken behind it, on a CanvasLayer of yours say; a control
+drawn above the dialog keeps its focus. A
 press of `%DialogPrimary` does nothing when the page has changed under it, nor
 one of `%DialogSecondary` whose text has (#153): the launcher connects their
 `button_down` and `button_up` as well as their `pressed`. Up, Down, Page Up,
