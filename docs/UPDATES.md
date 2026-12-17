@@ -1006,35 +1006,48 @@ Windows, Linux and Android the launcher installs that app build for it (#137):
   app's. It cannot see what a branch's app has installed, and Android refuses
   just the same to install an older app build over a branch's app installed
   already with a newer one.
-- **What the app leaves.** Just before the new app build goes in (on Windows
-  before the game closes for the swap, on Android before the system installer
-  opens), the launcher drops the app's staged content update
-  (`user://update_state.json`) and its chosen build
-  (`user://build_selection.json`): the app build switched to runs its own build,
-  and a staged pack for this app build must never mount on another. Both are put
-  back when the Linux swap fails, or when the Windows helper or the Android
-  installer cannot be started. When the player declines Android's installer,
-  Android refuses the app build, or the Windows swap fails after the game has
-  closed, the app runs its own build at its next launch. For an app build of the
-  app's own stream, that launch puts the chosen build back, and the next update
-  check (at launch, with `check_on_launch`) asks for a restart to run it. Before
-  the install, the choice is copied beside its file
-  (`build_selection.json.launcher-left-<N>`, N being the app build left), with
-  the staged update it was recorded against (`update_state.json.launcher-left-<N>`),
-  and the two come back together; its pack is kept on the device within the
-  player's `kept_builds` limit, ahead of the build running now. A choice set
-  aside a day ago or more, one whose pack is gone, or one whose staged update
-  could not be set aside with it, is dropped instead. So is one the player
-  replaced or ended later in that session: a build of this app build chosen,
-  **Return to default build**, or a content update downloaded. Once that app
-  build is installed, its first launch (on Android, once the player opens it)
-  drops the choice too, if it was built with launcher 2.10.0 or later. An older one, which never cleans up chosen builds, leaves it,
-  and coming back to this app within the day then brings it back. A staged update's own pack
-  does not outlast the launch without it, so once the choice ends the next check
-  offers that update again; a staged update with no choice is not set aside, and
-  the next check offers it again too. A switch to another app, which keeps its
-  own saves, sets nothing aside, and an Android app installed beside this one
-  leaves both files as they are.
+- **What the app leaves.** The app build switched to runs its own build, and a
+  staged pack or a chosen build of this app build must never mount on it. So
+  before it goes in, the launcher deals with the app's staged content update
+  (`user://update_state.json`) and its chosen build (`user://build_selection.json`):
+  - The **staged update stays where it is** when the app build switched to ships
+    content at or above it, as a newer build's does: that app build discards it
+    at launch as stale, and this app, should it start again instead, still runs
+    it (#149). Otherwise it is dropped, and so is the chosen build.
+  - **On Windows** the helper that swaps the app build in drops them only once
+    the swap has worked. When it fails, the game starts again on the build it
+    had, as it was.
+  - **On Linux** they are put back when the swap fails; on Windows and Android,
+    when the helper or the installer cannot be started.
+  - **On Android**, when the player declines the installer or Android refuses
+    the app build, the app's next launch puts back what it set aside, for an app
+    build of the app's own stream. The next update check (at launch, with
+    `check_on_launch`) asks for a restart to run it, and downloads nothing. A
+    staged update that was dropped is copied beside its file first
+    (`update_state.json.launcher-left-<N>`, N being the app build left), and its
+    pack goes to `user://launcher_left/`, out of the content directory a launch
+    without a staged update empties: copied there while it is the pack the game
+    runs, as Godot reads a mounted pack from its path, else moved. Putting the
+    staged update back is done by launcher 2.21.5 or later: when the code that
+    next launch runs, the app build's own content then, is older, the next check
+    offers that update again, and the pack set aside stays until a launch of
+    launcher 2.21.5 or later drops it, as the app build switched to does once
+    installed, if it was built with one.
+  - **A chosen build** is copied beside its file
+    (`build_selection.json.launcher-left-<N>`) and comes back with the staged
+    update its record was made against: the one set aside with it, or the one
+    left in place. Its pack is kept on the device within the player's
+    `kept_builds` limit, ahead of the build running now. A choice set aside a day
+    ago or more, one whose pack is gone, or one whose staged update is not there
+    to come back with it, is dropped instead. So is one the player replaced or
+    ended later in that session: a build of this app build chosen, **Return to
+    default build**, or a content update downloaded. Once that app build is
+    installed, its first launch (on Android, once the player opens it) drops the
+    choice too, if it was built with launcher 2.10.0 or later. An older one,
+    which never cleans up chosen builds, leaves it, and coming back to this app
+    within the day then brings it back.
+  - A switch to **another app**, which keeps its own saves, sets nothing aside,
+    and an Android app installed beside this one leaves both files as they are.
 - **Following a branch** that moves to another app build: the next check offers
   it as an app update, *New build on <branch> available*, with **Update app**.
   When it is another app, the bar asks first, saying so, even with no notes to
