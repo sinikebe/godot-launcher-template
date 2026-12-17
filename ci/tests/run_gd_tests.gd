@@ -88,6 +88,7 @@ func _initialize() -> void:
 	await _test_builds_dialog()
 	await _test_install_latest()
 	_test_update_button_press()
+	await _test_startup_check()
 	# Last: it hides files from this process's res://, which nothing after it may need.
 	_test_removal_pack()
 	_cleanup()
@@ -1680,7 +1681,7 @@ func _test_switching() -> void:
 	_us._launch_record = _us._mounted_record()
 
 	var made := _make_chosen("new")
-	var entry := _cat_build("tag-new", 6)
+	var entry := _cat_build("tag-new", 7)
 	var choice := {"branch": "feature/n", "build": _us._catalog_build(_json(entry), DOWNLOADS), "follow": false, "offer": false}
 	var manifest := _build_manifest(7, _bi.binary_version, made["sha256"], int(made["size"]))
 
@@ -1702,6 +1703,15 @@ func _test_switching() -> void:
 	eq(_us.state, _us.State.FAILED, "switching: a build removed since the catalog was read fails")
 	eq([_us.pending_kind, _us._switching, _us._busy], ["", false, false], "switching: a failed switch leaves nothing behind")
 	eq(_bi.read_selection().get("tag"), "tag-a", "switching: and the running choice as it was")
+
+	# A release that is another build's than the catalog lists: nothing downloaded or recorded (#150).
+	serial = begin.call(choice)
+	var disagreeing := _build_manifest(8, _bi.binary_version, made["sha256"], int(made["size"]))
+	eq(_us._settle_choice(serial, _us._generation, choice, _ok(disagreeing)), _us.State.FAILED,
+		"switching: a release whose manifest is another build's fails")
+	eq([_us.last_error.begins_with("The build catalog lists tag-new as build 7, but its release is build 8"),
+		_us.pending_kind, _us._switching, _bi.read_selection().get("tag")], [true, "", false, "tag-a"],
+		"switching: saying so, leaving nothing behind, and the running choice as it was")
 
 	serial = begin.call(choice)
 	eq(_us._settle_choice(serial, _us._generation, choice, _ok(manifest)), _us.State.RESTART_REQUIRED,
@@ -2492,6 +2502,19 @@ func _test_catalog_answers() -> void:
 		[true, true], "inspect: and one with no pack for this platform, or no checksum")
 	eq(_us._inspected(build, _http_error(503)), {"ok": false, "refused": false, "size": 0, "on_device": false, "app_build": 0,
 		"app_switch": false, "error": "The server answered with HTTP 503."}, "inspect: a transfer that failed is not")
+	# A release whose manifest is another build's than the catalog lists is refused (#150),
+	# either way round; an older build whose manifest agrees is not.
+	var ahead: Dictionary = _us._inspected(build, _ok(_build_manifest(8, _bi.binary_version, "ab".repeat(32))))
+	eq([ahead["ok"], ahead["refused"], ahead["error"]], [false, true,
+		"The build catalog lists x1 as build 7, but its release is build 8, so it is not installed. The catalog needs correcting."],
+		"inspect: a manifest for a later build than the catalog lists is refused, and says why")
+	var listed_later: Dictionary = _us._catalog_build(_json(_cat_build("x1", 8)), DOWNLOADS)
+	eq(_us._inspected(listed_later, _ok(manifest))["refused"], true, "inspect: so is one for an earlier build")
+	var rollback: Dictionary = _us._catalog_build(_json(_cat_build("x0", 3)), DOWNLOADS)
+	eq(_us._inspected(rollback, _ok(_build_manifest(3, _bi.binary_version, "ab".repeat(32))))["ok"], true,
+		"inspect: an older build whose release agrees is offered")
+	var app_ahead: Dictionary = _us._inspected(build, _ok(_build_manifest(8, _bi.binary_version + 1, "ab".repeat(32))))
+	eq([app_ahead["ok"], app_ahead["refused"]], [false, true], "inspect: as is a disagreeing build for another app build")
 	# The release page is the release the manifest is in, whatever the entry's tag says.
 	var odd: Dictionary = _us._catalog_build(_json({"tag": "..", "manifest_url": DOWNLOADS + "x1/manifest.json",
 		"content_version": 7}), DOWNLOADS)
@@ -3724,6 +3747,79 @@ func _test_update_button_press() -> void:
 	_us._clear_pending()
 	_us._finish(_us.State.IDLE, "")
 	_us.manifest = {}
+	config.update_repo = saved[0]
+	config.check_on_launch = saved[1]
+	config.show_update_bar = saved[2]
+
+
+## The check the launcher makes as it opens (#145): never once an update is downloaded and
+## waiting for the restart, though it was still downloading as the launcher opened.
+func _test_startup_check() -> void:
+	var config: LauncherConfig = _bi.config
+	var saved := [config.update_repo, config.check_on_launch, config.show_update_bar]
+	config.update_repo = REPO
+	config.show_update_bar = true
+	_wipe_chosen()
+	_mount_chosen_from_clean(5)
+	_us._launch_record = {}
+	_us._choice_awaits_restart = false
+	_us._clear_pending()
+	_us._finish(_us.State.IDLE, "")
+	var staged_pack := "user://ci_staged_startup.pck"
+	_write_text(staged_pack, "staged")
+
+	# The updater: no check of the own stream while its update waits for the restart.
+	_bi.write_state({"content_version": 6, "branch": _us._release_branch(), "pack_path": staged_pack})
+	_us._finish(_us.State.RESTART_REQUIRED, "")
+	_us.check_for_updates()
+	var after_staged := [_us.state, _us.is_busy(), _us.pending_kind]
+	if _us.is_busy():
+		_us.cancel()
+	eq(after_staged, [_us.State.RESTART_REQUIRED, false, ""], "startup check: a check with an update staged offers nothing again")
+	_bi.clear_state()
+	# After a cancelled installer, a check is still made.
+	_us._finish(_us.State.INSTALL_HANDOFF, "")
+	var serial_before: int = _us._check_serial
+	_us.check_for_updates()
+	var made_check := [_us._check_serial > serial_before, _us.is_busy()]
+	if _us.is_busy():
+		_us.cancel()
+	eq(made_check, [true, true], "startup check: after a cancelled installer, a check still runs")
+
+	# The launcher opens while a download runs, which ends during its wait: no check then.
+	config.check_on_launch = true
+	_us._finish(_us.State.IDLE, "")
+	_us._busy = true
+	_us._set_state(_us.State.DOWNLOADING)
+	var launcher: Node = (load("res://addons/launcher/launcher.tscn") as PackedScene).instantiate()
+	root.add_child(launcher)
+	await process_frame
+	_bi.write_state({"content_version": 6, "branch": _us._release_branch(), "pack_path": staged_pack})
+	_us._finish(_us.State.RESTART_REQUIRED, "")
+	launcher._hide_overlay()
+	serial_before = _us._check_serial
+	await _wait_msec(700)
+	eq([_us.state, _us._check_serial == serial_before], [_us.State.RESTART_REQUIRED, true],
+		"startup check: a download that ends during the launcher's wait is not checked for again")
+	root.remove_child(launcher)
+	launcher.free()
+	_bi.clear_state()
+	# An ordinary start still checks.
+	_us._finish(_us.State.IDLE, "")
+	serial_before = _us._check_serial
+	launcher = (load("res://addons/launcher/launcher.tscn") as PackedScene).instantiate()
+	root.add_child(launcher)
+	await _wait_msec(700)
+	var started: bool = _us._check_serial > serial_before
+	if _us.is_busy():
+		_us.cancel()
+	check(started, "startup check: an ordinary start still checks")
+	root.remove_child(launcher)
+	launcher.free()
+
+	DirAccess.remove_absolute(staged_pack)
+	_us._clear_pending()
+	_us._finish(_us.State.IDLE, "")
 	config.update_repo = saved[0]
 	config.check_on_launch = saved[1]
 	config.show_update_bar = saved[2]

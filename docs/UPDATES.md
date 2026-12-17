@@ -806,6 +806,9 @@ repository works:
   is never part of a path, so a name with a slash is fine.
 - **Each build needs `tag`, `manifest_url` and `content_version`.**
   `version_name` and `released_at` are shown when given; other keys are ignored.
+  The `content_version` must be the one in the build's own manifest: a build
+  whose release is another build's is refused before anything is downloaded,
+  since it would run under this tag as that other build.
 - **A build is its tag.** Give every build its own release: a branch whose newest
   entry keeps the same tag is never offered as newer, so the template's rolling
   `branch-<name>` prerelease, replaced on every push, cannot be followed this way.
