@@ -3941,6 +3941,28 @@ func _test_dialog_input() -> void:
 	launcher._show_overlay("Update ready", "Restart?", "Restart now", restart, "", Callable())
 	primary.pressed.emit()
 	eq(done, ["restart"], "dialog input: and holds back no other")
+	# Held for real, Enter on Close, the window losing the focus, the restart prompt put up and
+	# Enter let go: the press was let go of with the focus, so the release restarts nothing.
+	done.clear()
+	launcher._show_overlay("Patch notes", "Notes.", "Close", close, "", Callable())
+	primary.grab_focus()
+	await process_frame
+	var accept := InputEventAction.new()
+	accept.action = "ui_accept"
+	accept.pressed = true
+	Input.parse_input_event(accept)
+	await process_frame
+	await process_frame
+	check(primary.is_pressed() and launcher._dialog_presses.has(primary), "(setup) Enter holds Close down")
+	launcher._notification(Window.NOTIFICATION_WM_WINDOW_FOCUS_OUT)
+	launcher._show_overlay("Update ready", "Restart?", "Restart now", restart, "", Callable())
+	var let_go := InputEventAction.new()
+	let_go.action = "ui_accept"
+	let_go.pressed = false
+	Input.parse_input_event(let_go)
+	await process_frame
+	await process_frame
+	eq([done, primary.is_pressed()], [[], false], "dialog input: Enter held across the window losing its focus restarts nothing")
 	# A press made by code acts.
 	done.clear()
 	launcher._show_overlay("Patch notes", "Notes.", "Close", close, "", Callable())
@@ -3981,6 +4003,18 @@ func _test_dialog_input() -> void:
 		await process_frame
 		strays.append(launcher.get_viewport().gui_get_focus_owner())
 	eq(strays, [secondary, secondary], "dialog input: focus that strays outside it comes back to where it was in it")
+	# Nor one on a CanvasLayer of the screen's at the dialog's own layer, a menu sharing it with
+	# %Dialog: inside the launcher, it is drawn under the dialog all the same.
+	var shared := CanvasLayer.new()
+	shared.layer = launcher._canvas_layer_of(launcher._overlay)
+	var on_shared := Button.new()
+	shared.add_child(on_shared)
+	launcher._screen.add_child(shared)
+	launcher._bounced_frame = -1
+	on_shared.grab_focus()
+	await process_frame
+	eq(launcher.get_viewport().gui_get_focus_owner(), secondary, "dialog input: nor does a control on the screen's own layer at the dialog's")
+	shared.free()
 	layer.free()
 	around.free()
 	# A game's own control above the dialog, a console say, keeps the focus it takes.
