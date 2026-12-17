@@ -73,6 +73,9 @@ const APP_BUILD_DOWNLOAD_MAX_AGE := 86400
 ## build that set it aside (#137), and how long _recover_left_choice() may put it back for.
 const LEFT_SUFFIX := ".launcher-left-"
 const LEFT_MAX_AGE := 86400
+## Where _leave_for_app_build() puts a staged update's pack on Android, out of the content
+## directory every launch without a staged update empties (#149).
+const LEFT_PACK_DIR := "user://launcher_left"
 
 enum State {
 	IDLE,             ## Nothing has been checked yet this session.
@@ -148,6 +151,9 @@ var _app_build_installed := false
 ## The kept builds as they were before _leave_for_app_build() kept the choice it set aside,
 ## for _restore_files(), or {}.
 var _kept_before_leaving := {}
+## [from, to] once _leave_for_app_build() has moved the staged update's pack out of the content
+## directory, for _restore_files() to move back; [] otherwise, as when it copied the pack.
+var _moved_pack: Array = []
 ## The choice record of the chosen build mounted at launch, or {} when none is. Kept
 ## because a later choice overwrites the record before the restart that mounts it, and
 ## choosing the running build again must be able to put it back.
@@ -188,9 +194,7 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	# Nothing has written the record since BuildInfo mounted it: autoloads are made first.
 	_launch_record = _mounted_record()
-	_recover_left_choice()
-	# What was staged as this process started, so an update downloaded since is told apart.
-	_staged_at_launch = _staged_own_version()
+	_note_launch_staged()
 	# Read now, so a list the game's lower kept_builds cuts down is written cut down, and the
 	# next launch frees that space, whether or not anything opens the Builds dialog (#133).
 	_kept_record()
@@ -415,9 +419,11 @@ func is_other_app(branch: String) -> bool:
 	return branch != own_stream_branch()
 
 
-## The switch the pending app build is for (#137): {branch, tag, version_name, other_app}
-## while the update pending is a build's app build, its catalog branch, its tag, and whether
-## it is another app (is_other_app()); {} for an ordinary app update, and with nothing pending.
+## The switch the pending app build is for (#137): {branch, tag, version_name, other_app,
+## content_version} while the update pending is a build's app build, its catalog branch, its
+## tag, whether it is another app (is_other_app()), and the build's content version, which
+## that app build carries as its own (#149); {} for an ordinary app update, and with nothing
+## pending.
 func pending_app_switch() -> Dictionary:
 	return _app_switch.duplicate() if pending_kind == "binary" else {}
 
@@ -1483,7 +1489,8 @@ func _take_app_switch(choice: Dictionary, read: Dictionary) -> void:
 	pending_artifact = read["binary"]
 	pending_version = int(read["app_build"])
 	_app_switch = {"branch": branch, "tag": str((choice["build"] as Dictionary).get("tag", "")),
-			"version_name": str(read["version_name"]), "other_app": is_other_app(branch)}
+			"version_name": str(read["version_name"]), "other_app": is_other_app(branch),
+			"content_version": int(read["content_version"])}
 	# Where it can be had by hand, should installing it here fail.
 	_manual_download_url = _build_release_page(choice["build"])
 
@@ -1496,34 +1503,85 @@ func _take_app_switch(choice: Dictionary, read: Dictionary) -> void:
 ## with an error at that one's launch, or mounted again on coming back, though the player
 ## left it. Nothing on an ordinary app update, whose stream's content only moves forward, nor
 ## for an Android app installed beside this one, which leaves this one as it is. Returns the
-## files it removed, for _restore_files() should installing fail.
+## files it removed, for _restore_files() should installing fail. With [param defer], as the
+## Windows helper deletes them once the new app build is in place, it returns the same files
+## and removes none. [param move_pack] is whether the staged update's pack is moved aside, as
+## it is on Android.
 ##
-## Leaving for an app build of this app's own stream, a choice is also set aside, with the
-## staged update its record is fingerprinted against, and its pack kept on the device within
-## the player's limit: should that app build never go in, _recover_left_choice() puts them
-## back. Another app's, the player has left this one, and nothing comes back on returning.
-func _leave_for_app_build() -> Dictionary:
+## Leaving for an app build of this app's own stream, the staged update stays where it is when
+## that app build's own content is at or above it: that app build discards it at launch as
+## stale, and this app, should it start again instead, still runs it, whatever launcher it was
+## built with (#149). So does a choice, then, when that app build is newer than this one: it
+## drops a choice made on an older app build silently, as every BuildInfo since #121 does, and
+## this app, started again, still runs it. A staged update that would mount on that app build
+## is set aside, and on
+## Android, where nothing of this app may run between the installer and the next launch, its
+## pack is put out of the content directory that launch would empty: copied while it is the
+## pack running, which Godot reads from by its path for as long as the game runs, else moved. A choice is set aside
+## too, with its pack kept on the device within the player's limit. Should that app build
+## never go in, _recover_left_choice() puts them back. Another app's, the player has left
+## this one, and nothing comes back on returning.
+func _leave_for_app_build(defer := false, move_pack: bool = BuildInfo.is_android()) -> Dictionary:
 	var other_app := bool(_app_switch.get("other_app", false))
 	if _app_switch.is_empty() or (BuildInfo.is_android() and other_app):
 		return {}
 	var paths := _left_paths()
 	_kept_before_leaving = {}
-	if not other_app and paths.size() == 2 and FileAccess.file_exists(paths[1]):
-		# One pair at a time: the choice and the staged update it is fingerprinted against.
-		_drop_left_choice()
-		_kept_before_leaving = _kept_record().duplicate(true) if not _kept_builds_path().is_empty() else {}
-		# The choice first, so that a limit of one keeps the build that would come back.
-		_keep_builds_left([_selection_record(), _launch_record], "")
-		for path: String in paths:
-			if FileAccess.file_exists(path):
+	var leaving: Array = paths.duplicate()
+	if not other_app and paths.size() == 2:
+		var staged := BuildInfo.read_state() if FileAccess.file_exists(paths[0]) else {}
+		var state_stays := staged.is_empty() or _switch_discards(staged)
+		if state_stays:
+			leaving.erase(paths[0])
+			# The choice's record stays fingerprinted against the staged update in place.
+			if pending_version > BuildInfo.binary_version:
+				leaving.erase(paths[1])
+		var choice := leaving.has(paths[1]) and FileAccess.file_exists(paths[1])
+		var state_leaves := leaving.has(paths[0]) and FileAccess.file_exists(paths[0])
+		if FileAccess.file_exists(paths[0]) or FileAccess.file_exists(paths[1]):
+			# One set at a time: what is in place now is the player's, whatever an earlier
+			# leave set aside. A retry of Android's installer finds nothing in place, and
+			# keeps what its first try set aside.
+			_drop_left_choice()
+		if choice:
+			_kept_before_leaving = _kept_record().duplicate(true) if not _kept_builds_path().is_empty() else {}
+			# The choice first, so that a limit of one keeps the build that would come back.
+			_keep_builds_left([_selection_record(), _launch_record], "")
+		for path: String in leaving:
+			if FileAccess.file_exists(path) and (choice or path == paths[0]):
 				DirAccess.copy_absolute(path, path + LEFT_SUFFIX + str(BuildInfo.binary_version))
+		var pack := str(staged.get("pack_path", ""))
+		if state_leaves and move_pack and not defer and FileAccess.file_exists(pack):
+			var aside := _left_pack_path(pack, BuildInfo.binary_version)
+			DirAccess.make_dir_recursive_absolute(LEFT_PACK_DIR)
+			if pack == BuildInfo.active_pack_path:
+				if DirAccess.copy_absolute(pack, aside) != OK:
+					DirAccess.remove_absolute(aside)
+			elif DirAccess.rename_absolute(pack, aside) == OK:
+				_moved_pack = [pack, aside]
 	var removed := {}
-	for path: String in paths:
+	for path: String in leaving:
 		if not FileAccess.file_exists(path):
 			continue
 		removed[path] = FileAccess.get_file_as_bytes(path)
-		DirAccess.remove_absolute(path)
+		if not defer:
+			DirAccess.remove_absolute(path)
 	return removed
+
+
+## Whether the app build being switched to (#137) discards [param staged], this app's staged
+## update, at its launch, as BuildInfo discards a pack at or below the app build's own content.
+## That content is the switched-to build's (#149).
+func _switch_discards(staged: Dictionary) -> bool:
+	var own: Variant = _app_switch.get("content_version")
+	var version: Variant = staged.get("content_version")
+	return _is_number(own) and _is_number(version) and int(version) <= int(own)
+
+
+## Where _leave_for_app_build() moves the pack at [param pack_path] on leaving app build
+## [param binary] (#149).
+static func _left_pack_path(pack_path: String, binary: int) -> String:
+	return LEFT_PACK_DIR.path_join(pack_path.get_file() + LEFT_SUFFIX + str(binary))
 
 
 ## BuildInfo's staged update and choice records, [state, selection], or [] from a binary
@@ -1542,6 +1600,10 @@ func _left_paths() -> Array:
 func _restore_files(removed: Dictionary) -> void:
 	if removed.is_empty():
 		return
+	# Before the asides are dropped, the pack moved among them.
+	if _moved_pack.size() == 2 and FileAccess.file_exists(_moved_pack[1]) and not FileAccess.file_exists(_moved_pack[0]):
+		DirAccess.rename_absolute(_moved_pack[1], _moved_pack[0])
+	_moved_pack = []
 	for path: String in removed:
 		var file := FileAccess.open(path, FileAccess.WRITE)
 		if file != null:
@@ -1558,9 +1620,13 @@ func _restore_files(removed: Dictionary) -> void:
 func _drop_left_choice() -> void:
 	for aside: String in _left_asides():
 		DirAccess.remove_absolute(aside)
+	if DirAccess.dir_exists_absolute(LEFT_PACK_DIR) and DirAccess.get_files_at(LEFT_PACK_DIR).is_empty():
+		DirAccess.remove_absolute(LEFT_PACK_DIR)
+	_moved_pack = []
 
 
-## The files _leave_for_app_build() set aside, for any app build.
+## The files _leave_for_app_build() set aside, for any app build: the records beside their own
+## files, and the packs it moved on Android (#149).
 func _left_asides() -> Array:
 	var asides: Array = []
 	for path: String in _left_paths():
@@ -1570,44 +1636,96 @@ func _left_asides() -> Array:
 		for name: String in dir.get_files():
 			if name.begins_with(path.get_file() + LEFT_SUFFIX):
 				asides.append(path.get_base_dir().path_join(name))
+	var packs := DirAccess.open(LEFT_PACK_DIR)
+	if packs != null:
+		for name: String in packs.get_files():
+			if name.contains(LEFT_SUFFIX):
+				asides.append(LEFT_PACK_DIR.path_join(name))
 	return asides
 
 
-## Puts back a choice _leave_for_app_build() set aside for an app build of this app's own
-## stream that never went in (#137): the player declined Android's installer, Android refused
+## Puts back what _leave_for_app_build() set aside for an app build of this app's own stream
+## that never went in (#137, #149): the player declined Android's installer, Android refused
 ## the app build, or the Windows swap failed once the game had closed. This launch ran without
-## it; it mounts from the next one, which the bar asks for. Dropped instead when another app
-## build set it aside (that one went in), when it is a day old or more, when its pack is gone
-## (a launch sweeps the packs of a player who keeps none), when the staged update it was
-## recorded against was not set aside with it, or when a choice or a staged update
-## has been recorded or ended since: _drop_left_choice() removes it then, and the files it
-## would put back are checked to be absent all the same. [param now] is for tests.
-func _recover_left_choice(now: int = -1) -> void:
+## it; it mounts from the next one, which the bar asks for.
+##
+## A choice comes back with the staged update its record is fingerprinted against: the one
+## set aside with it, or the one left in place. It is dropped instead when another app build
+## set it aside (that one went in), when it is a day old or more, when its pack is gone (a
+## launch sweeps the packs of a player who keeps none), when that staged update is not there,
+## or when a choice or a staged update has been recorded or ended since: _drop_left_choice()
+## removes it then, and the files it would put back are checked to be absent all the same.
+## A staged update comes back with its pack, from where Android's leave put it, whenever this
+## app has staged and chosen nothing since, however long after: set aside for this app build,
+## it can only be this app build's, and BuildInfo checks it again as it mounts it. A launcher
+## before 2.21.5, which put the record back without the pack, leaves it named in place: the pack
+## goes back to it. Should neither come back because the switch never began, as when the
+## Windows helper could not swap, the choice still in place is no longer among the builds kept.
+## Whether it put a staged update back, which mounts at the next launch. [param now] is for tests.
+func _recover_left_choice(now: int = -1) -> bool:
 	var paths := _left_paths()
 	var asides := _left_asides()
 	if asides.is_empty():
-		return
+		return false
+	if now < 0:
+		now = int(Time.get_unix_time_from_system())
 	var own := LEFT_SUFFIX + str(BuildInfo.binary_version)
+	var fresh := func(path: String) -> bool:
+		return FileAccess.file_exists(path) and now - int(FileAccess.get_modified_time(path)) < LEFT_MAX_AGE
+	var state_aside: String = paths[0] + own
 	var selection_aside: String = paths[1] + own
 	var record: Variant = JSON.parse_string(FileAccess.get_file_as_string(selection_aside)) \
-			if FileAccess.file_exists(selection_aside) else null
-	var state_aside: String = paths[0] + own
-	var state_digest := FileAccess.get_sha256(state_aside) if FileAccess.file_exists(state_aside) else ""
-	# With the staged update it was recorded against, or BuildInfo would drop it unsaid.
-	var recoverable := record is Dictionary and record.get("pack_path") is String \
-			and str(record.get("default_state_sha256", "")) == state_digest \
-			and FileAccess.file_exists(str(record["pack_path"])) \
-			and (now if now >= 0 else int(Time.get_unix_time_from_system())) \
-				- int(FileAccess.get_modified_time(selection_aside)) < LEFT_MAX_AGE \
-			and not FileAccess.file_exists(paths[0]) and not FileAccess.file_exists(paths[1])
-	if recoverable:
-		for path: String in paths:
-			if FileAccess.file_exists(path + own):
-				DirAccess.rename_absolute(path + own, path)
+			if fresh.call(selection_aside) else null
+	var staged: Variant = JSON.parse_string(FileAccess.get_file_as_string(state_aside)) \
+			if FileAccess.file_exists(state_aside) else null
+	if not staged is Dictionary and FileAccess.file_exists(paths[0]):
+		staged = BuildInfo.read_state()
+	var pack := str(staged.get("pack_path", "")) if staged is Dictionary else ""
+	var moved := _left_pack_path(pack, BuildInfo.binary_version) if not pack.is_empty() else ""
+	# The staged update the choice was recorded against: the one set aside with it, which comes
+	# back only into an app that has staged none since, or the one left in place.
+	var against := ""
+	var state_clear := true
+	if FileAccess.file_exists(state_aside):
+		against = FileAccess.get_sha256(state_aside)
+		state_clear = not FileAccess.file_exists(paths[0])
+	elif FileAccess.file_exists(paths[0]):
+		against = FileAccess.get_sha256(paths[0])
+	var choice_back := record is Dictionary and record.get("pack_path") is String \
+			and str(record.get("default_state_sha256", "")) == against and state_clear \
+			and FileAccess.file_exists(str(record["pack_path"])) and not FileAccess.file_exists(paths[1])
+	var state_back := not choice_back and staged is Dictionary and not pack.is_empty() \
+			and not FileAccess.file_exists(paths[0]) and not FileAccess.file_exists(paths[1]) \
+			and (FileAccess.file_exists(pack) or FileAccess.file_exists(moved))
+	var named_in_place := FileAccess.file_exists(paths[0]) and not FileAccess.file_exists(state_aside)
+	if choice_back or state_back or named_in_place:
+		if not moved.is_empty() and FileAccess.file_exists(moved) and not FileAccess.file_exists(pack):
+			DirAccess.make_dir_recursive_absolute(pack.get_base_dir())
+			DirAccess.rename_absolute(moved, pack)
+	var state_put_back := (choice_back or state_back) and FileAccess.file_exists(state_aside)
+	if state_put_back:
+		DirAccess.rename_absolute(state_aside, paths[0])
+	if choice_back:
+		DirAccess.rename_absolute(selection_aside, paths[1])
+	if choice_back:
 		# Chosen again, so no longer among the builds kept.
 		_keep_builds_left([], str(record.get("tag", "")))
 		_choice_awaits_restart = true
+	elif record is Dictionary and not str(record.get("tag", "")).is_empty() \
+			and str(_selection_record().get("tag", "")) == str(record.get("tag", "")):
+		_keep_builds_left([], str(record.get("tag", "")))
 	_drop_left_choice()
+	return state_put_back
+
+
+## What was staged as this process started, so an update downloaded since is told apart, and
+## then what a switch that never went in left (#137): noted first, so that a staged update
+## _recover_left_choice() puts back, which mounts at the next launch, is told apart too (#149).
+func _note_launch_staged() -> void:
+	_staged_at_launch = _staged_own_version()
+	# A staged update in place all along, whose pack it only moved back, was this launch's.
+	if not _recover_left_choice():
+		_staged_at_launch = _staged_own_version()
 
 
 ## The app build that [param parsed], a build's manifest, publishes for this platform, when
@@ -2738,9 +2856,10 @@ func _apply_desktop_binary() -> State:
 		manual_download_needed = true
 		return _finish(State.UNAVAILABLE, problem)
 
-	var left := _leave_for_app_build()
-	if OS.get_name() == "Windows":
-		if not _spawn_windows_swap(targets, executable):
+	var on_windows := OS.get_name() == "Windows"
+	var left := _leave_for_app_build(on_windows)
+	if on_windows:
+		if not _spawn_windows_swap(targets, executable, _helper_leave_order(left.keys())):
 			_restore_files(left)
 			_remove_new_files(targets)
 			return _fail(tr("Could not start the updater. The new build is at %s.") %
@@ -2950,12 +3069,15 @@ static func _swap_in(targets: PackedStringArray) -> bool:
 
 ## The helper that swaps an app build in on Windows, once the game has exited: the same
 ## steps as _swap_in(), then it starts the game again, on whichever build it ended with.
-## Paths come in as arguments, which reach PowerShell in full Unicode; "|", which no
-## Windows path holds, separates them.
+## The records _leave_for_app_build() would have dropped, it deletes only once the swap has
+## worked: should it fail, the game starts again on the build it had, with its staged update
+## and its choice (#149). One it cannot delete undoes the swap as a failed move does: the old
+## build is safe with its records, the new one is not. Paths come in as arguments, which reach PowerShell in full Unicode;
+## "|", which no Windows path holds, separates them.
 static func _windows_swap_script() -> PackedStringArray:
 	# $PID is a reserved automatic variable in PowerShell, hence $OwnerPid.
 	return PackedStringArray([
-		"param([int]$OwnerPid, [string]$Executable, [string]$Targets)",
+		"param([int]$OwnerPid, [string]$Executable, [string]$Targets, [string]$Leave = '')",
 		"$ErrorActionPreference = 'Stop'",
 		"try { Wait-Process -Id $OwnerPid -Timeout 60 -ErrorAction SilentlyContinue } catch {}",
 		"Start-Sleep -Milliseconds 750",
@@ -2969,6 +3091,7 @@ static func _windows_swap_script() -> PackedStringArray:
 		"    [void]$done.Add(@($t, $had))",
 		"    Move-Item -LiteralPath ($t + '%s') -Destination $t" % NEW_SUFFIX,
 		"  }",
+		"  if ($Leave) { foreach ($l in $Leave.Split('|')) { if (Test-Path -LiteralPath $l) { Remove-Item -LiteralPath $l -Force } } }",
 		"  foreach ($d in $done) { if ($d[1]) { Remove-Item -LiteralPath ($d[0] + '%s') -Force -ErrorAction SilentlyContinue } }" % OLD_SUFFIX,
 		"} catch {",
 		"  for ($i = $done.Count - 1; $i -ge 0; $i--) {",
@@ -2988,7 +3111,18 @@ static func _windows_swap_script() -> PackedStringArray:
 	])
 
 
-func _spawn_windows_swap(targets: PackedStringArray, executable: String) -> bool:
+## The order the Windows helper deletes [param paths] in, _leave_for_app_build()'s records:
+## the choice before the staged update, so that a deletion that fails partway, which undoes
+## the swap, leaves the old build its staged update, whose pack the launch would otherwise
+## sweep away (#149). A choice lost that way is still among the builds kept.
+static func _helper_leave_order(paths: Array) -> Array:
+	var ordered := paths.duplicate()
+	ordered.sort_custom(func(a: String, b: String) -> bool:
+		return a.get_file().begins_with("build_selection") and not b.get_file().begins_with("build_selection"))
+	return ordered
+
+
+func _spawn_windows_swap(targets: PackedStringArray, executable: String, leave: Array = []) -> bool:
 	var script_res_path := BuildInfo.STAGING_DIR.path_join("apply_update.ps1")
 	var script := FileAccess.open(script_res_path, FileAccess.WRITE)
 	if script == null:
@@ -2996,13 +3130,19 @@ func _spawn_windows_swap(targets: PackedStringArray, executable: String) -> bool
 	script.store_string("\r\n".join(_windows_swap_script()) + "\r\n")
 	script.close()
 
-	return OS.create_process("powershell.exe", [
+	var arguments := [
 		"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
 		"-File", ProjectSettings.globalize_path(script_res_path),
 		"-OwnerPid", str(OS.get_process_id()),
 		"-Executable", executable,
 		"-Targets", "|".join(targets),
-	]) > 0
+	]
+	# Left out when empty: an empty argument may not reach PowerShell at all, and -Leave
+	# without its value would stop the script before it swaps anything.
+	if not leave.is_empty():
+		arguments.append_array(["-Leave", "|".join(PackedStringArray(leave.map(func(path: String) -> String:
+			return ProjectSettings.globalize_path(path))))])
+	return OS.create_process("powershell.exe", PackedStringArray(arguments)) > 0
 
 
 # ---------------------------------------------------------------------------

@@ -50,28 +50,39 @@ with `unsafe_reason()` in `ci/package_app_build.py` and `ci/make_manifest.py`. L
 reads `OS.get_executable_path()` from /proc each time, so it is read once, before
 the first rename.
 
-**A switch to another build's app build leaves this app clean (#137).** The app
-build switched to runs its own build, and BuildInfo mounts a staged pack newer than an
-app build's own content without asking which app build it was made for. So
-`_leave_for_app_build()` removes `update_state.json` and `build_selection.json` just
-before the swap, the Windows helper or the Android installer, never earlier (not in
-the editor, not on a download that fails), and `_restore_files()` puts them back when
-the Linux swap fails or the Windows helper or the Android installer cannot be started
-(given nothing, as by a retry of the installer, it changes nothing). A player who
-declines Android's installer, or a Windows swap that fails once the game has closed,
-leaves them removed: the app then runs its own build, which is safe. For an app build
-of the app's own stream, a choice is first copied aside as
-`<file>.launcher-left-<binary_version>` with the state it is fingerprinted against, as
-one pair (a second leave that sets a choice aside drops the first), and its pack kept ahead of the running build;
-`_restore_files()` puts the kept list back as it was. `_recover_left_choice()` at
-`_ready()` renames them back only for this app build, within `LEFT_MAX_AGE`, with its
-pack there, the set-aside state matching the record's `default_state_sha256`, and
-neither file recorded since, and drops every aside otherwise. Whatever
-records or ends a choice, or stages an update (`_settle_choice`, `_keep_running_build`,
-`_return_to_own_stream`, `_apply_content`), calls `_drop_left_choice()`: a choice the
-player has moved on from must not come back. The one known way it can: an app build
-from before #121 (2.10.0) is installed, then this one again within `LEFT_MAX_AGE`:
-only this launcher drops the asides, and only BuildInfo from #121 on sweeps the pack.
+**A switch to another build's app build leaves this app clean (#137), and leaves it whole
+should it never go in (#149).** The app build switched to runs its own build, and BuildInfo
+mounts a staged pack newer than an app build's own content without asking which app build it
+was made for. So `_leave_for_app_build()` deals with `update_state.json` and
+`build_selection.json` just before the swap, the Windows helper or the Android installer,
+never earlier (not in the editor, not on a download that fails). For an app build of the
+app's own stream, the staged update stays in place when `_switch_discards()` says that app
+build discards it (its content, `_app_switch.content_version`, at or above the update's, or
+the update another stream's), and then so does the choice when that app build is newer
+(`pending_version > binary_version`): every BuildInfo since #121 drops a choice with a lower
+`app_binary_version` silently. What does not stay is removed; a choice and a staged update
+removed are first copied aside as `<file>.launcher-left-<binary_version>`, the choice's pack
+kept ahead of the running build, and on Android the update's pack is put in
+`user://launcher_left/` (copied when it is `BuildInfo.active_pack_path`: Godot reads a mounted
+pack by path, so moving it breaks the running game; moved otherwise). Any leave that finds a
+record in place drops what an earlier leave set aside; a retry of the installer finds none
+and keeps it. On Windows (`defer`) nothing is removed in-process: the helper deletes the
+records after its swap loop succeeds, inside `try`, the choice first
+(`_helper_leave_order()`), and a record it cannot delete rolls the swap back. `_restore_files()` puts them back, the moved pack included, when the Linux swap
+fails or the Windows helper or the Android installer cannot be started (given nothing, as by
+a retry of the installer, it changes nothing). `_recover_left_choice()`, from
+`_note_launch_staged()` after `_staged_at_launch` is noted (so a staged update it puts back
+reads as RESTART_REQUIRED, not a re-download), renames back only this app build's asides: the
+choice within `LEFT_MAX_AGE`, with its pack there, matching `default_state_sha256` against
+the state set aside with it or the one in place, and neither file recorded since; the staged
+update alone, with its pack, at any age, when nothing is staged or chosen; it moves a pack set
+aside back under a state an earlier launcher put back without it, un-keeps a choice still in
+place (a Windows swap that failed), and drops every aside otherwise. Whatever records or ends
+a choice, or stages an update (`_settle_choice`, `_keep_running_build`,
+`_return_to_own_stream`, `_apply_content`), calls `_drop_left_choice()`: a choice the player
+has moved on from must not come back. The one known way it can: an app build from before #121
+(2.10.0) is installed, then this one again within `LEFT_MAX_AGE`: only this launcher drops the
+asides, and only BuildInfo from #121 on sweeps the pack.
 `choose_build()` and `return_to_default()` refuse once `_app_build_installed`. Another app's switch sets nothing aside: a return to
 this app must never bring back a choice made before it. An ordinary app update
 (`_app_switch` empty) and an Android app installed beside this one leave both alone. `_app_switch` must never outlive the
