@@ -183,6 +183,9 @@ var _verified_apk_path := ""
 
 func _ready() -> void:
 	set_process(false)
+	# Its requests already run whatever the tree's pause; so does the progress it reports of
+	# them, for a launcher a game opened with its tree paused, which runs all the same (#106).
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	# Nothing has written the record since BuildInfo mounted it: autoloads are made first.
 	_launch_record = _mounted_record()
 	_recover_left_choice()
@@ -3023,7 +3026,9 @@ func _arm_check_deadline(serial: int) -> SceneTreeTimer:
 	var tree := Engine.get_main_loop() as SceneTree
 	if tree == null:
 		return null
-	var timer := tree.create_timer(CHECK_DEADLINE)
+	# In real time, as the request it bounds runs: with Engine.time_scale at 0, a check
+	# stuck on CHECKING would never be ended (#106).
+	var timer := tree.create_timer(CHECK_DEADLINE, true, false, true)
 	timer.timeout.connect(_on_check_overdue.bind(serial))
 	return timer
 

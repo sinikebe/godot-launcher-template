@@ -390,6 +390,16 @@ template will not move it. If your main scene is a scene of your own around
 the launcher, change to that instead. Your `_launcher_opening()` runs again
 each time the launcher opens.
 
+A pause menu can do this with the tree still paused, or with
+`Engine.time_scale` at 0. The launcher works all the same, and leaves both as
+it finds them, so the game it starts again starts paused, or with time
+stopped, unless your scene sets them back. Its root runs with `process_mode`
+set to Always, and so does a screen of your own, except for nodes you set
+otherwise. Always also wins over a parent's Disabled or Pausable, so a scene
+of yours that holds the launcher and turns it off that way, or wants it to
+stop with the pause, sets
+`launcher.process_mode = Node.PROCESS_MODE_INHERIT` from `_launcher_opening()`.
+
 ### Updates
 
 | Field | |
