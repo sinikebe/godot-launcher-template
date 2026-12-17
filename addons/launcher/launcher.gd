@@ -191,6 +191,12 @@ var _update_press_action := ""
 ## What each of the dialog's buttons read, with the page's title, as a press of it began:
 ## {button: "<title>\n<text>"} (#153).
 var _dialog_presses := {}
+## The launcher's focus_behavior_recursive before a dialog opened, put back as it closes.
+var _focus_behavior_before := Control.FOCUS_BEHAVIOR_INHERITED
+## The control in the open dialog that last had the focus, which focus that strays returns to.
+var _dialog_focus: Control = null
+## Whether _hold_focus_in_dialog() holds the focus now.
+var _overlay_held := false
 ## What is wrong with the screen, as logged. See _screen_problem().
 var _screen_problems := PackedStringArray()
 ## The SCREEN_HOOKS the screen has, and that take what the launcher passes them.
@@ -352,6 +358,9 @@ func _ready() -> void:
 		button.button_down.connect(_on_dialog_button_down.bind(button))
 		button.button_up.connect(_on_dialog_button_up.bind(button))
 	_overlay_primary.pressed.connect(_on_dialog_button_pressed.bind(_overlay_primary, _on_overlay_primary))
+	# What focus_behavior_recursive cannot reach, a screen's CanvasLayer or a game scene around
+	# the launcher, focus that leaves an open dialog is put back into it (#124).
+	get_viewport().gui_focus_changed.connect(_on_focus_changed)
 	_overlay_secondary.pressed.connect(_on_dialog_button_pressed.bind(_overlay_secondary, _on_overlay_secondary))
 	# The launcher's own size is the screen's: _fit_overlay() measures against it.
 	resized.connect(_fit_overlay)
@@ -426,6 +435,10 @@ func _ready() -> void:
 ## screen; the parts refilled here are filled with tr() instead -- so a placeholder
 ## can be filled after translating -- and nothing else would ever refill them.
 func _notification(what: int) -> void:
+	# A press the window lost the focus during never ends, and must not hold back the next.
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		_dialog_presses.clear()
+		_update_press_action = ""
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		# Before _ready() there is no dialog to close, and _overlay is not set yet.
 		if not _screen_built:
@@ -2045,7 +2058,10 @@ func _show_overlay(title: String, body: String, primary_text: String,
 	_overlay_open = true
 	_overlay.show()
 	_hold_focus_in_dialog(true)
-	if not _resaying:
+	var owner_now := get_viewport().gui_get_focus_owner()
+	# Said again, focus stays where it was, unless the page no longer has it, as a second
+	# button the page said again has not.
+	if not _resaying or owner_now == null or not _overlay.is_ancestor_of(owner_now):
 		_overlay_primary.grab_focus()
 	if opening:
 		# Also stops a closing animation still under way from hiding this one.
@@ -2178,12 +2194,38 @@ func _hide_closed_overlay(serial: int) -> void:
 ## tree is unfocusable, %Dialog excepted. A screen's own control set to take focus whatever
 ## its parents say keeps its own setting.
 func _hold_focus_in_dialog(hold: bool) -> void:
-	focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED if hold else Control.FOCUS_BEHAVIOR_INHERITED
-	_overlay.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_ENABLED
+	if hold:
+		if focus_behavior_recursive != Control.FOCUS_BEHAVIOR_DISABLED or not _overlay_held:
+			_focus_behavior_before = focus_behavior_recursive
+		focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
+		_overlay.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_ENABLED
+	else:
+		focus_behavior_recursive = _focus_behavior_before
+		# Nor into the dialog while its closing animation plays.
+		_overlay.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
+		_dialog_focus = null
+	_overlay_held = hold
 
 
-## The page [param button], one of the dialog's, is on, as a press of it is checked against.
+## Puts focus that has left the open dialog back into it: where it was in the dialog, or its
+## main button. Focus the player cannot see, behind the dialog, would have Enter press Play.
+func _on_focus_changed(control: Control) -> void:
+	if not _overlay_open or not _overlay.is_visible_in_tree():
+		return
+	if _overlay.is_ancestor_of(control):
+		_dialog_focus = control
+		return
+	var back: Control = _dialog_focus if is_instance_valid(_dialog_focus) and _dialog_focus.is_visible_in_tree() \
+		and _overlay.is_ancestor_of(_dialog_focus) else _overlay_primary
+	back.grab_focus.call_deferred()
+
+
+## What a press of [param button], one of the dialog's, is checked against: the main button's
+## text under the page's title; the second's text alone, Back or Later, which means the same on
+## whatever page shows it, as a page read again after its manifest comes back (#153).
 func _dialog_page(button: Button) -> String:
+	if button == _overlay_secondary:
+		return button.text
 	return _overlay_title.text + "\n" + button.text
 
 
@@ -2219,8 +2261,13 @@ func _input(event: InputEvent) -> void:
 
 ## Scrolls the open dialog's text for [param event], as _input() says, and whether it did.
 func _scroll_dialog_text(event: InputEvent) -> bool:
+	# A screen without %DialogScroll has a stand-in out of the tree, with nothing to scroll.
 	if not _screen_built or not _overlay_open or not _overlay.is_visible_in_tree() or _overlay_list.visible \
-			or not event.is_pressed():
+			or not _overlay_scroll.is_visible_in_tree() or not event.is_pressed():
+		return false
+	# A stick held over is one press, as Godot's own focus moves take it, not one per motion.
+	if event is InputEventJoypadMotion and not ["ui_down", "ui_up", "ui_page_down", "ui_page_up"].any(
+			func(action: String) -> bool: return Input.is_action_just_pressed_by_event(action, event)):
 		return false
 	var bar := _overlay_scroll.get_v_scroll_bar()
 	var most := maxf(bar.max_value - bar.page, 0.0)
@@ -2241,9 +2288,11 @@ func _scroll_dialog_text(event: InputEvent) -> bool:
 		by = most
 	elif event.is_action_pressed("ui_home"):
 		by = -most
-	if by == 0.0:
+	var to := int(clampf(_overlay_scroll.scroll_vertical + by, 0.0, most))
+	# At either end the key is the buttons', which may sit one above the other.
+	if by == 0.0 or to == _overlay_scroll.scroll_vertical:
 		return false
-	_overlay_scroll.scroll_vertical = int(clampf(_overlay_scroll.scroll_vertical + by, 0.0, most))
+	_overlay_scroll.scroll_vertical = to
 	return true
 
 
