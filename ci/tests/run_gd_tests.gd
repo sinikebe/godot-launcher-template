@@ -5771,9 +5771,9 @@ func _test_abandoned_switch(base: Dictionary, offered: Dictionary) -> void:
 	_us._leave_for_app_build(false, true)
 	for path: String in [_bi.STATE_PATH, selection_path]:
 		DirAccess.rename_absolute(path + own, path)
-	_us._recover_left_choice()
-	eq([FileAccess.file_exists(pack), _us._left_asides()], [true, []],
-		"abandoned switch: a pack set aside goes back where records an earlier launcher put back name it")
+	_us._note_launch_staged()
+	eq([FileAccess.file_exists(pack), _us._left_asides(), _us._staged_this_session()], [true, [], false],
+		"abandoned switch: a pack set aside goes back where records an earlier launcher put back name it, asking no restart")
 
 	# On Windows the helper drops the records once the swap has worked: until then nothing goes.
 	pack = stage.call(99, "win")
@@ -5791,6 +5791,8 @@ func _test_abandoned_switch(base: Dictionary, offered: Dictionary) -> void:
 	var script := "\n".join(_us._windows_swap_script())
 	check(script.contains("if (Test-Path -LiteralPath $l) { Remove-Item -LiteralPath $l -Force }"),
 		"abandoned switch: a record the Windows helper cannot drop undoes the swap")
+	eq(_us._helper_leave_order([_bi.STATE_PATH, selection_path]), [selection_path, _bi.STATE_PATH],
+		"abandoned switch: the helper drops the choice first, so a failure keeps the staged update")
 	var drops := script.find("$Leave.Split('|')")
 	check(drops > script.find("'.launcher-new') -Destination $t") and drops < script.find("\n} catch {"),
 		"abandoned switch: the Windows helper drops the records after the swap, never when it fails")

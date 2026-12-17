@@ -1661,12 +1661,12 @@ func _left_asides() -> Array:
 ## before 2.21.5, which put the record back without the pack, leaves it named in place: the pack
 ## goes back to it. Should neither come back because the switch never began, as when the
 ## Windows helper could not swap, the choice still in place is no longer among the builds kept.
-## [param now] is for tests.
-func _recover_left_choice(now: int = -1) -> void:
+## Whether it put a staged update back, which mounts at the next launch. [param now] is for tests.
+func _recover_left_choice(now: int = -1) -> bool:
 	var paths := _left_paths()
 	var asides := _left_asides()
 	if asides.is_empty():
-		return
+		return false
 	if now < 0:
 		now = int(Time.get_unix_time_from_system())
 	var own := LEFT_SUFFIX + str(BuildInfo.binary_version)
@@ -1702,9 +1702,9 @@ func _recover_left_choice(now: int = -1) -> void:
 		if not moved.is_empty() and FileAccess.file_exists(moved) and not FileAccess.file_exists(pack):
 			DirAccess.make_dir_recursive_absolute(pack.get_base_dir())
 			DirAccess.rename_absolute(moved, pack)
-	if choice_back or state_back:
-		if FileAccess.file_exists(state_aside):
-			DirAccess.rename_absolute(state_aside, paths[0])
+	var state_put_back := (choice_back or state_back) and FileAccess.file_exists(state_aside)
+	if state_put_back:
+		DirAccess.rename_absolute(state_aside, paths[0])
 	if choice_back:
 		DirAccess.rename_absolute(selection_aside, paths[1])
 	if choice_back:
@@ -1715,6 +1715,7 @@ func _recover_left_choice(now: int = -1) -> void:
 			and str(_selection_record().get("tag", "")) == str(record.get("tag", "")):
 		_keep_builds_left([], str(record.get("tag", "")))
 	_drop_left_choice()
+	return state_put_back
 
 
 ## What was staged as this process started, so an update downloaded since is told apart, and
@@ -1722,7 +1723,9 @@ func _recover_left_choice(now: int = -1) -> void:
 ## _recover_left_choice() puts back, which mounts at the next launch, is told apart too (#149).
 func _note_launch_staged() -> void:
 	_staged_at_launch = _staged_own_version()
-	_recover_left_choice()
+	# A staged update in place all along, whose pack it only moved back, was this launch's.
+	if not _recover_left_choice():
+		_staged_at_launch = _staged_own_version()
 
 
 ## The app build that [param parsed], a build's manifest, publishes for this platform, when
@@ -2856,7 +2859,7 @@ func _apply_desktop_binary() -> State:
 	var on_windows := OS.get_name() == "Windows"
 	var left := _leave_for_app_build(on_windows)
 	if on_windows:
-		if not _spawn_windows_swap(targets, executable, left.keys()):
+		if not _spawn_windows_swap(targets, executable, _helper_leave_order(left.keys())):
 			_restore_files(left)
 			_remove_new_files(targets)
 			return _fail(tr("Could not start the updater. The new build is at %s.") %
@@ -3106,6 +3109,17 @@ static func _windows_swap_script() -> PackedStringArray:
 		"}",
 		"Start-Process -FilePath $Executable -WorkingDirectory (Split-Path -Parent $Executable)",
 	])
+
+
+## The order the Windows helper deletes [param paths] in, _leave_for_app_build()'s records:
+## the choice before the staged update, so that a deletion that fails partway, which undoes
+## the swap, leaves the old build its staged update, whose pack the launch would otherwise
+## sweep away (#149). A choice lost that way is still among the builds kept.
+static func _helper_leave_order(paths: Array) -> Array:
+	var ordered := paths.duplicate()
+	ordered.sort_custom(func(a: String, b: String) -> bool:
+		return a.get_file().begins_with("build_selection") and not b.get_file().begins_with("build_selection"))
+	return ordered
 
 
 func _spawn_windows_swap(targets: PackedStringArray, executable: String, leave: Array = []) -> bool:

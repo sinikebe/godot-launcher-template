@@ -1020,7 +1020,8 @@ Windows, Linux and Android the launcher installs that app build for it (#137):
   - **On Windows** the helper that swaps the app build in drops them only once
     the swap has worked. When it fails, the game starts again on the build it
     had, as it was. One the helper cannot delete undoes the swap: the old build
-    is safe with it, the new one is not.
+    is safe with it, the new one is not. It deletes the chosen build's first, so
+    that a failure partway leaves the staged update.
   - **On Linux** they are put back when the swap fails; on Windows and Android,
     when the helper or the installer cannot be started.
   - **On Android**, when the player declines the installer or Android refuses
@@ -1038,7 +1039,9 @@ Windows, Linux and Android the launcher installs that app build for it (#137):
     the code that next launch runs, the app build's own content then, is older,
     the next check offers that update again, and the pack set aside stays until
     a launch of launcher 2.21.5 or later drops it, as the app build switched to
-    does once installed, if it was built with one.
+    does once installed, if it was built with one. An older launcher that put a
+    staged update's record back without its pack leaves it named: a later launch
+    of 2.21.5 or later puts the pack back under it.
   - **A chosen build** that is dropped is copied beside its file
     (`build_selection.json.launcher-left-<N>`) and comes back with the staged
     update its record was made against: the one set aside with it, or the one

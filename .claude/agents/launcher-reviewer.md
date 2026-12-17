@@ -67,8 +67,8 @@ kept ahead of the running build, and on Android the update's pack is put in
 pack by path, so moving it breaks the running game; moved otherwise). Any leave that finds a
 record in place drops what an earlier leave set aside; a retry of the installer finds none
 and keeps it. On Windows (`defer`) nothing is removed in-process: the helper deletes the
-records after its swap loop succeeds, inside `try`, and a record it cannot delete rolls the
-swap back. `_restore_files()` puts them back, the moved pack included, when the Linux swap
+records after its swap loop succeeds, inside `try`, the choice first
+(`_helper_leave_order()`), and a record it cannot delete rolls the swap back. `_restore_files()` puts them back, the moved pack included, when the Linux swap
 fails or the Windows helper or the Android installer cannot be started (given nothing, as by
 a retry of the installer, it changes nothing). `_recover_left_choice()`, from
 `_note_launch_staged()` after `_staged_at_launch` is noted (so a staged update it puts back
