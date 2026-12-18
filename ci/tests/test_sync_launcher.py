@@ -282,9 +282,20 @@ class SyncWorkflow(unittest.TestCase):
     def test_an_open_pull_request_that_already_syncs_the_commit_is_left_alone(self):
         body = next(iter(self.jobs.values()))
         step = body[body.index("- name: Anything to do?"):body.index("- name: Open pull request")]
-        self.assertIn("git fetch --quiet origin launcher-sync", step)
+        # An open pull request of this repository's, at the branch's head: a branch
+        # left behind by a closed or merged one, or a fork's, leaves the sync to push.
+        self.assertIn("gh pr list --head launcher-sync --state open", step)
+        self.assertIn("select(.isCrossRepository | not)", step)
+        self.assertIn('[[ "$(git rev-parse FETCH_HEAD)" == "$OPEN" ]]', step)
         self.assertIn("FETCH_HEAD:addons/launcher/.launcher-sync.json", step)
+        self.assertIn('[[ -n "$COMMIT" ]]', step)
         self.assertIn('== "$COMMIT"', step)
+
+    def test_only_this_repositorys_pull_request_is_updated(self):
+        body = next(iter(self.jobs.values()))
+        start = body.index('EXISTING="$(gh pr list')
+        lookup = body[start:body.index('// empty\')"', start)]
+        self.assertIn("select(.isCrossRepository | not)", lookup)
 
     def test_no_expression_is_spliced_into_a_run_block(self):
         for block in re.findall(r"(?m)^ +run: \|\n((?:^ {10,}.*\n|^\s*\n)*)", "".join(self.jobs.values())):

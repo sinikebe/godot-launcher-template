@@ -66,18 +66,26 @@ jobs:
 
       - name: Anything to do?
         id: checked
-        # An open pull request that already syncs this commit is left as it is. The
-        # record's date changes on every run, and a push would replace the head
-        # someone may have reviewed, and hold its checks for approval again.
+        # An open pull request of this repository's that already syncs this commit is
+        # left as it is. The record's date changes on every run, and a push would
+        # replace the head someone may have reviewed, and hold its checks for approval
+        # again. Anything else -- no pull request open, one left behind closed or
+        # merged, or one from a fork -- is synced and pushed as before, so a pull
+        # request that failed to open is retried and a missing stamp still ships.
         env:
           COMMIT: ${{ steps.sync.outputs.commit }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [[ -z "$(git status --porcelain)" ]]; then
             echo "Launcher already up to date."
-          elif git fetch --quiet origin launcher-sync 2>/dev/null \
+          elif [[ -n "$COMMIT" ]] \
+              && OPEN="$(gh pr list --head launcher-sync --state open --json headRefOid,isCrossRepository \
+                --jq '[.[] | select(.isCrossRepository | not)][0].headRefOid // empty' 2>/dev/null)" \
+              && [[ -n "$OPEN" ]] && git fetch --quiet origin launcher-sync 2>/dev/null \
+              && [[ "$(git rev-parse FETCH_HEAD)" == "$OPEN" ]] \
               && [[ "$(git show FETCH_HEAD:addons/launcher/.launcher-sync.json 2>/dev/null \
                 | python3 -c 'import json, sys; print(json.load(sys.stdin).get("commit", ""))' 2>/dev/null)" == "$COMMIT" ]]; then
-            echo "The sync's pull request already brings ${COMMIT:0:8}; left as it is."
+            echo "The sync's open pull request already brings ${COMMIT:0:8}; left as it is."
           else
             echo "ok=true" >> "$GITHUB_OUTPUT"
           fi
@@ -180,7 +188,9 @@ jobs:
           # merged and closed ones, so once the first sync PR was merged every
           # later run would quietly re-title that dead PR and never open a new
           # one -- leaving the branch pushed with nothing to review.
-          EXISTING="$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
+          # This repository's own, never a fork's that happens to use the branch name.
+          EXISTING="$(gh pr list --head "$BRANCH" --state open --json number,isCrossRepository \
+            --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')"
 
           if [[ -n "$EXISTING" ]]; then
             gh pr edit "$EXISTING" --title "$TITLE" --body "$BODY"

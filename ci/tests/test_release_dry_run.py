@@ -748,7 +748,7 @@ class KeepInStep(unittest.TestCase):
                 self.assertIn("github.event.pull_request.head.ref != 'launcher-sync'", runs_on)
 
     def test_the_sync_always_runs_on_githubs_machine(self):
-        # It runs scripts just pulled from the template, before anyone reviews them.
+        # It handles code just pulled from the template, before anyone reviews it.
         text = (REPO / ".github" / "workflows" / "sync-launcher.yml").read_text(encoding="utf-8")
         found = re.findall(r"^    runs-on: (.+)$", text, re.M)
         self.assertGreaterEqual(len(found), 1)
