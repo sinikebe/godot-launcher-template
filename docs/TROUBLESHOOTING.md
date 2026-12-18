@@ -603,13 +603,14 @@ Two possibilities:
 
 ### The sync PR has no CI checks on it
 
-Expected. A pull request opened with the built-in `GITHUB_TOKEN` cannot trigger
-other workflows — GitHub blocks that to prevent loops. The sync imports and
-boots your project itself before opening the PR, which covers the realistic
-breakage. To run your full CI on it as well, close the pull request and reopen
-it, and again after each sync run that updates it. A personal access token also
-works, but only by editing `sync-launcher.yml`, which the sync then reports as
-changed upstream on every run.
+Expected until you approve them. GitHub holds the workflow runs of a pull
+request opened with the built-in `GITHUB_TOKEN` until someone with write access
+selects **Approve workflows to run** in the pull request: review the template's
+changes first, as nothing of them has run yet (#100). Where no such button
+appears, close the pull request and reopen it to run your CI. A personal access
+token would run it unasked, but only by editing `sync-launcher.yml`, which the
+sync then reports as changed upstream on every run, and it would run the
+template's code before anyone reviews it.
 
 ### The sync says my workflows have drifted
 

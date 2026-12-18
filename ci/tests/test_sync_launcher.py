@@ -229,13 +229,15 @@ class SyncWorkflow(unittest.TestCase):
 
     Its one job copies files with the game's own copy of the sync script, then
     pushes and opens the pull request. The template's ci/*.sh, its launcher and the
-    Godot they install first run in ci.yml, once someone approves that pull
-    request: code nobody has reviewed never runs where it could write the Godot
-    cache that release.yml restores with the signing key.
+    Godot they install first run in ci.yml on that pull request, which GitHub holds
+    until someone with write access approves it: code nobody has reviewed never
+    runs where it could write the Godot cache that release.yml restores with the
+    signing key.
     """
-    # Running something the template supplies: a script under ci/, or the Godot
-    # that ci/install_godot.sh put in ~/godot.
-    RUNS_TEMPLATE_CODE = re.compile(r"\b(?:bash|sh|source|python3) (?:\./)?ci/|~/godot/")
+    # Running something the template supplies: a script under ci/ other than the
+    # game's own sync script, however it is called, or the Godot that
+    # ci/install_godot.sh put in ~/godot.
+    RUNS_TEMPLATE_CODE = re.compile(r"(?<![\w/-])(?:\./)?ci/(?!sync_launcher\.sh\b)[\w./-]+\.(?:sh|py|gd)\b|/godot/godot\b|~/godot/")
 
     def setUp(self):
         # The template's own workflows only: workflows are not synced, so a game's
@@ -265,21 +267,28 @@ class SyncWorkflow(unittest.TestCase):
         self.assertEqual(re.findall(r"(?m)^ +bash (\S+)", body), ['"${RUNNER_TEMP}/sync_launcher.sh"'])
         self.assertIn('cp ci/sync_launcher.sh "${RUNNER_TEMP}/sync_launcher.sh"', body)
 
-    def test_approving_the_sync_pull_request_runs_the_checks(self):
-        self.assertRegex(self.ci, r"(?m)^  pull_request_review:\n    types: \[submitted\]$")
+    def test_the_checks_run_on_the_pull_request_as_ever_and_never_on_your_runner(self):
+        # GitHub holds the run of a pull request GITHUB_TOKEN opened until someone with
+        # write access approves it: that is the gate. A review trigger would add a run
+        # per review in ci.yml's concurrency group, cancelling the export under way and
+        # reporting it skipped, which counts as passed.
+        self.assertRegex(self.ci, r"(?m)^  pull_request:$")
+        self.assertNotIn("pull_request_review", self.ci)
         build = self.ci[self.ci.index("\n  build:\n"):]
-        condition = build[build.index("    if: >-"):build.index("    runs-on:")]
-        # Only an approval, and only of the sync's own pull request: every other one
-        # ran the checks as it was opened and pushed to.
-        for part in ("github.event_name != 'pull_request_review'", "github.event.review.state == 'approved'",
-                     "github.event.pull_request.head.repo.full_name == github.repository",
-                     "github.event.pull_request.head.ref == 'launcher-sync'"):
-            self.assertIn(part, condition)
-        # Nor on a runner of the game's own: any event with a pull request, a review
-        # included, keeps the sync's on GitHub's machine.
         runs_on = re.search(r"(?m)^    runs-on: (.+)$", build).group(1)
-        self.assertIn("!github.event.pull_request ||", runs_on)
+        self.assertIn("github.ref != 'refs/heads/launcher-sync'", runs_on)
         self.assertIn("github.event.pull_request.head.ref != 'launcher-sync'", runs_on)
+
+    def test_an_open_pull_request_that_already_syncs_the_commit_is_left_alone(self):
+        body = next(iter(self.jobs.values()))
+        step = body[body.index("- name: Anything to do?"):body.index("- name: Open pull request")]
+        self.assertIn("git fetch --quiet origin launcher-sync", step)
+        self.assertIn("FETCH_HEAD:addons/launcher/.launcher-sync.json", step)
+        self.assertIn('== "$COMMIT"', step)
+
+    def test_no_expression_is_spliced_into_a_run_block(self):
+        for block in re.findall(r"(?m)^ +run: \|\n((?:^ {10,}.*\n|^\s*\n)*)", "".join(self.jobs.values())):
+            self.assertNotIn("${{", block)
 
 
 if __name__ == "__main__":

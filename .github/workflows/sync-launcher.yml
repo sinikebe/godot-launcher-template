@@ -8,10 +8,11 @@ name: Sync launcher
 #
 # Runs nothing the template supplies: only this repository's own copy of
 # ci/sync_launcher.sh, which copies files, then git and gh. The template's
-# ci/*.sh, its launcher and the Godot its install script fetches run first in
-# ci.yml, once you approve the pull request: code nobody has reviewed yet never
-# runs where it could write the Godot cache release.yml restores with your
-# signing key (#100). Keep it that way; see README.md, "What a sync trusts".
+# ci/*.sh, its launcher and the Godot its install script fetches first run in
+# ci.yml on the pull request, which GitHub holds until someone with write access
+# approves it: code nobody has reviewed never runs where it could write the Godot
+# cache release.yml restores with your signing key (#100). Keep it that way; see
+# README.md, "What a sync trusts".
 
 on:
   schedule:
@@ -47,7 +48,7 @@ jobs:
     # It can write, so it runs nothing the template supplies: this repository's
     # own ci/sync_launcher.sh, which only copies files, then git and gh. Never add
     # a step here that runs ci/*.sh after the sync, the project, or Godot. They run
-    # in ci.yml, once the pull request is approved.
+    # in ci.yml, once its run on the pull request is approved.
     permissions:
       contents: write
       pull-requests: write
@@ -65,11 +66,20 @@ jobs:
 
       - name: Anything to do?
         id: checked
+        # An open pull request that already syncs this commit is left as it is. The
+        # record's date changes on every run, and a push would replace the head
+        # someone may have reviewed, and hold its checks for approval again.
+        env:
+          COMMIT: ${{ steps.sync.outputs.commit }}
         run: |
-          if [[ -n "$(git status --porcelain)" ]]; then
-            echo "ok=true" >> "$GITHUB_OUTPUT"
-          else
+          if [[ -z "$(git status --porcelain)" ]]; then
             echo "Launcher already up to date."
+          elif git fetch --quiet origin launcher-sync 2>/dev/null \
+              && [[ "$(git show FETCH_HEAD:addons/launcher/.launcher-sync.json 2>/dev/null \
+                | python3 -c 'import json, sys; print(json.load(sys.stdin).get("commit", ""))' 2>/dev/null)" == "$COMMIT" ]]; then
+            echo "The sync's pull request already brings ${COMMIT:0:8}; left as it is."
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Open pull request
@@ -124,7 +134,7 @@ jobs:
 
           > $SUBJECT
 
-          None of it has run yet. **Review it, then approve this pull request:** the approval starts the checks (\`ci.yml\`), which export the game as a release would. Approve again after a sync run updates it.
+          None of it has run yet. **Review it, then select _Approve workflows to run_** below: that starts the checks (\`ci.yml\`), which export the game as a release would. A sync run pushes here again only when the template moves, and its checks wait for approval again.
 
           **Merge once they pass** -- merging publishes a release to players."
 
