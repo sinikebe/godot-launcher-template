@@ -152,6 +152,20 @@ var background_stretch: int = 3
 ## treats every branch so.
 @export var app_identities: Dictionary[String, String] = {}
 
+## Every build in the build catalog is this one installed app (#159): the default branch's,
+## every other branch's, and those of branches made after this app was built. For a test
+## edition with a catalog of its own, whose builds all install over one Android package and
+## keep one save directory, the production edition being distributed apart. A build switched
+## to then replaces this app and keeps its saves, whichever branch it is on, and Return to
+## default build still goes to build_catalog_default_branch. It wins over app_identities.
+##
+## ci/prepare_build.sh reads it too, and gives every branch build the app's own package id,
+## name and save directory, as the release build has. So turn it on only in a repository
+## whose every build is that edition. Both read it from a .tres config only. Off, the
+## default, each app is as app_identities makes it. An app built before launcher 2.23.0
+## ignores it.
+@export var catalog_is_one_app: bool = false
+
 ## Each branch in Builds names, on a second line, its newest build and when it was released,
 ## so a tester sees which branches have moved without opening them (#138). Off, a branch's
 ## row shows the branch alone, as before launcher 2.20.0: its name, or a title the catalog

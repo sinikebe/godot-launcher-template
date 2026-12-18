@@ -179,7 +179,11 @@ this same app (#148): `is_other_app()` compares `_app_key()`s of `app_identity(b
 `own_app_identity()` (the `APP_IDENTITY` stamped into build_version.gd, read by name, or from
 an older app the config's name for its own stream), folded as prepare_build.sh folds a
 package segment (Android) or a directory name; the page then says the build replaces this
-app and keeps its saves, and `app_build_may_be_refused()` warns by content version. Its button passes that app build to
+app and keeps its saves, and `app_build_may_be_refused()` warns by content version.
+`catalog_is_one_app` (#159), read like `app_identities` from a `.tres` config only
+(`_config_is_text()`), makes `is_other_app()` false for every branch, the default included;
+prepare_build.sh then gives branch builds the release identity (APP_IDENTITY "", no segment,
+label or user dir), and `default_branch()` stays the return destination. Its button passes that app build to
 `choose_build()`, and `_settle_choice()` installs an app build only when the choice
 names the same one: a choice without one (a page whose manifest could not be read,
 which promised a content pack; a followed branch's content offer) or with another ends

@@ -158,8 +158,8 @@ var _moved_pack: Array = []
 ## it into the app (#148): "" for the release app. null from an app stamped before launcher
 ## 2.22.0, whose name is then read from the config.
 var _identity_stamp: Variant = null
-## Whether _app_identities() has said that a binary config's field is not read.
-var _warned_identities := false
+## The fields _config_is_text() has said a binary config's value of is not read.
+var _warned_identities := {}
 ## The choice record of the chosen build mounted at launch, or {} when none is. Kept
 ## because a later choice overwrites the record before the restart that mounts it, and
 ## choosing the running build again must be able to put it back.
@@ -424,6 +424,9 @@ func switches_app_builds() -> bool:
 ## of the app's own stream comes with this app, and so does one of a branch the game's
 ## LauncherConfig.app_identities makes the same app as it (#148).
 func is_other_app(branch: String) -> bool:
+	# A test edition whose every build is this one app (#159).
+	if _catalog_is_one_app():
+		return false
 	var android := BuildInfo.is_android()
 	return _app_key(app_identity(branch), android) != _app_key(own_app_identity(), android)
 
@@ -495,14 +498,29 @@ func _app_identities() -> Dictionary:
 	var identities: Variant = config.get("app_identities") if "app_identities" in config else null
 	if not identities is Dictionary or (identities as Dictionary).is_empty():
 		return {}
+	return identities if _config_is_text("app_identities") else {}
+
+
+## LauncherConfig.catalog_is_one_app (#159), from a text config only, as ci/prepare_build.sh
+## reads it. false from an app whose config has no such field.
+func _catalog_is_one_app() -> bool:
+	var config := BuildInfo.config
+	if not "catalog_is_one_app" in config or not bool(config.get("catalog_is_one_app")):
+		return false
+	return _config_is_text("catalog_is_one_app")
+
+
+## Whether the config is a .tres, the one kind ci/prepare_build.sh reads [param field] from.
+## Otherwise the field, set, is ignored here as it is there, and said so once.
+func _config_is_text(field: String) -> bool:
 	var path := str(ProjectSettings.get_setting(_build_info_constant("CONFIG_PATH_SETTING"),
 			_build_info_constant("DEFAULT_CONFIG_PATH")))
-	if path.get_extension() != "tres":
-		if not _warned_identities:
-			_warned_identities = true
-			push_warning("[Launcher] app_identities is set in %s, which is not a .tres: ci/prepare_build.sh cannot read it there, so every branch is an app of its own. Save the config as a .tres." % path)
-		return {}
-	return identities
+	if path.get_extension() == "tres":
+		return true
+	if not _warned_identities.has(field):
+		_warned_identities[field] = true
+		push_warning("[Launcher] %s is set in %s, which is not a .tres: ci/prepare_build.sh cannot read it there, so it is not used. Save the config as a .tres." % [field, path])
+	return false
 
 
 ## The switch the pending app build is for (#137): {branch, tag, version_name, other_app,

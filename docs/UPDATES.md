@@ -779,6 +779,29 @@ branch as an app of its own.
   which deletes its saves. The **Builds** dialog warns when the build's
   content version is below the installed app's.
 
+### A whole catalog that is one app
+
+A test edition can have a catalog of its own, whose every build installs over
+one Android package and keeps one save directory, while the production edition
+is distributed apart. `catalog_is_one_app = true` in its config says so (#159):
+
+- **Every build in the catalog is this app:** the default branch's, every other
+  branch's, and those of branches made after an app was built, so a new branch
+  needs no app rebuilt to be one with it. A build that needs another app build
+  replaces this app and keeps its saves, and the **Builds** dialog says so.
+  **Return to default build** still goes to `build_catalog_default_branch`,
+  which may be a test branch.
+- **`prepare_build.sh` gives every branch build the app's own identity:** the
+  release build's package id, name and save directory, with no segment, label
+  or custom user dir. Each still polls its own branch's tag, and BuildInfo's
+  check still discards a content pack another branch's build staged.
+- **Turn it on only in a repository whose every build is that edition.** A
+  branch build of a repository that also ships the production app would install
+  over it.
+- It wins over `app_identities`, is read from a `.tres` config only, like it,
+  and needs an app built with launcher 2.23.0 or later for the launcher to read
+  it. Off, the default, every app is as `app_identities` makes it.
+
 ### Using it
 
 Merge the change into the branch. The workflow publishes, and the branch build

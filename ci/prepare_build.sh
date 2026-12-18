@@ -175,20 +175,31 @@ if start:
     if not isinstance(identities, dict) or not all(usable(k) and usable(v) for k, v in identities.items()):
         refuse("could not be read as branch names mapped to app names, each a name that could be "
                "a branch's (letters, digits, dot, underscore and hyphen, starting with a letter or digit).")
-identity = identities.get(branch, branch)
+
+# catalog_is_one_app = true (#159): every build is the app itself, a test edition's, so a
+# branch build keeps the release build's package id, name and user dir. Godot writes it so,
+# on a line of its own, and only when true; anything else is refused, as above.
+one_app = re.findall(r"^[ \t]*catalog_is_one_app[ \t]*=.*$", text, re.M)
+if len(one_app) > 1 or (one_app and not re.fullmatch(r"catalog_is_one_app = (true|false)", one_app[0])):
+    print(f"::error::catalog_is_one_app in {config} is not written as Godot writes it, on one line of its "
+          "own: save the config from Godot. A wrong identity ships an APK that installs over another "
+          "app, or beside its own, so nothing is built.", file=sys.stderr)
+    sys.exit(1)
+identity = "" if one_app == ["catalog_is_one_app = true"] else identities.get(branch, branch)
+# The identity first: "" for the app itself, which $(...) keeps as a leading empty line.
+print(identity)
 segment = re.sub(r"[^a-z0-9]+", "_", identity.lower()).strip("_") or "branch"
 if not segment[0].isalpha():
     segment = "b" + segment
 print(segment)
 # Same idea for a directory name, where a hyphen reads better than an underscore.
 print(re.sub(r"[^a-z0-9]+", "-", identity.lower()).strip("-") or "branch")
-print(identity)
 PYEOF
 	)"
 	mapfile -t _BRANCH <<<"$_BRANCH_OUT"
-	BRANCH_PACKAGE_SEGMENT="${_BRANCH[0]}"
-	BRANCH_SLUG="${_BRANCH[1]}"
-	APP_IDENTITY="${_BRANCH[2]}"
+	APP_IDENTITY="${_BRANCH[0]}"
+	BRANCH_PACKAGE_SEGMENT="${_BRANCH[1]}"
+	BRANCH_SLUG="${_BRANCH[2]}"
 	# The rolling tag: it is refreshed in place on every push to the branch, so the
 	# URL the branch build polls is fixed even though its contents change.
 	TAG="branch-${RELEASE_BRANCH}"
@@ -306,7 +317,8 @@ fi
 #
 # The names carry a "(branch)" label as well, because two icons with the same
 # name on one home screen is its own kind of bug.
-if [[ -n "$RELEASE_BRANCH" && -f export_presets.cfg ]]; then
+# Not for a build the config makes the app itself (#159): it keeps the release build's.
+if [[ -n "$RELEASE_BRANCH" && -n "$APP_IDENTITY" && -f export_presets.cfg ]]; then
 	APP_IDENTITY="$APP_IDENTITY" BRANCH_PACKAGE_SEGMENT="$BRANCH_PACKAGE_SEGMENT" python3 - <<'PYEOF'
 import os, pathlib, re, subprocess, sys
 
@@ -401,7 +413,7 @@ fi
 # committed file, because project.godot is not synced into consuming games: a fix
 # made there would never reach a game that already exists, while ci/ is synced
 # wholesale, so this reaches all of them.
-if [[ -n "$RELEASE_BRANCH" ]]; then
+if [[ -n "$RELEASE_BRANCH" && -n "$APP_IDENTITY" ]]; then
 	USER_DIR_NAME="${GAME_SLUG}-${BRANCH_SLUG}" python3 - <<'PYEOF'
 import os, pathlib, re, sys
 

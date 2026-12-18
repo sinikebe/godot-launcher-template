@@ -1033,5 +1033,66 @@ class SharedAppIdentity(PrepareHelpers):
         self.assertEqual(self.read("project.godot"), PROJECT)
 
 
+class OneAppCatalog(PrepareHelpers):
+    """catalog_is_one_app makes every branch build the app itself, a test edition's (#159)."""
+
+    def config(self, text):
+        (self.root / "launcher_config.tres").write_text("[resource]\n" + text, encoding="utf-8")
+
+    def built(self, branch):
+        self.git("checkout", "-q", "--", "export_presets.cfg", "project.godot")
+        out = self.prepare(RELEASE_BRANCH=branch)
+        return out, self.read("export_presets.cfg"), self.read("project.godot")
+
+    def test_every_branch_build_keeps_the_apps_own_identity(self):
+        self.config("catalog_is_one_app = true\n")
+        for branch in ("beta", "preview", "brand-new"):
+            with self.subTest(branch=branch):
+                out, presets, project = self.built(branch)
+                self.assertEqual((out["app_identity"], out["tag"]), ("", "branch-" + branch))
+                self.assertIn('package/unique_name="com.example.game"', presets)
+                self.assertNotIn("(", presets)
+                self.assertEqual(project, PROJECT)
+                self.assertEqual(self.const("APP_IDENTITY"), '""')
+                self.assertEqual(self.const("RELEASE_BRANCH"), '"%s"' % branch)
+
+    def test_it_wins_over_app_identities(self):
+        self.config('app_identities = Dictionary[String, String]({\n"beta": "test"\n})\ncatalog_is_one_app = true\n')
+        self.assertEqual(self.built("beta")[0]["app_identity"], "")
+
+    def test_off_each_branch_is_as_before(self):
+        self.config("catalog_is_one_app = false\n")
+        out, presets, project = self.built("beta")
+        self.assertEqual(out["app_identity"], "beta")
+        self.assertIn('package/unique_name="com.example.game.beta"', presets)
+        self.assertIn('config/custom_user_dir_name="launcher-demo-beta"', project)
+
+    def test_what_godot_would_read_otherwise_is_refused(self):
+        before = {n: self.read(n) for n in self.files}
+        for text in ("catalog_is_one_app=true\n", "catalog_is_one_app = 1\n",
+                     'tagline = "x\ncatalog_is_one_app = false\n"\ncatalog_is_one_app = true\n'):
+            with self.subTest(text=text):
+                self.config(text)
+                result = self.run_script("prepare_build.sh", RELEASE_BRANCH="beta")
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("::error::catalog_is_one_app", result.stderr)
+                for name, content in before.items():
+                    self.assertEqual(self.read(name), content, name)
+
+    def test_a_binary_config_is_not_read(self):
+        (self.root / "launcher_config.res").write_bytes(b"RSRC\x00\x00catalog_is_one_app\x00\x01\x00\x00\x00")
+        (self.root / "project.godot").write_text(PROJECT + '\n[launcher]\n\nconfig_path="res://launcher_config.res"\n',
+                                                 encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "binary config")
+        self.assertEqual(self.built("beta")[0]["app_identity"], "beta")
+
+    def test_a_release_build_is_the_app_as_ever(self):
+        self.config("catalog_is_one_app = true\n")
+        out = self.prepare()
+        self.assertEqual(out["app_identity"], "")
+        self.assertEqual(self.read("project.godot"), PROJECT)
+
+
 if __name__ == "__main__":
     unittest.main()
