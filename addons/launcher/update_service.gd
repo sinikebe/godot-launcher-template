@@ -424,9 +424,6 @@ func switches_app_builds() -> bool:
 ## of the app's own stream comes with this app, and so does one of a branch the game's
 ## LauncherConfig.app_identities makes the same app as it (#148).
 func is_other_app(branch: String) -> bool:
-	# A test edition whose every build is this one app (#159).
-	if _catalog_is_one_app():
-		return false
 	var android := BuildInfo.is_android()
 	return _app_key(app_identity(branch), android) != _app_key(own_app_identity(), android)
 
@@ -482,6 +479,11 @@ func app_build_may_be_refused(branch: String, app_build: int, content: int) -> b
 ## branch to, or the branch's own. Builds of one name are one app: one Android package id,
 ## one save directory, as ci/prepare_build.sh gives them from the same field.
 func app_identity(branch: String) -> String:
+	# Every one of them, with catalog_is_one_app (#159): an app built as it is that app, and one
+	# built otherwise, the production app say, or a branch's own from before, another.
+	var one: Variant = _one_app_name()
+	if one is String:
+		return one
 	if branch == default_branch():
 		return ""
 	var name: Variant = _app_identities().get(branch)
@@ -501,23 +503,22 @@ func _app_identities() -> Dictionary:
 	return identities if _config_is_text("app_identities") else {}
 
 
-## LauncherConfig.catalog_is_one_app (#159), from a text config only, as ci/prepare_build.sh
-## reads it, and only for an app built so: one whose stamped name is the one app's, the single
-## name app_identities gives, or "" with none. A content update that turns it on cannot make an
-## app packaged as its branch's own into the one app. false from an app whose config has no such
-## field.
-func _catalog_is_one_app() -> bool:
+## The one app every build in the catalog is, when LauncherConfig.catalog_is_one_app says so
+## (#159): the single name app_identities gives, or "" with none, as ci/prepare_build.sh gives
+## it every branch build. null when the field is off, or not readable as the pipeline reads it
+## (a .res config, or app_identities naming two apps, which the pipeline refuses).
+func _one_app_name() -> Variant:
 	var config := BuildInfo.config
 	if not "catalog_is_one_app" in config or not bool(config.get("catalog_is_one_app")):
-		return false
+		return null
 	if not _config_is_text("catalog_is_one_app"):
-		return false
+		return null
 	var names := {}
 	for name: Variant in _app_identities().values():
 		names[str(name)] = true
 	if names.size() > 1:
-		return false
-	return not _identity_stamp is String or str(_identity_stamp) == (names.keys()[0] if names.size() == 1 else "")
+		return null
+	return names.keys()[0] if names.size() == 1 else ""
 
 
 ## Whether the config is a .tres, the one kind ci/prepare_build.sh reads [param field] from.

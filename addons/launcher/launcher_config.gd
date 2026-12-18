@@ -162,7 +162,8 @@ var background_stretch: int = 3
 ## ci/prepare_build.sh reads it too, and gives every branch build that one app's identity:
 ## the single name app_identities gives (a repository that also ships the production app
 ## names its test edition there), or with none, the app's own package id, name and save
-## directory, as the release build has. The launcher applies it only to an app built so.
+## directory, as the release build has. An app built otherwise, the production app or a
+## branch's own from before, sees every build in the catalog as that one app, another.
 ## Both read it from a .tres config only; turning it on or off needs a binary_version bump.
 ## Off, the default, each app is as app_identities makes it. An app built before launcher
 ## 2.23.0 ignores it.

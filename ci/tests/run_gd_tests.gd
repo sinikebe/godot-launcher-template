@@ -5762,6 +5762,11 @@ func _test_one_app_catalog(base: Dictionary, offered: Dictionary) -> void:
 	# update turned the field on for, is still its own app.
 	_us._identity_stamp = "beta"
 	check(_us.is_other_app("preview"), "one-app catalog: not for an app packaged as its branch's own")
+	# The production app, stamped "", shares this config: to it, every catalog build is the test
+	# app, beside it, its own default branch's too.
+	_us._identity_stamp = ""
+	eq([_us.is_other_app("preview"), _us.is_other_app("beta"), _us.is_other_app("brand-new"), _us.is_other_app("main")],
+		[true, true, true, true], "one-app catalog: to the production app, every build is the test app, another")
 	# Nor when app_identities names more than one app, which the pipeline refuses.
 	_us._identity_stamp = null
 	config.app_identities = {"preview": "test", "beta": "other"}
