@@ -711,7 +711,9 @@ that cannot poll itself, and the launcher applies the same rule.
 
 A branch build has to sit *next to* the released app, not replace it. Three things
 give it its own identity, all applied by `prepare_build.sh` and only when
-`RELEASE_BRANCH` is set:
+`RELEASE_BRANCH` is set, from the branch's name unless the config names its app
+([Branches that are one app](#branches-that-are-one-app),
+[A whole catalog that is one app](#a-whole-catalog-that-is-one-app)):
 
 | | |
 |---|---|
@@ -790,17 +792,25 @@ is distributed apart. `catalog_is_one_app = true` in its config says so (#159):
   needs no app rebuilt to be one with it. A build that needs another app build
   replaces this app and keeps its saves, and the **Builds** dialog says so.
   **Return to default build** still goes to `build_catalog_default_branch`,
-  which may be a test branch.
-- **`prepare_build.sh` gives every branch build the app's own identity:** the
-  release build's package id, name and save directory, with no segment, label
-  or custom user dir. Each still polls its own branch's tag, and BuildInfo's
-  check still discards a content pack another branch's build staged.
-- **Turn it on only in a repository whose every build is that edition.** A
-  branch build of a repository that also ships the production app would install
-  over it.
-- It wins over `app_identities`, is read from a `.tres` config only, like it,
-  and needs an app built with launcher 2.23.0 or later for the launcher to read
-  it. Off, the default, every app is as `app_identities` makes it.
+  which may be a test branch, its builds branch builds.
+- **`prepare_build.sh` gives every branch build that one app's identity.** In a
+  repository that also ships the production app from its default branch, name
+  the test edition in `app_identities`, as `{"preview": "test", "beta": "test"}`:
+  every branch build, a branch not listed too, is then the `test` app, its
+  package segment, label and user dir. Every name it gives must be the same one.
+  In a repository whose every build is the test edition, leave `app_identities`
+  empty: every branch build then has the release build's own package id, name
+  and save directory. Each still polls its own branch's tag, and BuildInfo's
+  check still discards a content pack another branch's build staged. Release
+  builds keep the release identity either way, so leave them out of the
+  edition's catalog.
+- **Only for an app built so.** The launcher applies it only when the name
+  stamped into the app is that one app's. Turning the field on or off changes
+  every branch's app, so it needs a `binary_version` bump, as changing a
+  branch's app does.
+- It is read from a `.tres` config only, like `app_identities`, and needs an app
+  built with launcher 2.23.0 or later for the launcher to read it. Off, the
+  default, every app is as `app_identities` makes it.
 
 ### Using it
 

@@ -502,12 +502,22 @@ func _app_identities() -> Dictionary:
 
 
 ## LauncherConfig.catalog_is_one_app (#159), from a text config only, as ci/prepare_build.sh
-## reads it. false from an app whose config has no such field.
+## reads it, and only for an app built so: one whose stamped name is the one app's, the single
+## name app_identities gives, or "" with none. A content update that turns it on cannot make an
+## app packaged as its branch's own into the one app. false from an app whose config has no such
+## field.
 func _catalog_is_one_app() -> bool:
 	var config := BuildInfo.config
 	if not "catalog_is_one_app" in config or not bool(config.get("catalog_is_one_app")):
 		return false
-	return _config_is_text("catalog_is_one_app")
+	if not _config_is_text("catalog_is_one_app"):
+		return false
+	var names := {}
+	for name: Variant in _app_identities().values():
+		names[str(name)] = true
+	if names.size() > 1:
+		return false
+	return not _identity_stamp is String or str(_identity_stamp) == (names.keys()[0] if names.size() == 1 else "")
 
 
 ## Whether the config is a .tres, the one kind ci/prepare_build.sh reads [param field] from.
@@ -1677,11 +1687,14 @@ func _leave_for_app_build(defer := false, move_pack: bool = BuildInfo.is_android
 ## Whether the app build being switched to (#137) discards [param staged], this app's staged
 ## update, at its launch, as BuildInfo discards a pack at or below the app build's own content,
 ## which is the switched-to build's (#149), and one staged by another branch's build, as a
-## build of another branch that is this same app finds this app's (#148).
+## build of another branch that is this same app finds this app's (#148). The default branch's
+## app build is stamped "" when its builds are the game's releases, and with its name when they
+## are branch builds, as a test edition's default may be (#159): the branch alone rules the
+## update out only when it matches neither.
 func _switch_discards(staged: Dictionary) -> bool:
 	var branch := str(_app_switch.get("branch", ""))
-	var stamped := "" if branch == default_branch() else branch
-	if str(staged.get("branch", "")) != stamped:
+	var staged_branch := str(staged.get("branch", ""))
+	if staged_branch != branch and not (branch == default_branch() and staged_branch.is_empty()):
 		return true
 	var own: Variant = _app_switch.get("content_version")
 	var version: Variant = staged.get("content_version")

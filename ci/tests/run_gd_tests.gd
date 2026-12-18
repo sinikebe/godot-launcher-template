@@ -5754,10 +5754,20 @@ func _test_one_app_catalog(base: Dictionary, offered: Dictionary) -> void:
 	eq([_us.is_other_app("preview"), _us.is_other_app("brand-new")], [true, true],
 		"one-app catalog: (off) the default branch's builds and a new branch's are other apps, as before")
 	config.catalog_is_one_app = true
-	for stamp: Variant in [null, ""]:
+	for stamp: Variant in [null, "test"]:
 		_us._identity_stamp = stamp
 		eq([_us.is_other_app("preview"), _us.is_other_app("beta"), _us.is_other_app("brand-new"), _us.is_other_app("main")],
 			[false, false, false, false], "one-app catalog: every build is this app, stamped %s" % [stamp])
+	# Only for an app packaged as the one app: a beta build packaged as its own, which a content
+	# update turned the field on for, is still its own app.
+	_us._identity_stamp = "beta"
+	check(_us.is_other_app("preview"), "one-app catalog: not for an app packaged as its branch's own")
+	# Nor when app_identities names more than one app, which the pipeline refuses.
+	_us._identity_stamp = null
+	config.app_identities = {"preview": "test", "beta": "other"}
+	check(_us.is_other_app("brand-new"), "one-app catalog: not when app_identities names two apps")
+	config.app_identities = {"preview": "test", "beta": "test"}
+	_us._identity_stamp = "test"
 	eq(_us.default_branch(), "preview", "one-app catalog: Return to default build still goes to the configured default")
 	# Not from a binary config, which ci/prepare_build.sh cannot read either.
 	var config_setting: String = _bi.CONFIG_PATH_SETTING
@@ -5782,6 +5792,7 @@ func _test_one_app_catalog(base: Dictionary, offered: Dictionary) -> void:
 	to_default["branch"] = "preview"
 	var older := base.duplicate(true)
 	older["binary_version"] = _bi.binary_version - 1
+	_us._identity_stamp = "test"
 	for manifest: Dictionary in [base, older]:
 		var newer: bool = int(manifest["binary_version"]) > int(_bi.binary_version)
 		stage.call()
@@ -5800,6 +5811,34 @@ func _test_one_app_catalog(base: Dictionary, offered: Dictionary) -> void:
 		eq([_read_bytes(_bi.STATE_PATH) == state_bytes, _read_bytes(selection_path) == selection_bytes, _us._left_asides()],
 			[true, true, []], "one-app catalog: abandoned, the app has its staged update and its choice (%s)" % ("newer" if newer else "older"))
 		_us._clear_pending()
+
+	# The default's builds are branch builds here, stamped with its name: an update preview's
+	# build staged is one an older preview app build would mount, so it is set aside.
+	_bi.release_branch = "preview"
+	stage.call()
+	_bi.clear_selection()
+	var preview_state: Dictionary = _bi.read_state()
+	preview_state["branch"] = "preview"
+	_bi.write_state(preview_state)
+	_us._clear_pending()
+	_us._settle_chosen_offer(_start_check(), to_default, _ok(older))
+	eq(_us._leave_for_app_build(false, false).keys(), [_bi.STATE_PATH],
+		"one-app catalog: an update of the default's stream, stamped with its name, is set aside for its older app build")
+	_us._drop_left_choice()
+	_bi.clear_state()
+	_us._clear_pending()
+	# And from preview to beta's newer app build: beta's build discards preview's update.
+	stage.call()
+	preview_state = _bi.read_state()
+	preview_state["branch"] = "preview"
+	_bi.write_state(preview_state)
+	var to_beta := offered.duplicate()
+	to_beta["branch"] = "beta"
+	_us._settle_chosen_offer(_start_check(), to_beta, _ok(base))
+	eq([_us.pending_app_switch().get("other_app"), _us._leave_for_app_build(false, false)], [false, {}],
+		"one-app catalog: from preview to beta's newer app build, this app, its update and choice left in place")
+	_us._clear_pending()
+	_bi.release_branch = "beta"
 
 	# The confirmation says it is this same app.
 	var launcher: Node = (load("res://addons/launcher/launcher.tscn") as PackedScene).instantiate()

@@ -181,9 +181,12 @@ an older app the config's name for its own stream), folded as prepare_build.sh f
 package segment (Android) or a directory name; the page then says the build replaces this
 app and keeps its saves, and `app_build_may_be_refused()` warns by content version.
 `catalog_is_one_app` (#159), read like `app_identities` from a `.tres` config only
-(`_config_is_text()`), makes `is_other_app()` false for every branch, the default included;
-prepare_build.sh then gives branch builds the release identity (APP_IDENTITY "", no segment,
-label or user dir), and `default_branch()` stays the return destination. Its button passes that app build to
+(`_config_is_text()`), makes `is_other_app()` false for every branch, the default included, but only for an app
+whose stamped APP_IDENTITY is the one app's (the single app_identities value, or "" with
+none); prepare_build.sh gives every branch build that identity (refusing two names), and
+`default_branch()` stays the return destination. The default's builds may be branch builds
+stamped with its name, so `_switch_discards()` rules a staged update out by branch only when
+it matches neither "" nor the default's name. Its button passes that app build to
 `choose_build()`, and `_settle_choice()` installs an app build only when the choice
 names the same one: a choice without one (a page whose manifest could not be read,
 which promised a content pack; a followed branch's content offer) or with another ends

@@ -1056,9 +1056,26 @@ class OneAppCatalog(PrepareHelpers):
                 self.assertEqual(self.const("APP_IDENTITY"), '""')
                 self.assertEqual(self.const("RELEASE_BRANCH"), '"%s"' % branch)
 
-    def test_it_wins_over_app_identities(self):
-        self.config('app_identities = Dictionary[String, String]({\n"beta": "test"\n})\ncatalog_is_one_app = true\n')
-        self.assertEqual(self.built("beta")[0]["app_identity"], "")
+    def test_with_app_identities_every_branch_build_is_the_one_app_it_names(self):
+        # A repository that also ships the production app: its test edition is the app the
+        # mapping names, which a branch it does not list joins as well.
+        self.config('app_identities = Dictionary[String, String]({\n"beta": "test",\n"preview": "test"\n})\n'
+                    'catalog_is_one_app = true\n')
+        for branch in ("beta", "preview", "brand-new"):
+            with self.subTest(branch=branch):
+                out, presets, project = self.built(branch)
+                self.assertEqual(out["app_identity"], "test")
+                self.assertIn('package/unique_name="com.example.game.test"', presets)
+                self.assertIn('config/custom_user_dir_name="launcher-demo-test"', project)
+        self.git("checkout", "-q", "--", "export_presets.cfg", "project.godot")
+        self.assertEqual(self.prepare()["app_identity"], "")
+
+    def test_a_mapping_that_names_two_apps_is_refused(self):
+        self.config('app_identities = Dictionary[String, String]({\n"beta": "test",\n"qa": "other"\n})\n'
+                    'catalog_is_one_app = true\n')
+        result = self.run_script("prepare_build.sh", RELEASE_BRANCH="beta")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("names more than one app", result.stderr)
 
     def test_off_each_branch_is_as_before(self):
         self.config("catalog_is_one_app = false\n")

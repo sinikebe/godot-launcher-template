@@ -176,16 +176,26 @@ if start:
         refuse("could not be read as branch names mapped to app names, each a name that could be "
                "a branch's (letters, digits, dot, underscore and hyphen, starting with a letter or digit).")
 
-# catalog_is_one_app = true (#159): every build is the app itself, a test edition's, so a
-# branch build keeps the release build's package id, name and user dir. Godot writes it so,
-# on a line of its own, and only when true; anything else is refused, as above.
+# catalog_is_one_app = true (#159): every branch build is the one app of a test edition: the
+# single name app_identities gives, or with none the app itself, whose package id, name and
+# user dir the release build has. Godot writes it so, on a line of its own, and only when
+# true; anything else is refused, as above.
 one_app = re.findall(r"^[ \t]*catalog_is_one_app[ \t]*=.*$", text, re.M)
 if len(one_app) > 1 or (one_app and not re.fullmatch(r"catalog_is_one_app = (true|false)", one_app[0])):
     print(f"::error::catalog_is_one_app in {config} is not written as Godot writes it, on one line of its "
           "own: save the config from Godot. A wrong identity ships an APK that installs over another "
           "app, or beside its own, so nothing is built.", file=sys.stderr)
     sys.exit(1)
-identity = "" if one_app == ["catalog_is_one_app = true"] else identities.get(branch, branch)
+if one_app == ["catalog_is_one_app = true"]:
+    # The one app every build is: the single name app_identities gives, as a repository that
+    # also ships the production app gives its test edition, or with none, the app itself.
+    names = set(identities.values())
+    if len(names) > 1:
+        refuse("names more than one app, and catalog_is_one_app makes every build one: map every "
+               "branch it names to the same app, or leave it empty.")
+    identity = names.pop() if names else ""
+else:
+    identity = identities.get(branch, branch)
 # The identity first: "" for the app itself, which $(...) keeps as a leading empty line.
 print(identity)
 segment = re.sub(r"[^a-z0-9]+", "_", identity.lower()).strip("_") or "branch"

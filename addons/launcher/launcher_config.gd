@@ -159,11 +159,13 @@ var background_stretch: int = 3
 ## to then replaces this app and keeps its saves, whichever branch it is on, and Return to
 ## default build still goes to build_catalog_default_branch. It wins over app_identities.
 ##
-## ci/prepare_build.sh reads it too, and gives every branch build the app's own package id,
-## name and save directory, as the release build has. So turn it on only in a repository
-## whose every build is that edition. Both read it from a .tres config only. Off, the
-## default, each app is as app_identities makes it. An app built before launcher 2.23.0
-## ignores it.
+## ci/prepare_build.sh reads it too, and gives every branch build that one app's identity:
+## the single name app_identities gives (a repository that also ships the production app
+## names its test edition there), or with none, the app's own package id, name and save
+## directory, as the release build has. The launcher applies it only to an app built so.
+## Both read it from a .tres config only; turning it on or off needs a binary_version bump.
+## Off, the default, each app is as app_identities makes it. An app built before launcher
+## 2.23.0 ignores it.
 @export var catalog_is_one_app: bool = false
 
 ## Each branch in Builds names, on a second line, its newest build and when it was released,
