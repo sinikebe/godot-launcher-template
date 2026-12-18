@@ -158,8 +158,8 @@ var _moved_pack: Array = []
 ## it into the app (#148): "" for the release app. null from an app stamped before launcher
 ## 2.22.0, whose name is then read from the config.
 var _identity_stamp: Variant = null
-## Whether _app_identities() has said that a binary config's field is not read.
-var _warned_identities := false
+## The fields _config_is_text() has said a binary config's value of is not read.
+var _warned_identities := {}
 ## The choice record of the chosen build mounted at launch, or {} when none is. Kept
 ## because a later choice overwrites the record before the restart that mounts it, and
 ## choosing the running build again must be able to put it back.
@@ -479,6 +479,11 @@ func app_build_may_be_refused(branch: String, app_build: int, content: int) -> b
 ## branch to, or the branch's own. Builds of one name are one app: one Android package id,
 ## one save directory, as ci/prepare_build.sh gives them from the same field.
 func app_identity(branch: String) -> String:
+	# Every one of them, with catalog_is_one_app (#159): an app built as it is that app, and one
+	# built otherwise, the production app say, or a branch's own from before, another.
+	var one: Variant = _one_app_name()
+	if one is String:
+		return one
 	if branch == default_branch():
 		return ""
 	var name: Variant = _app_identities().get(branch)
@@ -495,14 +500,38 @@ func _app_identities() -> Dictionary:
 	var identities: Variant = config.get("app_identities") if "app_identities" in config else null
 	if not identities is Dictionary or (identities as Dictionary).is_empty():
 		return {}
+	return identities if _config_is_text("app_identities") else {}
+
+
+## The one app every build in the catalog is, when LauncherConfig.catalog_is_one_app says so
+## (#159): the single name app_identities gives, or "" with none, as ci/prepare_build.sh gives
+## it every branch build. null when the field is off, or not readable as the pipeline reads it
+## (a .res config, or app_identities naming two apps, which the pipeline refuses).
+func _one_app_name() -> Variant:
+	var config := BuildInfo.config
+	if not "catalog_is_one_app" in config or not bool(config.get("catalog_is_one_app")):
+		return null
+	if not _config_is_text("catalog_is_one_app"):
+		return null
+	var names := {}
+	for name: Variant in _app_identities().values():
+		names[str(name)] = true
+	if names.size() > 1:
+		return null
+	return names.keys()[0] if names.size() == 1 else ""
+
+
+## Whether the config is a .tres, the one kind ci/prepare_build.sh reads [param field] from.
+## Otherwise the field, set, is ignored here as it is there, and said so once.
+func _config_is_text(field: String) -> bool:
 	var path := str(ProjectSettings.get_setting(_build_info_constant("CONFIG_PATH_SETTING"),
 			_build_info_constant("DEFAULT_CONFIG_PATH")))
-	if path.get_extension() != "tres":
-		if not _warned_identities:
-			_warned_identities = true
-			push_warning("[Launcher] app_identities is set in %s, which is not a .tres: ci/prepare_build.sh cannot read it there, so every branch is an app of its own. Save the config as a .tres." % path)
-		return {}
-	return identities
+	if path.get_extension() == "tres":
+		return true
+	if not _warned_identities.has(field):
+		_warned_identities[field] = true
+		push_warning("[Launcher] %s is set in %s, which is not a .tres: ci/prepare_build.sh cannot read it there, so it is not used. Save the config as a .tres." % [field, path])
+	return false
 
 
 ## The switch the pending app build is for (#137): {branch, tag, version_name, other_app,
@@ -1659,11 +1688,14 @@ func _leave_for_app_build(defer := false, move_pack: bool = BuildInfo.is_android
 ## Whether the app build being switched to (#137) discards [param staged], this app's staged
 ## update, at its launch, as BuildInfo discards a pack at or below the app build's own content,
 ## which is the switched-to build's (#149), and one staged by another branch's build, as a
-## build of another branch that is this same app finds this app's (#148).
+## build of another branch that is this same app finds this app's (#148). The default branch's
+## app build is stamped "" when its builds are the game's releases, and with its name when they
+## are branch builds, as a test edition's default may be (#159): the branch alone rules the
+## update out only when it matches neither.
 func _switch_discards(staged: Dictionary) -> bool:
 	var branch := str(_app_switch.get("branch", ""))
-	var stamped := "" if branch == default_branch() else branch
-	if str(staged.get("branch", "")) != stamped:
+	var staged_branch := str(staged.get("branch", ""))
+	if staged_branch != branch and not (branch == default_branch() and staged_branch.is_empty()):
 		return true
 	var own: Variant = _app_switch.get("content_version")
 	var version: Variant = staged.get("content_version")
