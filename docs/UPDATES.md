@@ -612,8 +612,10 @@ pull request to `ubuntu-latest`, but that only keeps an unmodified workflow off
 your runner; it is not a security boundary. On a private repository, keep
 *Run workflows from fork pull requests* turned off.
 
-The launcher sync, and the pull request it opens, always run on `ubuntu-latest`:
-they run scripts just pulled from the template, before you have reviewed them.
+The launcher sync, and the checks of the pull request it opens, always run on
+`ubuntu-latest`: the sync handles code just pulled from the template, and its
+checks run that code, once you have approved the pull request but before you
+merge it.
 
 The machine needs Linux on x86_64, bash 4, git, Python 3, curl, unzip and `gh`. The
 workflows install Java, the Android SDK and Godot themselves, and keep Godot in

@@ -6,10 +6,12 @@ name: Sync launcher
 # consuming game publishes a release to players, so deciding a launcher change
 # is safe to ship is the game developer's call. Do not add a merge step here.
 #
-# Two jobs, because the check runs code nobody has reviewed yet: the template's
-# ci/*.sh, its launcher, and the Godot its install script fetches. That job can
-# only read this repository. The job that pushes and opens the pull request runs
-# none of it. Keep it that way; see README.md, "What a sync trusts".
+# Runs nothing the template supplies: only this repository's own copy of
+# ci/sync_launcher.sh, which copies files, then git and gh. The template's
+# ci/*.sh, its launcher and the Godot its install script fetches run first in
+# ci.yml, once you approve the pull request: code nobody has reviewed yet never
+# runs where it could write the Godot cache release.yml restores with your
+# signing key (#100). Keep it that way; see README.md, "What a sync trusts".
 
 on:
   schedule:
@@ -29,102 +31,23 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  GODOT_VERSION: "4.7"
-  GODOT_RELEASE: stable
   LAUNCHER_TEMPLATE_REPO: sinikebe/godot-launcher-template
   # A branch or a tag. Set the LAUNCHER_TEMPLATE_REF repository variable to a
   # tag to stay on it until you change the variable, with no edit here.
   LAUNCHER_TEMPLATE_REF: ${{ inputs.ref || vars.LAUNCHER_TEMPLATE_REF || 'main' }}
-  # Where release.yml publishes, so the build stamp below checks the same thing.
-  RELEASE_REPO: ${{ vars.RELEASE_REPO || github.repository }}
 
 jobs:
-  check:
-    name: Sync and check
-    # Always GitHub's machine, never one of your own: this job runs the scripts
-    # it has just pulled from the template before anyone has reviewed them.
+  pull-request:
+    name: Sync and open pull request
     runs-on: ubuntu-latest
     # Skip inside the template itself, which would otherwise sync from its own
     # HEAD and open a pull request against itself. Change this alongside
     # LAUNCHER_TEMPLATE_REPO if you maintain your own fork of the template.
     if: github.repository != 'sinikebe/godot-launcher-template'
-    # Read-only, so a hostile template commit cannot push, publish or open
-    # anything from here. Never give this job a write scope or a secret.
-    permissions:
-      contents: read
-    outputs:
-      changed: ${{ steps.diff.outputs.changed }}
-      commit: ${{ steps.sync.outputs.commit }}
-
-    steps:
-      - name: Check out
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          # Nothing here pushes, and a token left in .git/config is readable by
-          # every step after this one.
-          persist-credentials: false
-
-      - name: Sync launcher
-        id: sync
-        # From a copy: the sync overwrites ci/sync_launcher.sh while it runs.
-        run: |
-          cp ci/sync_launcher.sh "${RUNNER_TEMP}/sync_launcher.sh"
-          bash "${RUNNER_TEMP}/sync_launcher.sh"
-
-      - name: Anything to do?
-        id: diff
-        run: |
-          if [[ -n "$(git status --porcelain)" ]]; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "Launcher already up to date."
-          fi
-
-      - name: Restore cached Godot
-        if: steps.diff.outputs.changed == 'true'
-        # Restore only. A cache saved at the end of this job would hold whatever
-        # the template's install script left in ~/godot, under the key that
-        # release.yml restores and runs with your signing key.
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            ~/godot
-            ~/.local/share/godot/export_templates
-          key: godot-${{ env.GODOT_VERSION }}-${{ env.GODOT_RELEASE }}-linux-verified-v1
-
-      - name: Install Godot
-        if: steps.diff.outputs.changed == 'true'
-        run: bash ci/install_godot.sh
-
-      - name: Check the project still loads
-        # A pull request opened by GITHUB_TOKEN does not trigger other workflows,
-        # so the PR would otherwise arrive with no checks at all. Import and boot
-        # the project here instead: that catches the realistic breakage, a
-        # launcher change the game's config or autoloads no longer satisfy.
-        # What it stamps or builds stays on this machine: the pull request is
-        # made from a fresh checkout in the job below.
-        if: steps.diff.outputs.changed == 'true'
-        run: |
-          bash ci/collect_changes.sh || true
-          bash ci/prepare_build.sh
-          ~/godot/godot --headless --path . --import
-          # A scratch HOME, as in ci.yml's boot check, so user:// starts empty.
-          scratch="$(mktemp -d)"
-          trap 'rm -rf "$scratch"' EXIT
-          HOME="$scratch" XDG_DATA_HOME="$scratch/data" XDG_CONFIG_HOME="$scratch/config" XDG_CACHE_HOME="$scratch/cache" \
-            ~/godot/godot --headless --path . --quit-after 120
-
-  pull-request:
-    name: Open pull request
-    needs: check
-    if: needs.check.outputs.changed == 'true'
-    runs-on: ubuntu-latest
-    # The only job that can write, and it runs nothing the template supplies:
-    # this repository's own ci/sync_launcher.sh, which only copies files, then
-    # git and gh. Never add a step here that runs ci/*.sh after the sync, the
-    # project, or Godot. That belongs in the check job above.
+    # It can write, so it runs nothing the template supplies: this repository's
+    # own ci/sync_launcher.sh, which only copies files, then git and gh. Never add
+    # a step here that runs ci/*.sh after the sync, the project, or Godot. They run
+    # in ci.yml, once the pull request is approved.
     permissions:
       contents: write
       pull-requests: write
@@ -135,24 +58,18 @@ jobs:
 
       - name: Sync launcher
         id: sync
-        # The same script the check job ran, from the same commit of this
-        # repository, so it copies the same files.
+        # From a copy: the sync overwrites ci/sync_launcher.sh while it runs.
         run: |
           cp ci/sync_launcher.sh "${RUNNER_TEMP}/sync_launcher.sh"
           bash "${RUNNER_TEMP}/sync_launcher.sh"
 
-      - name: Is this what was checked?
+      - name: Anything to do?
         id: checked
-        env:
-          CHECKED: ${{ needs.check.outputs.commit }}
-          SYNCED: ${{ steps.sync.outputs.commit }}
         run: |
-          if [[ -z "$SYNCED" || "$SYNCED" != "$CHECKED" ]]; then
-            echo "::warning::The template moved from ${CHECKED:0:8} to ${SYNCED:0:8} after the check, so no pull request was opened. The next run checks the new commit."
-          elif [[ -z "$(git status --porcelain)" ]]; then
-            echo "Nothing left to change: the launcher was brought up to date after the check."
-          else
+          if [[ -n "$(git status --porcelain)" ]]; then
             echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Launcher already up to date."
           fi
 
       - name: Open pull request
@@ -207,9 +124,9 @@ jobs:
 
           > $SUBJECT
 
-          Before this pull request was opened, a separate job with read-only access synced the same commit and imported and booted the project headless.
+          None of it has run yet. **Review it, then approve this pull request:** the approval starts the checks (\`ci.yml\`), which export the game as a release would. Approve again after a sync run updates it.
 
-          **Review before merging** -- merging publishes a release to players."
+          **Merge once they pass** -- merging publishes a release to players."
 
           # Two categories, reported separately. A workflow that is new upstream
           # and absent here cannot be noticed any other way -- there is no local

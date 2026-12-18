@@ -14,9 +14,15 @@ name: CI
 # runs the workflow file from the pull request, so it can name your runner's
 # label itself. Never register a self-hosted runner on a public repository. See
 # docs/UPDATES.md, "Running the workflows on your own machine".
+#
+# The launcher sync's pull request is opened with GITHUB_TOKEN, which starts no
+# workflow, and its code is nobody's until reviewed (#100): approving it runs this,
+# in the pull request's own cache, which release.yml never restores.
 
 on:
   pull_request:
+  pull_request_review:
+    types: [submitted]
   workflow_dispatch:
 
 permissions:
@@ -40,8 +46,15 @@ env:
 jobs:
   build:
     name: Export check
+    # A review starts it only as the approval of the launcher sync's pull request;
+    # every other pull request ran it as it was opened and pushed to.
+    if: >-
+      github.event_name != 'pull_request_review' ||
+      (github.event.review.state == 'approved' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'launcher-sync')
     # `a && b || c`: an unset CI_RUNNER is empty, which is false, and falls through.
-    runs-on: ${{ github.event.repository.private && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref != 'launcher-sync')) && vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.repository.private && (!github.event.pull_request || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref != 'launcher-sync')) && vars.CI_RUNNER || 'ubuntu-latest' }}
 
     steps:
       - name: Check out

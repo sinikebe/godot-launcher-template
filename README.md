@@ -805,8 +805,9 @@ template and fills the placeholders afterwards.
 ## Keeping games up to date with the template
 
 `.github/workflows/sync-launcher.yml` runs daily in each game, pulls
-`addons/launcher/` and `ci/` from this repo, imports and boots the project to
-prove it still loads, and opens a pull request if anything changed.
+`addons/launcher/` and `ci/` from this repo, and opens a pull request if
+anything changed. It runs none of that code: **approving the pull request**
+starts your CI on it, which exports the game as a release would.
 
 **It opens a pull request and stops there. It never merges.** Merging `main` in
 a consuming game publishes a release to players, so deciding that a launcher
@@ -814,7 +815,8 @@ change is safe to ship is the game developer's call, not the robot's. The
 workflow contains no merge step, and nothing in this template asks you to turn
 on auto-merge.
 
-Review the diff, then merge it yourself.
+Review the diff, approve the pull request, wait for its checks, then merge it
+yourself. Approve again after a sync run updates it.
 
 The synced revision is recorded in `addons/launcher/.launcher-sync.json`.
 
@@ -828,21 +830,26 @@ run, and copying it across drops your branch, so put the edit back after
 copying.
 
 > A pull request opened with `GITHUB_TOKEN` does not trigger other workflows, so
-> the sync runs the import-and-boot check itself before opening the PR. To
-> run your full CI on it as well, close the pull request and reopen it, and
-> again after each sync run that updates it. A personal access token also
-> works, but only by editing `sync-launcher.yml`, which the sync then reports
-> as changed upstream on every run.
+> nothing runs on the sync's pull request until you act on it: your approval
+> starts `ci.yml`, and so does closing and reopening it. That is deliberate
+> (#100): the template's code runs only once someone has looked at it.
+>
+> A game whose workflows predate #100 has the older `sync-launcher.yml`, which
+> imports and boots the synced project before opening the pull request, and the
+> older `ci.yml`, which an approval does not start. The sync's pull request lists
+> both as changed upstream: copy them across by hand to stop the template's code
+> running before you review it.
 
 ### What a sync trusts
 
-Syncing runs this repository's code in your game. Before you have reviewed
-anything, the sync's check job runs the new `ci/` scripts, the Godot they
-install and the launcher itself. That job can read your repository, a private
-game's source included, but it holds none of your secrets and cannot push,
-publish or open anything. The job that opens the pull request runs none of that code. Once you
-merge, the same code runs in your releases with your signing key and
-`RELEASE_TOKEN`, and the launcher runs on every player's device.
+Syncing brings this repository's code into your game. The sync itself runs
+none of it: it copies the files with your own copy of `ci/sync_launcher.sh` and
+opens the pull request. The new `ci/` scripts, the Godot they install and the
+launcher first run when you approve that pull request, in its CI run, which can
+read your repository but holds none of your secrets, and whose cache your
+releases never restore (#100). Once you merge, the same code runs in your
+releases with your signing key and `RELEASE_TOKEN`, and the launcher runs on
+every player's device.
 
 So hold the template to the bar you set for any dependency:
 
