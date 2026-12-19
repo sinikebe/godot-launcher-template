@@ -1,15 +1,20 @@
-"""The ci/ scripts cannot be made to load a module planted beside them (#74).
+"""No Python of the template's can be made to load a module planted where it looks (#74).
 
-Run as python3 ci/<script>.py, Python searches ci/ before the standard library, and a
-compiled .pyc is importable with no source beside it, so a ci/argparse.pyc committed by
-a merge, which a diff shows only as a binary file, would run in place of argparse: in
-release.yml, with the signing key in reach, and in every game the sync copies ci/ into.
-Each script drops its own directory from the import path before importing anything
-else, the workflows run them with python3 -I as well, and nothing compiled is committed.
+Run as python3 ci/<script>.py, Python searches ci/ before the standard library; run as
+python3 -c or python3 - from a script, it searches the current directory, the
+repository root. A compiled .pyc, or a native .so, imports with no source beside it, so
+one committed there by a merge, which a diff shows only as a binary file, would run in
+place of argparse or json: in release.yml, with the signing key in reach, and in every
+game the sync copies ci/ into. Each ci/*.py drops its own directory from the import path
+before importing anything else; every python3 in ci/*.sh and the workflows runs with -I;
+and the template's CI rejects a committed compiled module in a shell step, before any
+Python runs, as a check made in Python could be fooled by one. These tests check all of
+that, and the same rule, from Python, wherever the workflow step is missing.
 """
 
 import ast
 import json
+import re
 import pathlib
 import py_compile
 import subprocess
@@ -22,9 +27,13 @@ ROOT = CI_DIR.parent
 SCRIPTS = sorted(CI_DIR.glob("*.py"))
 MARKER = "PLANTED MODULE RAN"
 # What the scripts import once they run, and __future__, which a script's
-# `from __future__ import` would have looked up first.
-PLANTED = ("__future__", "argparse", "datetime", "hashlib", "json", "pathlib", "re", "runpy",
-           "shutil", "stat", "subprocess", "urllib", "zipfile")
+# `from __future__ import` would have looked up first. Not os, sys, stat or runpy,
+# which are built in or frozen, so a planted one would prove nothing.
+PLANTED = ("__future__", "argparse", "datetime", "hashlib", "json", "pathlib", "re",
+           "shutil", "subprocess", "urllib", "zipfile")
+# A compiled module where Python looks: a .pyc or .pyo anywhere, a __pycache__, and a
+# native module in the repository root, ci/ or ci/tests/, as ci.yml's own step rejects.
+COMPILED = re.compile(r"\.py[co]$|(^|/)__pycache__/|^(ci/(tests/)?)?[^/]+\.(so|pyd)$")
 
 
 class CompiledFiles(unittest.TestCase):
@@ -34,8 +43,15 @@ class CompiledFiles(unittest.TestCase):
                                    check=True).stdout.splitlines()
         except (OSError, subprocess.CalledProcessError):
             self.skipTest("not a git checkout")
-        compiled = [f for f in files if f.endswith((".pyc", ".pyo")) or "__pycache__/" in f]
+        compiled = [f for f in files if COMPILED.search(f)]
         self.assertEqual(compiled, [], "a compiled module can stand in for one the scripts import")
+
+    def test_the_rule_catches_what_it_should_and_spares_a_games_libraries(self):
+        for path in ("ci/argparse.pyc", "json.pyc", "ci/__pycache__/x.cpython-312.pyc", "a/b/c.pyo",
+                     "json.so", "ci/json.so", "ci/tests/json.pyd"):
+            self.assertTrue(COMPILED.search(path), path)
+        for path in ("bin/libgame.so", "addons/ext/bin/linux/libext.so", "ci/make_manifest.py", "x.py"):
+            self.assertFalse(COMPILED.search(path), path)
 
 
 class ScriptsGuardTheirImports(unittest.TestCase):
@@ -76,6 +92,23 @@ class ScriptsGuardTheirImports(unittest.TestCase):
                     self.assertNotIn(MARKER, run.stdout + run.stderr)
 
 
+def python_calls(path):
+    """The lines of [path] that mention python3, comments left out: every one is a call,
+    and one that only names it, in a message say, is better put another way."""
+    return [line.strip() for line in path.read_text(encoding="utf-8").splitlines()
+            if re.search(r"\bpython3\b", line) and not line.strip().startswith("#")]
+
+
+class ScriptsRunPythonIsolated(unittest.TestCase):
+    def test_every_python3_in_the_shell_scripts_runs_isolated(self):
+        # python3 -c and python3 - search the current directory, the repository root.
+        calls = [(path.name, line) for path in sorted(CI_DIR.glob("*.sh")) for line in python_calls(path)]
+        self.assertTrue(calls)
+        for name, line in calls:
+            with self.subTest(script=name, line=line):
+                self.assertRegex(line, r"\bpython3 -I\b")
+
+
 class WorkflowsRunThemIsolated(unittest.TestCase):
     def setUp(self):
         version = ROOT / "version.json"
@@ -86,17 +119,20 @@ class WorkflowsRunThemIsolated(unittest.TestCase):
         if not is_template:
             # Workflows are not synced: a game's copies may predate this.
             self.skipTest("checks the template's own workflows")
+        self.workflows = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
 
-    def test_every_ci_script_runs_with_python_isolated(self):
-        runs = []
-        for workflow in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
-            text = workflow.read_text(encoding="utf-8")
-            runs += [(workflow.name, line.strip()) for line in text.splitlines()
-                     if "ci/" in line and ".py" in line and "python3" in line and not line.strip().startswith("#")]
-        self.assertTrue(runs)
-        for name, line in runs:
+    def test_every_python3_in_the_workflows_runs_isolated(self):
+        calls = [(path.name, line) for path in self.workflows for line in python_calls(path)]
+        self.assertTrue(calls)
+        for name, line in calls:
             with self.subTest(workflow=name, line=line):
-                self.assertRegex(line, r"python3 -I ci/\w+\.py")
+                self.assertRegex(line, r"\bpython3 -I\b")
+
+    def test_ci_rejects_a_compiled_module_before_any_python_runs(self):
+        ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        step = ci.index("- name: Nothing compiled is committed")
+        self.assertLess(step, ci.index("python3"))
+        self.assertIn(COMPILED.pattern.replace("\\.", "\\."), ci[step:ci.index("- name:", step + 1)])
 
 
 if __name__ == "__main__":

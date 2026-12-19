@@ -55,6 +55,18 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Nothing compiled is committed
+        # Before any Python runs: a compiled module committed where Python looks first
+        # (the repository root, ci/, ci/tests/) would stand in for one the scripts or
+        # the tests import, and a check made in Python could be fooled by it (#74). A
+        # diff shows one only as a binary file. Native .so and .pyd modules count only
+        # there, so a game's own libraries elsewhere, a GDExtension's, are left alone.
+        run: |
+          if git ls-files | grep -E '\.py[co]$|(^|/)__pycache__/|^(ci/(tests/)?)?[^/]+\.(so|pyd)$'; then
+            echo "::error::A compiled Python module is committed; remove it (see #74)."
+            exit 1
+          fi
+
       - name: Check the translation template is current
         # The .pot is committed because Godot 4.7 cannot generate one headlessly,
         # so nothing would otherwise notice a tr() added without regenerating it --
@@ -66,7 +78,7 @@ jobs:
         # ci/make_manifest.py builds what every player's app reads, and nothing
         # else here runs it before a release does. Standard library only, so no
         # install step; see ci/tests/.
-        run: python3 -B -m unittest discover -s ci/tests -v
+        run: python3 -I -B -m unittest discover -s ci/tests -v
 
       - name: Check launcher code still runs on older binaries
         # A content pack carries this launcher to every binary the game ever

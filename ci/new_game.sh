@@ -128,7 +128,7 @@ fi
 # file it cannot parse -- leaves it in place, and running the same command
 # again starts over from the starter files and finishes the job. Removed any
 # earlier, a re-run found nothing to do and left the example package id behind.
-python3 - "$GAME_NAME" "$PACKAGE_ID" "$REPO" <<'PY'
+python3 -I - "$GAME_NAME" "$PACKAGE_ID" "$REPO" <<'PY'
 import json
 import pathlib
 import re

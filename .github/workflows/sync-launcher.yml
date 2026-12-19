@@ -84,7 +84,7 @@ jobs:
               && [[ -n "$OPEN" ]] && git fetch --quiet origin launcher-sync 2>/dev/null \
               && [[ "$(git rev-parse FETCH_HEAD)" == "$OPEN" ]] \
               && [[ "$(git show FETCH_HEAD:addons/launcher/.launcher-sync.json 2>/dev/null \
-                | python3 -c 'import json, sys; print(json.load(sys.stdin).get("commit", ""))' 2>/dev/null)" == "$COMMIT" ]]; then
+                | python3 -I -c 'import json, sys; print(json.load(sys.stdin).get("commit", ""))' 2>/dev/null)" == "$COMMIT" ]]; then
             echo "The sync's open pull request already brings ${COMMIT:0:8}; left as it is."
           else
             echo "ok=true" >> "$GITHUB_OUTPUT"

@@ -36,8 +36,8 @@ import sys
 # Not this script's own directory on the import path. Run as python3 ci/<script>.py,
 # Python searches ci/ before the standard library, so a compiled module committed
 # there, which a diff shows only as a binary file, would stand in for argparse or
-# json, in the release job too (#74). os and sys are the interpreter's own, loaded
-# before this runs; the annotations below are strings, so that no
+# json, in the release job too (#74). sys is built in and os is frozen, so importing
+# them reads nothing from ci/; the annotations below are strings, so that no
 # `from __future__ import` is needed first, which would itself be looked up in ci/.
 if __name__ == "__main__":
     _HERE = os.path.dirname(os.path.realpath(__file__))
