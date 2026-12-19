@@ -42,8 +42,9 @@ class CompiledFiles(unittest.TestCase):
     def test_nothing_compiled_is_committed(self):
         try:
             # NUL-separated: git quotes an unusual name otherwise, which no pattern matches.
+            # A name that is not valid UTF-8 is kept, to be reported rather than fail to decode.
             files = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True,
-                                   check=True).stdout.split("\0")
+                                   errors="surrogateescape", check=True).stdout.split("\0")
         except (OSError, subprocess.CalledProcessError):
             self.skipTest("not a git checkout")
         compiled = [f for f in files if COMPILED.search(f)]
@@ -53,7 +54,7 @@ class CompiledFiles(unittest.TestCase):
         for path in ("ci/argparse.pyc", "json.pyc", "ci/__pycache__/x.cpython-312.pyc", "a/b/c.pyo",
                      "json.so", "ci/json.so", "ci/tests/json.pyd", "ci/tests/json/__init__.so",
                      "json/__init__.cpython-312-x86_64-linux-gnu.so", "ci/tests/urllib/parse.so",
-                     "dé/x.pyc", "nl\nx.pyc"):
+                     "dé/x.pyc", "nl\nx.pyc", b"\xff/__init__.so".decode("utf-8", "surrogateescape")):
             self.assertTrue(COMPILED.search(path), path)
         for path in ("bin/libgame.so", "addons/ext/bin/linux/libext.so",
                      "addons/x/bin/libx.linux.template_release.x86_64.so", "ci/make_manifest.py", "x.py"):
@@ -146,7 +147,10 @@ class WorkflowsRunThemIsolated(unittest.TestCase):
         self.assertLess(step, ci.index("python3"))
         body = ci[step:ci.index("- name:", step + 1)]
         self.assertIn(COMPILED.pattern, body)
-        self.assertIn("git ls-files -z | grep -zE", body)
+        # Bytes, not characters, and from a file, so a failed listing fails the step.
+        self.assertIn('git ls-files -z > "$RUNNER_TEMP/tracked"', body)
+        self.assertIn("LC_ALL=C grep -zaE", body)
+        self.assertIn('"$RUNNER_TEMP/tracked" | tr', body)
 
 
 if __name__ == "__main__":

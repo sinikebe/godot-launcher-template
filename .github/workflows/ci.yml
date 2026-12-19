@@ -62,9 +62,12 @@ jobs:
         # diff shows one only as a binary file. A native .so or .pyd counts in the root,
         # anywhere in ci/, which holds none, and as a package's __init__ anywhere, so a
         # game's own libraries, a GDExtension's, are left alone. NUL-separated, as git
-        # quotes an unusual name otherwise and no pattern would match it.
+        # quotes an unusual name otherwise and no pattern would match it. Compared as
+        # bytes, as grep drops a line that is not valid UTF-8 in a UTF-8 locale, and from
+        # a file, so that a failed listing fails the step rather than reading as clean.
         run: |
-          if git ls-files -z | grep -zE '\.py[co]$|(^|/)__pycache__/|^ci/.*\.(so|pyd)$|^[^/]+\.(so|pyd)$|(^|/)__init__(\.[^/]*)?\.(so|pyd)$' | tr '\0' '\n' | grep .; then
+          git ls-files -z > "$RUNNER_TEMP/tracked"
+          if LC_ALL=C grep -zaE '\.py[co]$|(^|/)__pycache__/|^ci/.*\.(so|pyd)$|^[^/]+\.(so|pyd)$|(^|/)__init__(\.[^/]*)?\.(so|pyd)$' "$RUNNER_TEMP/tracked" | tr '\0' '\n' | LC_ALL=C grep -a .; then
             echo "::error::A compiled Python module is committed; remove it (see #74)."
             exit 1
           fi
