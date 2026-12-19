@@ -60,7 +60,7 @@ jobs:
         # so nothing would otherwise notice a tr() added without regenerating it --
         # and a string missing from the template is a string no translator ever
         # sees. Regenerate and diff rather than trust.
-        run: python3 ci/make_pot.py --check
+        run: python3 -I ci/make_pot.py --check
 
       - name: Run the unit tests
         # ci/make_manifest.py builds what every player's app reads, and nothing
@@ -74,7 +74,7 @@ jobs:
         # A direct read of a member an older one lacks breaks it at runtime, in
         # #70's case the updater itself, beyond repair from inside the app. Reads
         # the whole history, which is why the checkout above is fetch-depth: 0.
-        run: python3 ci/check_binary_skew.py
+        run: python3 -I ci/check_binary_skew.py
 
       - name: Set up Java
         uses: actions/setup-java@v6

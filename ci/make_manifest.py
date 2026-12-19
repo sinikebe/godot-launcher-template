@@ -38,15 +38,24 @@ and differ on every release sets that repository variable, and raises
 binary_version itself whenever installed apps need the new ones.
 """
 
-from __future__ import annotations
+import os
+import sys
+
+# Not this script's own directory on the import path. Run as python3 ci/<script>.py,
+# Python searches ci/ before the standard library, so a compiled module committed
+# there, which a diff shows only as a binary file, would stand in for argparse or
+# json, in the release job too (#74). os and sys are the interpreter's own, loaded
+# before this runs; the annotations below are strings, so that no
+# `from __future__ import` is needed first, which would itself be looked up in ci/.
+if __name__ == "__main__":
+    _HERE = os.path.dirname(os.path.realpath(__file__))
+    sys.path[:] = [p for p in sys.path if os.path.realpath(p or os.curdir) != _HERE]
 
 import argparse
 import datetime
 import hashlib
 import json
-import os
 import pathlib
-import sys
 import urllib.parse
 import zipfile
 
@@ -65,19 +74,19 @@ MAX_CHANGELOG_ENTRIES = 20
 MAX_CHANGES_PER_ENTRY = 20
 
 
-def sha256_of_stream(handle) -> str:
+def sha256_of_stream(handle) -> "str":
     digest = hashlib.sha256()
     for chunk in iter(lambda: handle.read(1024 * 1024), b""):
         digest.update(chunk)
     return digest.hexdigest()
 
 
-def sha256_of(path: pathlib.Path) -> str:
+def sha256_of(path: "pathlib.Path") -> "str":
     with path.open("rb") as handle:
         return sha256_of_stream(handle)
 
 
-def parse_artifact(raw: str) -> tuple[str, str, pathlib.Path]:
+def parse_artifact(raw: "str") -> "tuple[str, str, pathlib.Path]":
     """Parse a ``kind:platform:path`` triple, e.g. ``binary:android:build/x.apk``."""
     try:
         kind, platform, path = raw.split(":", 2)
@@ -91,7 +100,7 @@ def parse_artifact(raw: str) -> tuple[str, str, pathlib.Path]:
     return kind, platform, resolved
 
 
-def unsafe_reason(path: str) -> str:
+def unsafe_reason(path: "str") -> "str":
     """Why [path] cannot be installed beside an executable, or "" when it can.
 
     Kept in step with package_app_build.py and the launcher's update_service.gd,
@@ -111,7 +120,7 @@ def unsafe_reason(path: str) -> str:
     return ""
 
 
-def describe_package(entry: dict, platform: str, path: pathlib.Path, base_url: str) -> None:
+def describe_package(entry: "dict", platform: "str", path: "pathlib.Path", base_url: "str") -> "None":
     """Adds "package" and "files" to a desktop binary [entry], from the zip
     package_app_build.py left beside its executable at [path], if there is one."""
     zip_path = path.with_name(f"{path.stem}-{platform}.zip")
@@ -126,7 +135,7 @@ def describe_package(entry: dict, platform: str, path: pathlib.Path, base_url: s
     }
     files = []
     found_executable = False
-    seen: set[str] = set()
+    seen: "set[str]" = set()
     with zipfile.ZipFile(zip_path) as archive:
         for info in archive.infolist():
             if info.is_dir():
@@ -152,7 +161,7 @@ def describe_package(entry: dict, platform: str, path: pathlib.Path, base_url: s
     entry["files"] = sorted(files, key=lambda item: item["path"])
 
 
-def check_files_kept(artifacts: dict, previous: object, binary_version: int) -> None:
+def check_files_kept(artifacts: "dict", previous: "object", binary_version: "int") -> "None":
     """Stops a release that changes the files beside an executable without a new
     binary_version: installed apps get those files only with a new app build."""
     if not isinstance(previous, dict) or previous.get("binary_version") != binary_version:
@@ -201,7 +210,7 @@ def check_files_kept(artifacts: dict, previous: object, binary_version: int) -> 
         )
 
 
-def load_json(path: pathlib.Path | None) -> object:
+def load_json(path: "pathlib.Path | None") -> "object":
     """Best-effort read; a missing or unreadable file is simply 'nothing yet'."""
     if path is None or not path.is_file():
         return None
@@ -212,7 +221,7 @@ def load_json(path: pathlib.Path | None) -> object:
         return None
 
 
-def build_changelog(args, released_at: str) -> list[dict]:
+def build_changelog(args, released_at: "str") -> "list[dict]":
     """This release's entry, prepended to the history the last one carried.
 
     A player several releases behind should see everything since their build,
@@ -233,7 +242,7 @@ def build_changelog(args, released_at: str) -> list[dict]:
     }
 
     previous = load_json(args.previous_manifest)
-    history: list[dict] = []
+    history: "list[dict]" = []
     if isinstance(previous, dict) and isinstance(previous.get("changelog"), list):
         history = [
             item
@@ -246,7 +255,7 @@ def build_changelog(args, released_at: str) -> list[dict]:
     return [entry] + history[: MAX_CHANGELOG_ENTRIES - 1]
 
 
-def main() -> int:
+def main() -> "int":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", required=True, help="owner/name on GitHub")
     parser.add_argument("--version-name", required=True)
@@ -280,7 +289,7 @@ def main() -> int:
         f"https://github.com/{args.repo}/releases/download/"
         f"{urllib.parse.quote(args.tag, safe='')}"
     )
-    artifacts: dict[str, dict[str, dict]] = {kind: {} for kind in VALID_KINDS}
+    artifacts: "dict[str, dict[str, dict]]" = {kind: {} for kind in VALID_KINDS}
 
     for raw in args.artifact:
         kind, platform, path = parse_artifact(raw)

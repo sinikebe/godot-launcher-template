@@ -27,11 +27,21 @@ Output is byte-stable: no timestamps, entries sorted, so CI can regenerate and
 diff to prove the committed file is current.
 """
 
-from __future__ import annotations
+import os
+import sys
+
+# Not this script's own directory on the import path. Run as python3 ci/<script>.py,
+# Python searches ci/ before the standard library, so a compiled module committed
+# there, which a diff shows only as a binary file, would stand in for argparse or
+# json, in the release job too (#74). os and sys are the interpreter's own, loaded
+# before this runs; the annotations below are strings, so that no
+# `from __future__ import` is needed first, which would itself be looked up in ci/.
+if __name__ == "__main__":
+    _HERE = os.path.dirname(os.path.realpath(__file__))
+    sys.path[:] = [p for p in sys.path if os.path.realpath(p or os.curdir) != _HERE]
 
 import pathlib
 import re
-import sys
 
 SOURCE_DIR = pathlib.Path("addons/launcher")
 OUT = SOURCE_DIR / "launcher.pot"
@@ -79,14 +89,14 @@ msgstr ""
 '''
 
 
-def mask(text: str) -> tuple[str, list[str]]:
+def mask(text: "str") -> "tuple[str, list[str]]":
     """Blank comments and swap each string literal for a \\x00N\\x00 placeholder.
 
     Newlines are preserved so positions in the masked text still give the right
     line numbers.
     """
-    literals: list[str] = []
-    out: list[str] = []
+    literals: "list[str]" = []
+    out: "list[str]" = []
     i, n = 0, len(text)
     while i < n:
         ch = text[i]
@@ -105,7 +115,7 @@ def mask(text: str) -> tuple[str, list[str]]:
             else:
                 quote = ch
                 i += 1
-                buf: list[str] = []
+                buf: "list[str]" = []
                 while i < n:
                     if text[i] == "\\":
                         buf.append(text[i : i + 2])
@@ -127,16 +137,16 @@ def mask(text: str) -> tuple[str, list[str]]:
     return "".join(out), literals
 
 
-def line_of(masked: str, pos: int) -> int:
+def line_of(masked: "str", pos: "int") -> "int":
     return masked.count("\n", 0, pos) + 1
 
 
-def collect() -> dict[tuple[str, str | None], dict]:
-    entries: dict[tuple[str, str | None], dict] = {}
-    problems: list[str] = []
+def collect() -> "dict[tuple[str, str | None], dict]":
+    entries: "dict[tuple[str, str | None], dict]" = {}
+    problems: "list[str]" = []
     for path in sorted(SOURCE_DIR.rglob("*.gd")):
         masked, literals = mask(path.read_text(encoding="utf-8"))
-        found: set[int] = set()
+        found: "set[int]" = set()
         for match in TR_N.finditer(masked):
             single, plural = literals[int(match.group(1))], literals[int(match.group(2))]
             entry = entries.setdefault((single, None), {"plural": None, "where": []})
@@ -179,7 +189,7 @@ def collect() -> dict[tuple[str, str | None], dict]:
     return entries
 
 
-def render(entries: dict[tuple[str, str | None], dict]) -> str:
+def render(entries: "dict[tuple[str, str | None], dict]") -> "str":
     out = [HEADER]
     for msgid, context in sorted(entries, key=lambda k: (k[0], k[1] or "")):
         entry = entries[(msgid, context)]
@@ -205,7 +215,7 @@ def render(entries: dict[tuple[str, str | None], dict]) -> str:
     return "\n".join(out) + "\n"
 
 
-def main() -> int:
+def main() -> "int":
     if not SOURCE_DIR.is_dir():
         sys.exit(f"run from the repository root: {SOURCE_DIR} not found")
     entries = collect()

@@ -38,13 +38,23 @@ It needs the full history -- a check against one version proves nothing -- so
 it refuses to run on a shallow clone rather than pass it.
 """
 
-from __future__ import annotations
+import os
+import sys
+
+# Not this script's own directory on the import path. Run as python3 ci/<script>.py,
+# Python searches ci/ before the standard library, so a compiled module committed
+# there, which a diff shows only as a binary file, would stand in for argparse or
+# json, in the release job too (#74). os and sys are the interpreter's own, loaded
+# before this runs; the annotations below are strings, so that no
+# `from __future__ import` is needed first, which would itself be looked up in ci/.
+if __name__ == "__main__":
+    _HERE = os.path.dirname(os.path.realpath(__file__))
+    sys.path[:] = [p for p in sys.path if os.path.realpath(p or os.curdir) != _HERE]
 
 import pathlib
 import re
 import runpy
 import subprocess
-import sys
 
 # make_pot.py's tokeniser, run from its source file rather than imported. An
 # import would load a compiled ci/__pycache__/make_pot.*.pyc in its place if one
@@ -79,11 +89,11 @@ TOP_MEMBER = re.compile(
 FUNC_PARAMS = re.compile(r"^(?:static\s+)?func\s+(\w+)\s*\(", re.M)
 
 
-def git(*args: str) -> str:
+def git(*args: "str") -> "str":
     return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout
 
 
-def split_args(masked: str, open_paren: int) -> tuple[list[str], int]:
+def split_args(masked: "str", open_paren: "int") -> "tuple[list[str], int]":
     """Top-level comma-separated pieces between the paren at open_paren and its match."""
     depth, start, pieces = 0, open_paren + 1, []
     for i in range(open_paren, len(masked)):
@@ -106,10 +116,10 @@ def split_args(masked: str, open_paren: int) -> tuple[list[str], int]:
 class Api:
     """One version of a binary-side script: its members and its functions' arities."""
 
-    def __init__(self, source: str):
+    def __init__(self, source: "str"):
         masked, _ = mask(source)
         self.members = {m.group(2) for m in TOP_MEMBER.finditer(masked)}
-        self.arity: dict[str, tuple[int, int]] = {}
+        self.arity: "dict[str, tuple[int, int]]" = {}
         for match in FUNC_PARAMS.finditer(masked):
             params, _ = split_args(masked, match.end() - 1)
             params = [p for p in params if p]
@@ -117,9 +127,9 @@ class Api:
             self.arity[match.group(1)] = (len(params) - optional, len(params))
 
 
-def history(path: str) -> list[tuple[str, Api]]:
+def history(path: "str") -> "list[tuple[str, Api]]":
     """Every version of path reachable from HEAD, plus the working tree's."""
-    versions: list[tuple[str, Api]] = []
+    versions: "list[tuple[str, Api]]" = []
     for commit in git("log", "--format=%H", "HEAD", "--", path).split():
         try:
             versions.append((commit[:8], Api(git("show", f"{commit}:{path}"))))
@@ -130,7 +140,7 @@ def history(path: str) -> list[tuple[str, Api]]:
     return versions
 
 
-def pack_side_files() -> list[pathlib.Path]:
+def pack_side_files() -> "list[pathlib.Path]":
     pinned = {pathlib.Path(p) for p in PINNED.values()}
     files = sorted(p for p in SOURCE_DIR.rglob("*.gd") if p not in pinned)
     if GAME_HOOKS.exists():
@@ -146,7 +156,7 @@ def pack_side_files() -> list[pathlib.Path]:
     return files
 
 
-def accesses(masked: str, literals: list[str]) -> list[tuple[str, str, int, int | None]]:
+def accesses(masked: "str", literals: "list[str]") -> "list[tuple[str, str, int, int | None]]":
     """(pinned name, member, position, argument count or None) for each direct access."""
     aliases = {"BuildInfo": "BuildInfo", "BuildInfo.config": "LauncherConfig",
                "LauncherConfig": "LauncherConfig"}
@@ -180,7 +190,7 @@ def accesses(masked: str, literals: list[str]) -> list[tuple[str, str, int, int 
     return found
 
 
-def main() -> int:
+def main() -> "int":
     if not SOURCE_DIR.is_dir():
         sys.exit(f"run from the repository root: {SOURCE_DIR} not found")
     if git("rev-parse", "--is-shallow-repository").strip() == "true":
@@ -189,7 +199,7 @@ def main() -> int:
         return 1
 
     apis = {name: history(path) for name, path in PINNED.items()}
-    problems: list[str] = []
+    problems: "list[str]" = []
     checked = 0
     for path in pack_side_files():
         masked, literals = mask(path.read_text(encoding="utf-8"))
