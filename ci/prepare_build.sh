@@ -32,7 +32,7 @@ cd "$ROOT"
 # One value per line, because a game name may contain spaces. Captured with $( ) so
 # that any failure here, a malformed version.json included, stops the script with
 # Python's own message: a failure inside <( ) would not stop it.
-_DERIVED_OUT="$(python3 - <<'PYEOF'
+_DERIVED_OUT="$(python3 -I - <<'PYEOF'
 import json, re, sys, unicodedata
 
 with open("version.json", encoding="utf-8") as fh:
@@ -67,8 +67,8 @@ EXE_NAME="${_DERIVED[3]}"
 # the x86_64 build this way; the release only publishes it when the preset exists.
 LINUX_NAME="${_DERIVED[4]}"
 
-VERSION_NAME="$(python3 -c 'import json;print(json.load(open("version.json",encoding="utf-8"))["version_name"])')"
-BINARY_VERSION="$(python3 -c 'import json;print(int(json.load(open("version.json",encoding="utf-8"))["binary_version"]))')"
+VERSION_NAME="$(python3 -I -c 'import json;print(json.load(open("version.json",encoding="utf-8"))["version_name"])')"
+BINARY_VERSION="$(python3 -I -c 'import json;print(int(json.load(open("version.json",encoding="utf-8"))["binary_version"]))')"
 
 # The version name is written into build_version.gd, into export_presets.cfg through
 # sed, into the release tag "v<name>+<n>", and release.yml passes it to a shell script.
@@ -131,7 +131,7 @@ if [[ -n "$RELEASE_BRANCH" ]]; then
 	# no leading digit. So the name is mapped for that use rather than inserted.
 	# The mapping does not have to agree with the tag -- nothing outside the APK
 	# ever reads the package id.
-	_BRANCH_OUT="$(LAUNCHER_CONFIG="$LAUNCHER_CONFIG" python3 - <<'PYEOF'
+	_BRANCH_OUT="$(LAUNCHER_CONFIG="$LAUNCHER_CONFIG" python3 -I - <<'PYEOF'
 import json, os, pathlib, re, sys
 
 branch = os.environ["RELEASE_BRANCH"]
@@ -241,7 +241,7 @@ fi
 # This build's own patch notes, baked in so the app can describe itself without
 # a network round trip -- offline, or before it has ever checked for updates.
 # Written by ci/collect_changes.sh, which must therefore run first.
-CHANGES_LITERAL="$(python3 - <<'PY'
+CHANGES_LITERAL="$(python3 -I - <<'PY'
 import json, os
 
 items = []
@@ -329,7 +329,7 @@ fi
 # name on one home screen is its own kind of bug.
 # Not for a build the config makes the app itself (#159): it keeps the release build's.
 if [[ -n "$RELEASE_BRANCH" && -n "$APP_IDENTITY" && -f export_presets.cfg ]]; then
-	APP_IDENTITY="$APP_IDENTITY" BRANCH_PACKAGE_SEGMENT="$BRANCH_PACKAGE_SEGMENT" python3 - <<'PYEOF'
+	APP_IDENTITY="$APP_IDENTITY" BRANCH_PACKAGE_SEGMENT="$BRANCH_PACKAGE_SEGMENT" python3 -I - <<'PYEOF'
 import os, pathlib, re, subprocess, sys
 
 # The app's name, not the branch's: branches that share an app share its icon (#148).
@@ -424,7 +424,7 @@ fi
 # made there would never reach a game that already exists, while ci/ is synced
 # wholesale, so this reaches all of them.
 if [[ -n "$RELEASE_BRANCH" && -n "$APP_IDENTITY" ]]; then
-	USER_DIR_NAME="${GAME_SLUG}-${BRANCH_SLUG}" python3 - <<'PYEOF'
+	USER_DIR_NAME="${GAME_SLUG}-${BRANCH_SLUG}" python3 -I - <<'PYEOF'
 import os, pathlib, re, sys
 
 name = os.environ["USER_DIR_NAME"]

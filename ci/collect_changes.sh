@@ -58,7 +58,7 @@ if [[ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ]]; then
 		echo "Carried forward the changelog of the latest release${FROM_REPO:+ in ${FROM_REPO}}."
 		# Checked as hex before git sees it: the manifest is downloaded, and a value
 		# starting with "-" would otherwise reach git as an option.
-		PREV_COMMIT="$(python3 - "$OUT_DIR/previous.json" <<'PY'
+		PREV_COMMIT="$(python3 -I - "$OUT_DIR/previous.json" <<'PY'
 import json, re, sys
 
 try:
@@ -119,7 +119,7 @@ if [[ "$RERUN" == false ]]; then
 	git log --no-merges --pretty=format:%s "$RANGE" > "$OUT_DIR/changes.txt" || true
 fi
 
-python3 - "$OUT_DIR/changes.txt" "$OUT_DIR/changes.json" "$RERUN" "$OUT_DIR/previous.json" <<'PY'
+python3 -I - "$OUT_DIR/changes.txt" "$OUT_DIR/changes.json" "$RERUN" "$OUT_DIR/previous.json" <<'PY'
 import json, sys
 
 src, dest, rerun, previous = sys.argv[1], sys.argv[2], sys.argv[3] == "true", sys.argv[4]

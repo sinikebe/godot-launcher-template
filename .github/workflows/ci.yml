@@ -55,18 +55,35 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Nothing compiled is committed
+        # Before any Python runs: a compiled module committed where Python looks first
+        # (the repository root, ci/, ci/tests/) would stand in for one the scripts or
+        # the tests import, and a check made in Python could be fooled by it (#74). A
+        # diff shows one only as a binary file. A native .so or .pyd counts in the root,
+        # anywhere in ci/, which holds none, and as a package's __init__ anywhere, so a
+        # game's own libraries, a GDExtension's, are left alone. NUL-separated, as git
+        # quotes an unusual name otherwise and no pattern would match it. Compared as
+        # bytes, as grep drops a line that is not valid UTF-8 in a UTF-8 locale, and from
+        # a file, so that a failed listing fails the step rather than reading as clean.
+        run: |
+          git ls-files -z > "$RUNNER_TEMP/tracked"
+          if LC_ALL=C grep -zaE '\.py[co]$|(^|/)__pycache__/|^ci/.*\.(so|pyd)$|^[^/]+\.(so|pyd)$|(^|/)__init__(\.[^/]*)?\.(so|pyd)$' "$RUNNER_TEMP/tracked" | tr '\0' '\n' | LC_ALL=C grep -a .; then
+            echo "::error::A compiled Python module is committed; remove it (see #74)."
+            exit 1
+          fi
+
       - name: Check the translation template is current
         # The .pot is committed because Godot 4.7 cannot generate one headlessly,
         # so nothing would otherwise notice a tr() added without regenerating it --
         # and a string missing from the template is a string no translator ever
         # sees. Regenerate and diff rather than trust.
-        run: python3 ci/make_pot.py --check
+        run: python3 -I ci/make_pot.py --check
 
       - name: Run the unit tests
         # ci/make_manifest.py builds what every player's app reads, and nothing
         # else here runs it before a release does. Standard library only, so no
         # install step; see ci/tests/.
-        run: python3 -B -m unittest discover -s ci/tests -v
+        run: python3 -I -B -m unittest discover -s ci/tests -v
 
       - name: Check launcher code still runs on older binaries
         # A content pack carries this launcher to every binary the game ever
@@ -74,7 +91,7 @@ jobs:
         # A direct read of a member an older one lacks breaks it at runtime, in
         # #70's case the updater itself, beyond repair from inside the app. Reads
         # the whole history, which is why the checkout above is fetch-depth: 0.
-        run: python3 ci/check_binary_skew.py
+        run: python3 -I ci/check_binary_skew.py
 
       - name: Set up Java
         uses: actions/setup-java@v6

@@ -138,7 +138,7 @@ trap 'rm -f "$NOTES"' EXIT
 	if [[ -s "build/notes/changes.json" ]]; then
 		echo "### What's new"
 		echo ""
-		python3 -c "
+		python3 -I -c "
 import json, sys
 with open('build/notes/changes.json', encoding='utf-8') as fh:
     for line in json.load(fh):

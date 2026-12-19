@@ -72,7 +72,7 @@ RELEASE_DIR="build/release"
 # Prints the shell of one workflow step's "run: |" block, with
 # steps.version.outputs.NAME replaced by the variable NAME.
 extract_step() {
-	WORKFLOW="$WORKFLOW" python3 - "$1" <<'PY'
+	WORKFLOW="$WORKFLOW" python3 -I - "$1" <<'PY'
 import os
 import re
 import sys
@@ -157,7 +157,7 @@ done
 
 run_release_step "Build update manifest"
 
-RELEASE_DIR="$RELEASE_DIR" python3 - <<'PY'
+RELEASE_DIR="$RELEASE_DIR" python3 -I - <<'PY'
 import hashlib
 import json
 import os
@@ -295,7 +295,7 @@ DRY_RUN_GH_LOG="$STUB/calls.log" DRY_RUN_GH_NOTES="$STUB/notes.md" \
 	bash ci/publish_release.sh 2>&1 | sed 's/^/    | /'
 echo "--- end of publish_release.sh output ---"
 
-STUB="$STUB" RELEASE_DIR="$RELEASE_DIR" python3 - <<'PY'
+STUB="$STUB" RELEASE_DIR="$RELEASE_DIR" python3 -I - <<'PY'
 import os
 import pathlib
 import sys

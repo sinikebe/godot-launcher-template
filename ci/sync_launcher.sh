@@ -33,7 +33,7 @@ SUBJECT="$(git -C "$WORK/template" log -1 --pretty=%s)"
 RECORD="addons/launcher/.launcher-sync.json"
 PREVIOUS_SHA=""
 if [[ -f "$RECORD" ]]; then
-	PREVIOUS_SHA="$(python3 -c "
+	PREVIOUS_SHA="$(python3 -I -c "
 import json, sys
 try:
     print(json.load(open('$RECORD', encoding='utf-8')).get('commit', ''))
@@ -216,7 +216,7 @@ emit_outputs() {
 # template next moved (#22).
 stamp_from_record() {
 	[[ -f "$RECORD" && -f addons/launcher/launcher_version.gd ]] || return 0
-	python3 - "$RECORD" <<'PYEOF'
+	python3 -I - "$RECORD" <<'PYEOF'
 import json, pathlib, re, sys
 
 try:
@@ -282,7 +282,7 @@ for path in "${OWNED_PATHS[@]}"; do
 	cp -R "$WORK/template/$path" "$ROOT/$path"
 done
 
-python3 - "$RECORD" "$TEMPLATE_REPO" "$TEMPLATE_REF" "$SHA" "$SUBJECT" <<'PY'
+python3 -I - "$RECORD" "$TEMPLATE_REPO" "$TEMPLATE_REF" "$SHA" "$SUBJECT" <<'PY'
 import datetime, json, sys
 
 record, repo, ref, sha, subject = sys.argv[1:6]

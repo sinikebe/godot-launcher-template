@@ -30,13 +30,23 @@ Usage:
         --executable Game.exe --release-dir build/release
 """
 
-from __future__ import annotations
+import os
+import sys
+
+# Not this script's own directory on the import path. Run as python3 ci/<script>.py,
+# Python searches ci/ before the standard library, so a compiled module committed
+# there, which a diff shows only as a binary file, would stand in for argparse or
+# json, in the release job too (#74). sys is built in and os is frozen, so importing
+# them reads nothing from ci/; the annotations below are strings, so that no
+# `from __future__ import` is needed first, which would itself be looked up in ci/.
+if __name__ == "__main__":
+    _HERE = os.path.dirname(os.path.realpath(__file__))
+    sys.path[:] = [p for p in sys.path if os.path.realpath(p or os.curdir) != _HERE]
 
 import argparse
 import pathlib
 import shutil
 import stat
-import sys
 import zipfile
 
 # The platforms whose app build the launcher installs file by file. Android's APK
@@ -55,7 +65,7 @@ ZIP_TIME = (1980, 1, 1, 0, 0, 0)
 ELF_MACHINE_X86_64 = 62
 
 
-def elf_machine(path: pathlib.Path) -> int | None:
+def elf_machine(path: "pathlib.Path") -> "int | None":
     """The e_machine of the ELF file at [path], or None when it is not one."""
     with path.open("rb") as handle:
         head = handle.read(20)
@@ -64,7 +74,7 @@ def elf_machine(path: pathlib.Path) -> int | None:
     return int.from_bytes(head[18:20], "little" if head[5] == 1 else "big")
 
 
-def unsafe_reason(path: str) -> str:
+def unsafe_reason(path: "str") -> "str":
     """Why [path] cannot be installed beside an executable, or "" when it can.
 
     The same rules as make_manifest.py and the launcher's update_service.gd: a
@@ -85,12 +95,12 @@ def unsafe_reason(path: str) -> str:
     return ""
 
 
-def package_name(executable: str, platform: str) -> str:
+def package_name(executable: "str", platform: "str") -> "str":
     """<stem>-<platform>.zip, the name make_manifest.py looks for."""
     return f"{pathlib.PurePath(executable).stem}-{platform}.zip"
 
 
-def main() -> int:
+def main() -> "int":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--platform", required=True, choices=DESKTOP_PLATFORMS)
     parser.add_argument("--export-dir", required=True, type=pathlib.Path)
@@ -110,7 +120,7 @@ def main() -> int:
                          "x86_64 in the \"Linux\" export preset.")
     export_root = args.export_dir.resolve()
 
-    others: list[str] = []
+    others: "list[str]" = []
     # Windows sees one file where Linux sees two that differ only in case, and the
     # launcher refuses such a list, on every platform.
     seen = {args.executable.lower()}

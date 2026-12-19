@@ -59,10 +59,10 @@ jobs:
           cp build/android/${{ steps.version.outputs.apk_name }} build/release/
           # The executable, and a zip of it with whatever the export left beside it, such
           # as a GDExtension's libraries (#140).
-          python3 ci/package_app_build.py --platform windows --export-dir build/windows \
+          python3 -I ci/package_app_build.py --platform windows --export-dir build/windows \
             --executable "${{ steps.version.outputs.exe_name }}" --release-dir build/release
           if [[ -f "build/linux/${{ steps.version.outputs.linux_name }}" ]]; then
-            python3 ci/package_app_build.py --platform linux --export-dir build/linux \
+            python3 -I ci/package_app_build.py --platform linux --export-dir build/linux \
               --executable "${{ steps.version.outputs.linux_name }}" --release-dir build/release
           fi
           cp build/content/content-android.pck build/release/
@@ -74,7 +74,7 @@ jobs:
           if [[ -f "build/release/${{ steps.version.outputs.linux_name }}" ]]; then
             LINUX_APP=(--artifact "binary:linux:build/release/${{ steps.version.outputs.linux_name }}")
           fi
-          python3 ci/make_manifest.py \
+          python3 -I ci/make_manifest.py \
             --changes-file build/notes/changes.json \
             --previous-manifest build/notes/previous.json \
             --repo "${RELEASE_REPO}" \
@@ -109,7 +109,7 @@ jobs:
         run: bash ci/publish_release.sh
 """
 
-ASSEMBLE_EXE = ('          python3 ci/package_app_build.py --platform windows --export-dir build/windows \\\n'
+ASSEMBLE_EXE = ('          python3 -I ci/package_app_build.py --platform windows --export-dir build/windows \\\n'
                 '            --executable "${{ steps.version.outputs.exe_name }}" --release-dir build/release\n')
 MANIFEST_MACOS = '            --artifact "content:macos:build/release/content-desktop.pck" \\\n'
 
@@ -203,7 +203,7 @@ class Rehearsal(Sandbox):
         end = text.index("          cp build/content/content-android.pck")
         text = text[:start] + "          cp build/windows/${{ steps.version.outputs.exe_name }} build/release/\n" + text[end:]
         start = text.index("          LINUX_APP=()")
-        end = text.index("          python3 ci/make_manifest.py")
+        end = text.index("          python3 -I ci/make_manifest.py")
         text = text[:start] + text[end:]
         text = text.replace('            ${LINUX_APP[@]+"${LINUX_APP[@]}"} \\\n', "")
         text = text.replace("          LINUX_NAME: ${{ steps.version.outputs.linux_name }}\n", "")
