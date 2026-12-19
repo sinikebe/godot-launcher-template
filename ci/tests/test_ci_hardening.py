@@ -31,16 +31,19 @@ MARKER = "PLANTED MODULE RAN"
 # which are built in or frozen, so a planted one would prove nothing.
 PLANTED = ("__future__", "argparse", "datetime", "hashlib", "json", "pathlib", "re",
            "shutil", "subprocess", "urllib", "zipfile")
-# A compiled module where Python looks: a .pyc or .pyo anywhere, a __pycache__, and a
-# native module in the repository root, ci/ or ci/tests/, as ci.yml's own step rejects.
-COMPILED = re.compile(r"\.py[co]$|(^|/)__pycache__/|^(ci/(tests/)?)?[^/]+\.(so|pyd)$")
+# A compiled module where Python looks, as ci.yml's own step rejects it: a .pyc or .pyo
+# anywhere, a __pycache__, a native .so or .pyd in the root or anywhere in ci/, which
+# holds none, and a native package's __init__ anywhere. A game's own libraries, a
+# GDExtension's, are none of these.
+COMPILED = re.compile(r"\.py[co]$|(^|/)__pycache__/|^ci/.*\.(so|pyd)$|^[^/]+\.(so|pyd)$|(^|/)__init__(\.[^/]*)?\.(so|pyd)$")
 
 
 class CompiledFiles(unittest.TestCase):
     def test_nothing_compiled_is_committed(self):
         try:
-            files = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True,
-                                   check=True).stdout.splitlines()
+            # NUL-separated: git quotes an unusual name otherwise, which no pattern matches.
+            files = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True,
+                                   check=True).stdout.split("\0")
         except (OSError, subprocess.CalledProcessError):
             self.skipTest("not a git checkout")
         compiled = [f for f in files if COMPILED.search(f)]
@@ -48,9 +51,12 @@ class CompiledFiles(unittest.TestCase):
 
     def test_the_rule_catches_what_it_should_and_spares_a_games_libraries(self):
         for path in ("ci/argparse.pyc", "json.pyc", "ci/__pycache__/x.cpython-312.pyc", "a/b/c.pyo",
-                     "json.so", "ci/json.so", "ci/tests/json.pyd"):
+                     "json.so", "ci/json.so", "ci/tests/json.pyd", "ci/tests/json/__init__.so",
+                     "json/__init__.cpython-312-x86_64-linux-gnu.so", "ci/tests/urllib/parse.so",
+                     "dé/x.pyc", "nl\nx.pyc"):
             self.assertTrue(COMPILED.search(path), path)
-        for path in ("bin/libgame.so", "addons/ext/bin/linux/libext.so", "ci/make_manifest.py", "x.py"):
+        for path in ("bin/libgame.so", "addons/ext/bin/linux/libext.so",
+                     "addons/x/bin/libx.linux.template_release.x86_64.so", "ci/make_manifest.py", "x.py"):
             self.assertFalse(COMPILED.search(path), path)
 
 
@@ -92,11 +98,17 @@ class ScriptsGuardTheirImports(unittest.TestCase):
                     self.assertNotIn(MARKER, run.stdout + run.stderr)
 
 
+# python, python3 or python3.12 not followed at once by -I. A trailing comment saying
+# -I, or the text of a -c, cannot hide one. A call through a variable ("$PY" -c) is not
+# a line any rule sees.
+UNISOLATED = re.compile(r"\bpython[\d.]*\b(?! -I\b)")
+
+
 def python_calls(path):
-    """The lines of [path] that mention python3, comments left out: every one is a call,
+    """The lines of [path] that mention python, comments left out: every one is a call,
     and one that only names it, in a message say, is better put another way."""
     return [line.strip() for line in path.read_text(encoding="utf-8").splitlines()
-            if re.search(r"\bpython3\b", line) and not line.strip().startswith("#")]
+            if re.search(r"\bpython[\d.]*\b", line) and not line.strip().startswith("#")]
 
 
 class ScriptsRunPythonIsolated(unittest.TestCase):
@@ -106,7 +118,7 @@ class ScriptsRunPythonIsolated(unittest.TestCase):
         self.assertTrue(calls)
         for name, line in calls:
             with self.subTest(script=name, line=line):
-                self.assertRegex(line, r"\bpython3 -I\b")
+                self.assertNotRegex(line, UNISOLATED)
 
 
 class WorkflowsRunThemIsolated(unittest.TestCase):
@@ -126,13 +138,15 @@ class WorkflowsRunThemIsolated(unittest.TestCase):
         self.assertTrue(calls)
         for name, line in calls:
             with self.subTest(workflow=name, line=line):
-                self.assertRegex(line, r"\bpython3 -I\b")
+                self.assertNotRegex(line, UNISOLATED)
 
     def test_ci_rejects_a_compiled_module_before_any_python_runs(self):
         ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         step = ci.index("- name: Nothing compiled is committed")
         self.assertLess(step, ci.index("python3"))
-        self.assertIn(COMPILED.pattern.replace("\\.", "\\."), ci[step:ci.index("- name:", step + 1)])
+        body = ci[step:ci.index("- name:", step + 1)]
+        self.assertIn(COMPILED.pattern, body)
+        self.assertIn("git ls-files -z | grep -zE", body)
 
 
 if __name__ == "__main__":

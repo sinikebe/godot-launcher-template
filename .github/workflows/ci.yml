@@ -59,10 +59,12 @@ jobs:
         # Before any Python runs: a compiled module committed where Python looks first
         # (the repository root, ci/, ci/tests/) would stand in for one the scripts or
         # the tests import, and a check made in Python could be fooled by it (#74). A
-        # diff shows one only as a binary file. Native .so and .pyd modules count only
-        # there, so a game's own libraries elsewhere, a GDExtension's, are left alone.
+        # diff shows one only as a binary file. A native .so or .pyd counts in the root,
+        # anywhere in ci/, which holds none, and as a package's __init__ anywhere, so a
+        # game's own libraries, a GDExtension's, are left alone. NUL-separated, as git
+        # quotes an unusual name otherwise and no pattern would match it.
         run: |
-          if git ls-files | grep -E '\.py[co]$|(^|/)__pycache__/|^(ci/(tests/)?)?[^/]+\.(so|pyd)$'; then
+          if git ls-files -z | grep -zE '\.py[co]$|(^|/)__pycache__/|^ci/.*\.(so|pyd)$|^[^/]+\.(so|pyd)$|(^|/)__init__(\.[^/]*)?\.(so|pyd)$' | tr '\0' '\n' | grep .; then
             echo "::error::A compiled Python module is committed; remove it (see #74)."
             exit 1
           fi
