@@ -35,6 +35,7 @@
 # machine has, such as a GDExtension with no Linux library, which Godot reports
 # on every headless boot of a game that ships it for Windows alone. Set it under
 # env: on the step, as narrowly as the line allows; what it left out is listed.
+# One that would match every line (an empty alternative, ".*") is refused.
 #
 # Needs the project imported first (ci.yml's "Import project" step runs before it)
 # and Godot at GODOT, which defaults to where ci/install_godot.sh puts it. Run in a
@@ -86,12 +87,26 @@ LEFT_AT_EXIT='^ERROR: ([0-9]+ resources still in use at exit|[0-9]+ RID allocati
 left="$(grep -E "$LEFT_AT_EXIT" <<<"$logged" || true)"
 errors="$(grep -vE "$LEFT_AT_EXIT" <<<"$logged" || true)"
 ignored=""
-if [[ -n "${BOOT_IGNORE:-}" ]]; then
+# A YAML block scalar (BOOT_IGNORE: |) ends in a newline. grep reads a newline as
+# the end of one expression and the start of another, and the empty one after it
+# matches every line, so that newline alone would switch the whole check off.
+BOOT_IGNORE="${BOOT_IGNORE:-}"
+while [[ "$BOOT_IGNORE" == *$'\n' || "$BOOT_IGNORE" == *$'\r' ]]; do
+	BOOT_IGNORE="${BOOT_IGNORE%?}"
+done
+if [[ -n "$BOOT_IGNORE" ]]; then
 	# grep exits 2 on an expression it cannot read. Taken as "no match", that
 	# would leave no errors at all, and the check would pass on anything.
 	grep -qE -- "$BOOT_IGNORE" </dev/null && unreadable=0 || unreadable=$?
 	if [[ "$unreadable" -gt 1 ]]; then
 		echo "::error::BOOT_IGNORE is not an extended regular expression grep can read: ${BOOT_IGNORE}" >&2
+		exit 1
+	fi
+	# An expression that matches an empty line matches every line: an empty
+	# alternative ("steam|"), a blank line among several, ".*". Every error would
+	# be left out, and the step would pass on a parse error.
+	if grep -qE -- "$BOOT_IGNORE" <<<""; then
+		echo "::error::BOOT_IGNORE matches an empty line, so it would match every error and nothing would be checked. Look for an empty alternative (\"a|\"), a blank line in it, or \".*\": ${BOOT_IGNORE}" >&2
 		exit 1
 	fi
 	ignored="$(grep -E -- "$BOOT_IGNORE" <<<"$errors" || true)"

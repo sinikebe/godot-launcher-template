@@ -186,6 +186,34 @@ class CheckBoot(FakeGodot):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("BOOT_IGNORE is not an extended regular expression", result.stderr)
 
+    PARSE_ERROR = "SCRIPT ERROR: Parse Error: Expected parameter name.\n"
+
+    def test_a_boot_ignore_that_would_match_every_line_is_refused_and_not_obeyed(self):
+        # grep takes a newline as "or", and an empty expression matches everything:
+        # each of these left a parse error out, and the step passed.
+        for everything in ("GDExtension|", "|GDExtension", ".*", "x*", "GDExtension\n\nsteam", "()"):
+            with self.subTest(BOOT_IGNORE=everything):
+                result = self.check(BANNER, stderr=self.PARSE_ERROR, BOOT_IGNORE=everything)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("::error::BOOT_IGNORE matches an empty line", result.stderr)
+                self.assertNotIn("booted without logging an error", result.stdout)
+
+    def test_the_newline_a_yaml_block_ends_with_does_not_switch_the_check_off(self):
+        for ending in ("\n", "\n\n", "\r\n"):
+            with self.subTest(ending=ending):
+                # It still fails on what it does not match, and still leaves out what it does.
+                self.assert_fails(self.check(BANNER, stderr=self.GDEXTENSION + self.PARSE_ERROR,
+                                             BOOT_IGNORE="GDExtension" + ending))
+                result = self.check(BANNER, stderr=self.GDEXTENSION, BOOT_IGNORE="GDExtension" + ending)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        # Nothing but the newline is nothing set.
+        self.assert_fails(self.check(BANNER, stderr=self.PARSE_ERROR, BOOT_IGNORE="\n"))
+
+    def test_several_expressions_one_a_line_are_each_applied(self):
+        result = self.check(BANNER, stderr=self.GDEXTENSION + "ERROR: no display\n", BOOT_IGNORE="GDExtension\nno display\n")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_fails(self.check(BANNER, stderr=self.GDEXTENSION + self.PARSE_ERROR, BOOT_IGNORE="GDExtension\nno display"))
+
     def test_a_boot_ignore_that_begins_with_a_dash_is_an_expression_and_not_an_option(self):
         result = self.check(BANNER, stderr="ERROR: -v is not supported here\n", BOOT_IGNORE="-v is not supported")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

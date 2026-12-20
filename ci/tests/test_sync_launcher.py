@@ -475,6 +475,11 @@ class WorkflowDrift(unittest.TestCase):
         self.assertIn("--raw", log)
         self.assertIn("--no-renames", log)
         self.assertNotRegex(log, r"\s(-p|--patch|-M|--follow)\b")
+        # Nor is the template asked for a recorded commit this history does not hold.
+        lookups = re.findall(r"^.*git -C \"\$WORK/template\" rev-parse --verify.*\$\{PREVIOUS_SHA\}.*$", script, re.M)
+        self.assertEqual(len(lookups), 2)
+        for lookup in lookups:
+            self.assertTrue(lookup.lstrip().startswith("GIT_NO_LAZY_FETCH=1 git "), lookup)
 
     def path_with(self, **stand_ins):
         """The real PATH behind a directory of stand-ins for some of its tools."""

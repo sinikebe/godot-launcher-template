@@ -26,6 +26,7 @@ echo "Fetching ${TEMPLATE_REPO}@${TEMPLATE_REF}…"
 # With the template's history, but only the files of the commit being synced:
 # --filter=blob:none leaves every older version's contents behind, and the
 # workflow check below needs only their hashes, which the history's trees hold.
+# It asks the template for nothing more after this clone.
 # Nothing of the template's runs here, as before: git reads it, cp copies it.
 git clone --quiet --filter=blob:none --branch "$TEMPLATE_REF" \
 	"https://github.com/${TEMPLATE_REPO}.git" "$WORK/template"
@@ -99,10 +100,15 @@ is_one_of() {
 # nothing: no record, a commit this history does not hold, or no such file then.
 # The commit comes from the record, a file of this repository's own, and is
 # held to a hash's shape before git is given it.
+#
+# GIT_NO_LAZY_FETCH: in a clone made with --filter, git asks the remote for an
+# object it does not have, so a commit this history does not hold would be a
+# request to the template for it. A git from before the variable ignores it and
+# makes that request, which is refused, to the same end: no commit to go by.
 synced_version() {
 	[[ "$PREVIOUS_SHA" =~ ^[0-9a-f]{7,64}$ ]] || return 0
-	git -C "$WORK/template" rev-parse --verify --quiet "${PREVIOUS_SHA}^{commit}" >/dev/null 2>&1 || return 0
-	git -C "$WORK/template" rev-parse --verify --quiet "${PREVIOUS_SHA}:${WORKFLOWS}/$1" 2>/dev/null || true
+	GIT_NO_LAZY_FETCH=1 git -C "$WORK/template" rev-parse --verify --quiet "${PREVIOUS_SHA}^{commit}" >/dev/null 2>&1 || return 0
+	GIT_NO_LAZY_FETCH=1 git -C "$WORK/template" rev-parse --verify --quiet "${PREVIOUS_SHA}:${WORKFLOWS}/$1" 2>/dev/null || true
 }
 
 other_extension() {

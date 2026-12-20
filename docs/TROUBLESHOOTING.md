@@ -451,7 +451,10 @@ architecture (linux.x86_64)` on every headless boot:
 ```
 
 Keep it as narrow as the line allows: whatever it matches is no longer checked.
-It is empty unless you set it.
+It is empty unless you set it. Write it on one line. An expression that matches
+an empty line would match every error, so the step refuses it: an empty
+alternative (`steam|`), a blank line in a block of several, or `.*`. A newline at
+the very end, which a YAML block (`BOOT_IGNORE: |`) adds, is dropped.
 
 The check reads everything the boot prints, as the check on Play's scene does. A
 `print()` of your own that begins a line with `ERROR:` counts, and an error that
@@ -694,7 +697,10 @@ is kept in your repository:
 - *Could not be read here, so not compared.* Check the file's permissions.
 
 A file that differs only by your own edit, with the template's unchanged since
-your last sync, is not reported at all.
+your last sync, is not reported at all. A copy you put back to an older version
+of the template's on purpose, by taking out a step the template added, say, is
+byte for byte that older version, and so is reported on every run as never
+edited. Any edit of your own in it, a comment saying why, stops that.
 
 A game whose `sync-launcher.yml` predates these lists puts only the first and
 the third into its pull request. The rest are in the sync run's summary and its
