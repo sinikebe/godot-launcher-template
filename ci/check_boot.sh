@@ -30,6 +30,12 @@
 # BOOT_TIMEOUT (seconds, default below) ends a boot that never reaches
 # --quit-after, which only a project that yields does.
 #
+# BOOT_IGNORE, empty unless a game sets it, is an extended regular expression: an
+# error line it matches anywhere is not counted. It is for an error only the CI
+# machine has, such as a GDExtension with no Linux library, which Godot reports
+# on every headless boot of a game that ships it for Windows alone. Set it under
+# env: on the step, as narrowly as the line allows; what it left out is listed.
+#
 # Needs the project imported first (ci.yml's "Import project" step runs before it)
 # and Godot at GODOT, which defaults to where ci/install_godot.sh puts it. Run in a
 # scratch HOME and XDG dirs, so user:// starts empty as it does on a fresh GitHub
@@ -76,12 +82,30 @@ if [[ "$status" -ne 0 ]]; then
 	exit 1
 fi
 logged="$(grep -E '^((SCRIPT|SHADER) )?ERROR:' <<<"$out" || true)"
-errors="$(grep -vE '^ERROR: ([0-9]+ resources still in use at exit|[0-9]+ RID allocations of type .* were leaked at exit|Pages in use exist at exit in PagedAllocator)' <<<"$logged" || true)"
+LEFT_AT_EXIT='^ERROR: ([0-9]+ resources still in use at exit|[0-9]+ RID allocations of type .* were leaked at exit|Pages in use exist at exit in PagedAllocator)'
+left="$(grep -E "$LEFT_AT_EXIT" <<<"$logged" || true)"
+errors="$(grep -vE "$LEFT_AT_EXIT" <<<"$logged" || true)"
+ignored=""
+if [[ -n "${BOOT_IGNORE:-}" ]]; then
+	# grep exits 2 on an expression it cannot read. Taken as "no match", that
+	# would leave no errors at all, and the check would pass on anything.
+	grep -qE -- "$BOOT_IGNORE" </dev/null && unreadable=0 || unreadable=$?
+	if [[ "$unreadable" -gt 1 ]]; then
+		echo "::error::BOOT_IGNORE is not an extended regular expression grep can read: ${BOOT_IGNORE}" >&2
+		exit 1
+	fi
+	ignored="$(grep -E -- "$BOOT_IGNORE" <<<"$errors" || true)"
+	errors="$(grep -vE -- "$BOOT_IGNORE" <<<"$errors" || true)"
+fi
+if [[ -n "$ignored" ]]; then
+	echo "Not counted, as BOOT_IGNORE matches them:"
+	printf '%s\n' "$ignored"
+fi
 if [[ -n "$errors" ]]; then
 	echo "::error::The project logged errors when it booted headless, listed above. Godot exits 0 after them, so they are read here. See docs/TROUBLESHOOTING.md, \"The CI boot check fails\"." >&2
 	exit 1
 fi
-if [[ -n "$logged" ]]; then
+if [[ -n "$left" ]]; then
 	echo "Not counted: the ERROR lines above that report what was left behind as Godot exited."
 fi
 echo "The project booted without logging an error."

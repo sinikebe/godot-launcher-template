@@ -278,6 +278,8 @@ class WorkflowDrift(unittest.TestCase):
         self.run_sync()
         self.commit_game()
 
+    V2 = "name: CI\n# a new step\n"
+
     # -- #52: which side changed --------------------------------------------
     def test_a_games_own_edit_is_not_reported_while_the_template_stands_still(self):
         # The documented setup step: a default branch added to release.yml's list.
@@ -294,14 +296,15 @@ class WorkflowDrift(unittest.TestCase):
         self.merge_first_sync()
         self.write(self.game, {".github/workflows/ci.yml": self.EDITED})
         self.commit_game("Add my branch")
-        self.change_template({".github/workflows/ci.yml": "name: CI\n# a new step\n"})
+        self.change_template({".github/workflows/ci.yml": self.V2})
         stdout, outputs, summary = self.run_sync()
         self.assertEqual(self.reported(outputs), {"drift": "ci.yml"})
-        self.assertIn("::warning::Workflows changed upstream since this game last took them in", stdout)
+        self.assertIn("::warning::Workflows changed upstream and are out of date here", stdout)
         self.assertNotIn("must be copied", stdout + summary)
         self.assertNotIn("cp /tmp/launcher-template/.github/workflows/ci.yml", summary)
         self.assertNotIn("*.yml", summary)
-        self.assertIn("git diff --no-index .github/workflows/ci.yml /tmp/launcher-template/.github/workflows/ci.yml", summary)
+        self.assertIn("git diff --no-index .github/workflows/ci.yml /tmp/launcher-template/.github/workflows/ci.yml"
+                      "   # yours has edits of your own", summary)
         self.assertIn("replaces any edit of your own", summary)
         # Until the pull request is merged, every run says it again.
         self.git(self.game, "stash", "-q", "--include-untracked")
@@ -315,53 +318,71 @@ class WorkflowDrift(unittest.TestCase):
     def test_a_copy_nobody_edited_or_updated_is_reported_until_it_is_brought_up_to_date(self):
         # What the check was written for: a game silently running year-old CI.
         self.merge_first_sync()
-        self.change_template({".github/workflows/ci.yml": "name: CI\n# a new step\n"})
+        self.change_template({".github/workflows/ci.yml": self.V2})
         self.assertEqual(self.reported(self.run_sync()[1]), {"drift": "ci.yml"})
         self.commit_game("Merge the sync, workflow left as it was")
         for _ in range(2):
-            stdout, outputs, _summary = self.run_sync()
+            stdout, outputs, summary = self.run_sync()
             self.assertIn("nothing to do", stdout)
             self.assertEqual(self.reported(outputs), {"drift": "ci.yml"})
-        # Across a later sync too.
-        self.change_template({"addons/launcher/launcher.gd": "extends Control\n# later\n"})
+            # Never edited, so this one can be copied over as it stands.
+            self.assertIn("cp /tmp/launcher-template/.github/workflows/ci.yml .github/workflows/"
+                          "   # yours is an older version of the template's, never edited", summary)
+        # Across a later sync too, and two versions behind.
+        self.change_template({".github/workflows/ci.yml": "name: CI\n# a third\n"})
         self.assertEqual(self.reported(self.run_sync()[1]), {"drift": "ci.yml"})
         self.commit_game()
         self.assertEqual(self.reported(self.run_sync()[1]), {"drift": "ci.yml"})
-        self.write(self.game, {".github/workflows/ci.yml": "name: CI\n# a new step\n"})
+        self.write(self.game, {".github/workflows/ci.yml": "name: CI\n# a third\n"})
         self.commit_game("Copy it across")
         stdout, outputs, _summary = self.run_sync()
         self.assertNotIn("::warning::", stdout)
         self.assertEqual(self.reported(outputs), {})
 
-    def test_a_record_from_before_hashes_were_kept_says_only_that_the_files_differ(self):
-        self.merge_first_sync()
-        path = self.game / "addons/launcher/.launcher-sync.json"
-        record = self.record()
-        self.assertEqual(sorted(record.pop("workflows")), ["ci.yml"])
-        path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    def test_an_old_copy_is_known_for_one_with_no_record_and_under_the_step_outputs_an_older_workflow_reads(self):
+        # A game that has never synced, or synced with a script from before this:
+        # nothing was recorded about its workflows, and nothing needs to have been.
+        # An older sync-launcher.yml writes only workflow_drift and workflow_missing
+        # into the pull request, so this must be in the first of them.
+        self.change_template({".github/workflows/ci.yml": self.V2})
+        _stdout, outputs, summary = self.run_sync()
+        self.assertEqual(self.reported(outputs), {"drift": "ci.yml"})
+        self.assertIn("never edited", summary)
+        self.commit_game()
+        self.assertEqual(self.reported(self.run_sync()[1]), {"drift": "ci.yml"})
+        self.assertNotIn("workflows", self.record())
+
+    def test_an_edited_copy_with_no_sync_to_go_by_is_said_only_to_differ(self):
         self.write(self.game, {".github/workflows/ci.yml": self.EDITED})
-        self.commit_game("An older record, and my branch")
+        self.commit_game("My branch, before any sync")
         stdout, outputs, summary = self.run_sync()
         self.assertEqual(self.reported(outputs), {"differs": "ci.yml"})
         self.assertNotIn("changed upstream", (stdout + summary).lower())
         self.assertNotIn("must be copied", stdout + summary)
-        self.assertIn("no record yet of which side changed", stdout)
-        # The next sync writes the record, and the game's edit is then left alone.
-        self.change_template({"addons/launcher/launcher.gd": "extends Control\n# later\n"})
-        self.assertEqual(self.reported(self.run_sync()[1]), {"differs": "ci.yml"})
+        self.assertIn("nothing here shows which side changed", stdout)
+        self.assertIn("git diff --no-index .github/workflows/ci.yml", summary)
+        # Once that sync is merged there is a commit to go by, and it is left alone.
         self.commit_game()
-        self.assertEqual(self.reported(self.run_sync()[1]), {})
+        stdout, outputs, _summary = self.run_sync()
+        self.assertNotIn("::warning::", stdout)
+        self.assertEqual(self.reported(outputs), {})
 
-    def test_a_record_that_is_not_hashes_is_not_used(self):
+    def test_a_recorded_commit_the_history_does_not_hold_or_that_is_no_hash_is_not_gone_by(self):
         self.merge_first_sync()
-        path = self.game / "addons/launcher/.launcher-sync.json"
         self.write(self.game, {".github/workflows/ci.yml": self.EDITED})
-        for bad in ({"ci.yml": "`whoami`"}, {"ci`x`.yml": "0" * 40}, ["ci.yml"], "ci.yml"):
-            with self.subTest(bad=bad):
-                path.write_text(json.dumps(dict(self.record(), workflows=bad)), encoding="utf-8")
-                stdout, outputs, _summary = self.run_sync()
-                self.assertEqual(self.reported(outputs), {"differs": "ci.yml"})
-                self.assertNotIn("whoami", stdout)
+        path = self.game / "addons/launcher/.launcher-sync.json"
+        # "HEAD" and "main" are revisions git would resolve, to the template's own.
+        for commit in ("0" * 40, "HEAD", "main", "--upload-pack=touch${IFS}pwned", ""):
+            with self.subTest(commit=commit):
+                path.write_text(json.dumps(dict(self.record(), commit=commit)), encoding="utf-8")
+                self.commit_game("A record naming %r" % commit)
+                self.assertEqual(self.reported(self.run_sync()[1]), {"differs": "ci.yml"})
+                self.git(self.game, "checkout", "-q", "--", ".")
+                self.git(self.game, "clean", "-qfd")
+
+    def test_the_record_is_what_it_was(self):
+        self.merge_first_sync()
+        self.assertEqual(sorted(self.record()), ["_comment", "commit", "ref", "source", "subject", "synced_at"])
 
     # -- #40: what it could not see ----------------------------------------
     def test_a_yaml_workflow_is_seen_as_a_yml_one_is(self):
@@ -374,19 +395,50 @@ class WorkflowDrift(unittest.TestCase):
     def renamed(self):
         self.change_template({".github/workflows/ci.yaml": "name: CI\n# renamed and edited\n"},
                              remove=[".github/workflows/ci.yml"])
-        stdout, outputs, summary = self.run_sync()
-        # GitHub would go on running the old file beside the new one.
-        self.assertEqual(self.reported(outputs), {"missing": "ci.yaml", "retired": "ci.yml"})
-        self.assertIn("::warning::Workflows the template no longer has under these names are still here", stdout)
-        self.assertIn("cp /tmp/launcher-template/.github/workflows/ci.yaml .github/workflows/", summary)
-        self.assertIn("git rm .github/workflows/ci.yml", summary)
+        return self.run_sync()
 
     def test_a_rename_to_the_other_extension_names_the_file_left_running(self):
-        self.merge_first_sync()
-        self.renamed()
+        # GitHub would go on running the old file beside the new one. Known from the
+        # template's history, so on a first sync as after one.
+        for synced_before in (False, True):
+            with self.subTest(synced_before=synced_before):
+                if synced_before:
+                    self.git(self.game, "stash", "-q", "--include-untracked")
+                    self.change_template({".github/workflows/ci.yml": "name: CI\n"}, remove=[".github/workflows/ci.yaml"])
+                    self.merge_first_sync()
+                stdout, outputs, summary = self.renamed()
+                self.assertEqual(self.reported(outputs), {"missing": "ci.yaml", "retired": "ci.yml"})
+                self.assertIn("::warning::Workflows the template no longer has under these names are still here", stdout)
+                self.assertIn("cp /tmp/launcher-template/.github/workflows/ci.yaml .github/workflows/", summary)
+                self.assertIn("git rm .github/workflows/ci.yml   # the template's own, never edited", summary)
 
-    def test_a_rename_is_seen_on_a_first_sync_too_with_no_record_to_go_by(self):
-        self.renamed()
+    def test_a_renamed_workflow_the_game_had_edited_is_not_given_a_bare_delete(self):
+        self.merge_first_sync()
+        self.write(self.game, {".github/workflows/ci.yml": self.EDITED})
+        self.commit_game("Add my branch")
+        _stdout, outputs, summary = self.renamed()
+        self.assertEqual(self.reported(outputs), {"missing": "ci.yaml", "retired": "ci.yml"})
+        self.assertNotIn("git rm", summary)
+        self.assertIn("# .github/workflows/ci.yml has edits of your own", summary)
+        # Merged with the file kept: it is the game's own now.
+        self.commit_game()
+        self.assertEqual(self.reported(self.run_sync()[1]), {"missing": "ci.yaml"})
+
+    def test_a_games_own_workflow_under_the_other_extension_is_never_told_to_delete_itself(self):
+        # A game whose CI is ci.yaml, where the template's is ci.yml and never was ci.yaml.
+        (self.game / ".github/workflows/ci.yml").unlink()
+        self.write(self.game, {".github/workflows/ci.yaml": "name: My own CI\n"})
+        self.commit_game("My CI")
+        for merged in (False, True):
+            stdout, outputs, summary = self.run_sync()
+            self.assertEqual(self.reported(outputs), {"twin": "ci.yaml"})
+            self.assertNotIn("delete", stdout)
+            self.assertNotIn("new upstream", stdout)
+            self.assertNotIn("git rm", summary)
+            self.assertNotIn("cp /tmp/launcher-template/.github/workflows/ci.yml", summary)
+            self.assertIn("git diff --no-index .github/workflows/ci.yaml /tmp/launcher-template/.github/workflows/ci.yml", summary)
+            if not merged:
+                self.commit_game()
 
     def test_a_workflow_the_template_dropped_is_named_and_a_games_own_never_is(self):
         self.change_template({".github/workflows/old.yml": "name: Old\n", ".github/workflows/gone.yml": "name: Gone\n"})
@@ -397,8 +449,11 @@ class WorkflowDrift(unittest.TestCase):
         self.assertEqual(self.reported(self.run_sync()[1]), {"differs": "gone.yml"})
         self.commit_game()
         self.change_template({}, remove=[".github/workflows/old.yml", ".github/workflows/gone.yml"])
-        self.assertEqual(self.reported(self.run_sync()[1]), {"retired": "gone.yml old.yml"})
-        self.assertEqual(sorted(self.record()["workflows"]), ["ci.yml", "old.yml"])
+        _stdout, outputs, summary = self.run_sync()
+        self.assertEqual(self.reported(outputs), {"retired": "gone.yml old.yml"})
+        self.assertIn("git rm .github/workflows/old.yml", summary)
+        self.assertNotIn("git rm .github/workflows/gone.yml", summary)
+        self.assertIn("# .github/workflows/gone.yml has edits of your own", summary)
         self.commit_game("Merge the sync, both left in place")
         # The unedited copy is still the template's and still reported; the edited
         # one is the game's own now, as deploy.yml always was.
@@ -408,6 +463,18 @@ class WorkflowDrift(unittest.TestCase):
         stdout, outputs, _summary = self.run_sync()
         self.assertNotIn("::warning::", stdout)
         self.assertEqual(self.reported(outputs), {})
+
+    def test_the_templates_old_files_are_not_fetched_for_this_and_nothing_of_it_runs(self):
+        script = (CI_DIR / "sync_launcher.sh").read_text(encoding="utf-8")
+        clones = re.findall(r"^git clone .*(?:\\\n.*)*", script, re.M)
+        self.assertEqual(len(clones), 1)
+        self.assertIn("--filter=blob:none", clones[0])
+        self.assertNotIn("--depth", clones[0])
+        # Reading the history: no -p, which would fetch every old file's contents.
+        log = re.search(r"git -C \"\$WORK/template\" log --format=[^\n|]*", script).group(0)
+        self.assertIn("--raw", log)
+        self.assertIn("--no-renames", log)
+        self.assertNotRegex(log, r"\s(-p|--patch|-M|--follow)\b")
 
     def path_with(self, **stand_ins):
         """The real PATH behind a directory of stand-ins for some of its tools."""

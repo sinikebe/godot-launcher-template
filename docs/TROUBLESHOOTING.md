@@ -435,7 +435,29 @@ Fix that, and push. A `push_error()` of your own in an autoload or in
 same lines are left out: warnings, and what Godot reports leaving behind as it
 exits. It runs with no window or display, so see the list above for code that
 needs one. A boot that never ends is stopped after two minutes (`BOOT_TIMEOUT`,
-in seconds, under `env:` on the step, changes the limit). To reproduce it:
+in seconds, under `env:` on the step, changes the limit).
+
+An error that only the CI machine has can be left out with `BOOT_IGNORE`, an
+extended regular expression set under `env:` on the step: an error line it
+matches is listed and not counted. A game that ships a GDExtension for Windows
+alone, for one, gets `ERROR: No GDExtension library found for current OS and
+architecture (linux.x86_64)` on every headless boot:
+
+```yaml
+      - name: Check for script and scene errors
+        env:
+          BOOT_IGNORE: 'No GDExtension library found for current OS and architecture'
+        run: bash ci/check_boot.sh
+```
+
+Keep it as narrow as the line allows: whatever it matches is no longer checked.
+It is empty unless you set it.
+
+The check reads everything the boot prints, as the check on Play's scene does. A
+`print()` of your own that begins a line with `ERROR:` counts, and an error that
+follows text printed without a newline (`printraw()`) is not seen.
+
+To reproduce it:
 
 ```bash
 bash ci/check_boot.sh      # Godot at $GODOT, else ~/godot/godot
@@ -644,29 +666,42 @@ would run the template's code before anyone reviews it.
 
 Workflow files are the one thing that cannot be synced: a token scoped to
 `contents` is not allowed to write `.github/workflows/`. The sync names which
-ones, in the run summary and in the PR body when one is opened. The sync's
-record (`addons/launcher/.launcher-sync.json`) keeps a hash of each of the
-template's workflows as your game last took it in, so it can say which side
-changed:
+ones, in the run summary and in the PR body when one is opened. It reads the
+template's history to say which side changed, so nothing about your workflows
+is kept in your repository:
 
-- *Changed upstream since this game last took them in.* The template's file has
-  changed since your last sync. If yours has edits of your own, such as a branch
-  added to `release.yml`, it is named until that sync's pull request is merged,
-  and not again until the template next changes it. If yours is the older
-  version untouched, it is named on every run until you bring it up to date.
-- *Differ from the template's, with no record yet of which side changed.* Your
-  record predates the hashes, or the file is one the record does not name. This
-  stops once the next sync's pull request is merged.
-- *New upstream, not present here.* The template added or split a workflow, and
-  you do not have it at all.
+- *Changed upstream, out of date here.* Either your copy is byte for byte an
+  older version of the template's file, never edited: it is named on every run
+  until you bring it up to date, and the run summary gives the `cp` line for
+  it. Or your copy has edits of your own, such as a branch added to
+  `release.yml`, and the template's file has changed since the commit you last
+  synced: it is named until that sync's pull request is merged, and not again
+  until the template next changes it.
+- *Differ from the template's, with nothing to show which side changed.* Your
+  copy has edits of your own and there is no synced commit to go by: before a
+  first sync is merged, or when the record names a commit the template's
+  history does not hold. It stops once a sync's pull request is merged.
+- *New upstream, not present here.* The template has a workflow you do not have
+  at all. This is said on every run, also of one you deleted on purpose.
+- *Here under one of `.yml` and `.yaml`, in the template under the other.* You
+  have `ci.yaml` where the template has `ci.yml`, say, and the template never
+  had it under your name. It may be your own; compare the two.
 - *No longer in the template under these names, still here.* The template
   dropped the workflow, or renamed it between `.yml` and `.yaml`, and your copy
-  still runs. A workflow of your own is never listed. Delete it, or edit it to
-  make it yours.
+  still runs. An unedited copy is named until you delete it; one with edits of
+  your own, until that sync's pull request is merged, and the run summary does
+  not tell you to delete it. A workflow the template never had is never listed.
 - *Could not be read here, so not compared.* Check the file's permissions.
 
 A file that differs only by your own edit, with the template's unchanged since
 your last sync, is not reported at all.
+
+A game whose `sync-launcher.yml` predates these lists puts only the first and
+the third into its pull request. The rest are in the sync run's summary and its
+warnings. That older `sync-launcher.yml` is itself named under the first, on
+every run, as long as you have not edited it. One you have edited is named only
+until the sync that brings the template's change to it is merged, so bring the
+change across before you merge.
 
 **Fix:** look at what changed, then bring it across. Copying the template's
 file over yours replaces any edit of your own in it, and a `release.yml` copied

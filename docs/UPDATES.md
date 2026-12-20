@@ -302,9 +302,12 @@ works the user is simply asked to reopen the app.
 this pipeline builds for — `android`, `windows`, `linux` and `macos` — because the
 launcher looks the pack up by that exact key and has no fallback. Two packs cover
 the four: mobile and desktop need different texture compression, but the Windows,
-Linux and macOS presets all produce a byte-identical pack (while they share their
-`texture_format/*` flags and `custom_features`), so one desktop pack is published
-under all three desktop keys.
+Linux and macOS presets all produce a byte-identical pack, so one desktop pack is
+published under all three desktop keys. That holds while the presets share their
+`custom_features`, the `Linux` preset its `texture_format/*` flags too, and the
+`macOS` preset's `binary_format/architecture` is `universal` or `x86_64`: on a
+macOS preset the `texture_format/*` flags change nothing, and `arm64` adds an
+ETC2/ASTC copy of every VRAM-compressed texture.
 
 That is the set this pipeline builds, not the set the launcher can ask for.
 `platform_key()` ends in `_: return OS.get_name().to_lower()`, so a target nobody

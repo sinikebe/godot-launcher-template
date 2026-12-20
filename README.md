@@ -255,9 +255,10 @@ same way through `ci.yml` and publish nothing, so open one: a push straight to
   build](docs/UPDATES.md#trying-a-change-on-a-device-before-it-ships). Add your
   default branch to that list if it is not `main`, and take `dev` out if your
   game uses that branch for something else. The daily sync leaves an edit of
-  your own alone: it reports `release.yml` only when the template's has changed
-  since your last sync. Bring that change into your file then, and keep your
-  edit; copying the template's file over yours would drop it.
+  your own alone once a sync has been merged: it then reports `release.yml`
+  only when the template's has changed since. Bring that change into your file
+  then, and keep your edit; copying the template's file over yours would drop
+  it.
 
 ### Repository settings
 
@@ -821,20 +822,20 @@ Review the diff, approve its workflows to run, wait for its checks, then merge
 it yourself. A sync run updates the pull request only when the template has
 moved, and its checks then wait for approval again.
 
-The synced revision is recorded in `addons/launcher/.launcher-sync.json`, with a
-hash of each of the template's workflows as your game last took it in.
+The synced revision is recorded in `addons/launcher/.launcher-sync.json`.
 
 A token scoped to `contents` is not allowed to write `.github/workflows/`, so the
 starter workflows are **not** synced. When one changes upstream, or the template
 adds one you do not have, or drops or renames one you still have, the sync says
 so in the run summary and in the pull request body when one is opened, and you
-bring it across by hand. An edit of your own is not reported: from the hashes in
-its record, the sync knows whether the template's file has changed since your
-last sync, and says nothing while it has not. A branch you added to
-`release.yml` is left in peace until the template changes that file; bring the
+bring it across by hand. The sync reads the template's history to tell which
+side changed. A copy that is an older version of the template's file, never
+edited, is reported on every run until you update it. A copy with an edit of
+your own, such as a branch you added to `release.yml`, is reported only when
+the template's file has changed since the commit you last synced; bring the
 change into yours then, as copying the template's file over it would drop your
-branch. A copy you never edited and never updated goes on being reported until
-you update it. See [The sync says my workflows have
+branch. Before a game's first sync is merged there is no such commit, and an
+edited copy is reported only as differing. See [The sync says my workflows have
 drifted](docs/TROUBLESHOOTING.md#the-sync-says-my-workflows-have-drifted).
 
 > A pull request opened with `GITHUB_TOKEN` gets its workflow runs in an
@@ -844,8 +845,8 @@ drifted](docs/TROUBLESHOOTING.md#the-sync-says-my-workflows-have-drifted).
 >
 > A game whose workflows predate #100 has the older `sync-launcher.yml`, which
 > imports and boots the synced project before opening the pull request. The
-> sync's pull request lists it as differing from the template's: copy it, and
-> `ci.yml`, across by hand to stop the template's code running before you review it.
+> sync's pull request lists it as changed upstream, on every run until it is
+> updated: copy it, and `ci.yml`, across by hand to stop the template's code running before you review it.
 
 ### What a sync trusts
 

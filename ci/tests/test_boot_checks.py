@@ -159,6 +159,37 @@ class CheckBoot(FakeGodot):
             "SCRIPT ERROR: Invalid call. Nonexistent function 'read_state' in base 'Nil'.\n"
             "ERROR: 2 resources still in use at exit (run with --verbose for details).\n")))
 
+    # -- BOOT_IGNORE --------------------------------------------------------
+    GDEXTENSION = ("ERROR: No GDExtension library found for current OS and architecture (linux.x86_64) in "
+                   "configuration file: res://addons/steam/steam.gdextension\n   at: open_library (core/extension/gdextension.cpp:1)\n")
+
+    def test_an_error_only_the_ci_machine_has_fails_unless_the_game_says_to_leave_it_out(self):
+        self.assert_fails(self.check(BANNER, stderr=self.GDEXTENSION))
+        self.assert_fails(self.check(BANNER, stderr=self.GDEXTENSION, BOOT_IGNORE=""))
+        result = self.check(BANNER, stderr=self.GDEXTENSION, BOOT_IGNORE="No GDExtension library found for current OS")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Not counted, as BOOT_IGNORE matches them:\nERROR: No GDExtension library found", result.stdout)
+        self.assertNotIn("left behind as Godot exited", result.stdout)
+
+    def test_what_boot_ignore_does_not_match_still_fails(self):
+        result = self.check(BANNER, stderr=self.GDEXTENSION + "SCRIPT ERROR: Parse Error: Expected parameter name.\n",
+                            BOOT_IGNORE="No GDExtension library|res://addons/steam/")
+        self.assert_fails(result)
+        self.assertIn("Not counted, as BOOT_IGNORE matches them:", result.stdout)
+
+    def test_boot_ignore_is_an_extended_regular_expression(self):
+        result = self.check(BANNER, stderr=self.GDEXTENSION, BOOT_IGNORE=r"^ERROR: No GDExtension library .* \((linux|macos)\.")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_boot_ignore_grep_cannot_read_fails_instead_of_leaving_everything_out(self):
+        result = self.check(BANNER, stderr="SCRIPT ERROR: Parse Error: Expected parameter name.\n", BOOT_IGNORE="steam(")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("BOOT_IGNORE is not an extended regular expression", result.stderr)
+
+    def test_a_boot_ignore_that_begins_with_a_dash_is_an_expression_and_not_an_option(self):
+        result = self.check(BANNER, stderr="ERROR: -v is not supported here\n", BOOT_IGNORE="-v is not supported")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_a_boot_godot_itself_gives_up_on_fails(self):
         result = self.check(BANNER, exit_code=1)
         self.assertEqual(result.returncode, 1, result.stdout)
@@ -260,11 +291,17 @@ class CheckDesktopPacks(FakeGodot):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn('::error::The "macOS" preset exports a different content pack from "Windows Desktop"', result.stderr)
         self.assertNotIn('The "Linux" preset exports a different', result.stderr)
+        # What decides a macOS preset's pack on Godot 4.7: its texture_format/*
+        # options change nothing, so advice to align them could not work.
+        self.assertIn('Set its binary_format/architecture to "universal" or "x86_64"', result.stderr)
+        self.assertNotIn("texture_format", result.stderr)
 
     def test_a_linux_preset_that_exports_another_pack_fails_and_is_named(self):
         result = self.check(PRESETS + preset("Linux"), {"Linux": b"GDPC steam_build"})
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn('::error::The "Linux" preset exports a different content pack', result.stderr)
+        self.assertIn("the same texture_format/* options and custom_features", result.stderr)
+        self.assertNotIn("binary_format/architecture", result.stderr)
 
     def test_a_macos_preset_alone_is_checked(self):
         result = self.check(PRESETS + preset("macOS"), {"macOS": b"GDPC other"})
@@ -341,7 +378,7 @@ class BuildStamp(unittest.TestCase):
 class ScriptUids(unittest.TestCase):
     """Every script Godot gives a .uid has it committed (#117).
 
-    Godot writes <script>.uid beside each .gd and .gdshader on import, and it is meant
+    Godot writes <file>.uid beside each .gd, .gdshader and .gdshaderinc on import, and it is meant
     to be committed. addons/launcher/ and ci/ are synced wholesale, so a script that
     lands without one makes every game mint its own, with a different value, which
     the next sync deletes: launcher_version.gd went that way (#32, #49). The import
@@ -366,11 +403,23 @@ class ScriptUids(unittest.TestCase):
         return any(parent.name.startswith(".") or (parent / ".gdignore").as_posix() in self.tracked
                    or (REPO / parent / ".gdignore").exists() for parent in parents if parent.name)
 
+    # What Godot 4.7's import writes a .uid beside. A shader include is one of them.
+    WITH_UID = (".gd", ".gdshader", ".gdshaderinc")
+
+    def missing_uids(self, tracked):
+        return [name for name in sorted(tracked)
+                if name.endswith(self.WITH_UID) and not self.ignored_by_godot(name) and name + ".uid" not in tracked]
+
+    def test_a_script_a_shader_and_a_shader_include_without_one_are_each_caught(self):
+        for name in ("addons/launcher/new_thing.gd", "addons/launcher/shaders/new.gdshader",
+                     "addons/launcher/shaders/util.gdshaderinc"):
+            with self.subTest(name=name):
+                self.assertEqual(self.missing_uids(self.tracked | {name}), [name])
+                self.assertEqual(self.missing_uids(self.tracked | {name, name + ".uid"}), [])
+
     def test_every_tracked_script_has_its_uid_tracked(self):
-        scripts = [name for name in sorted(self.tracked)
-                   if name.endswith((".gd", ".gdshader")) and not self.ignored_by_godot(name)]
-        self.assertTrue(scripts)
-        self.assertEqual([name for name in scripts if name + ".uid" not in self.tracked], [],
+        self.assertTrue([name for name in self.tracked if name.endswith(self.WITH_UID)])
+        self.assertEqual(self.missing_uids(self.tracked), [],
                          "these have no .uid committed beside them; open the project in Godot, or run "
                          "godot --headless --path . --import, and commit the .uid files it writes")
 

@@ -219,11 +219,13 @@ jobs:
         # named for the family it serves, not for Windows, and is published under
         # every desktop platform key the launcher can ask for.
         #
-        # That identity holds while the desktop presets agree on their
-        # texture_format/* flags and custom_features. A game that adds a macOS
-        # preset with etc2_astc, or a Linux preset with its own custom_features,
-        # breaks it and would be publishing the wrong bytes under those keys --
-        # nothing here would notice. ci.yml compares the pack of a preset named
+        # That identity holds while the desktop presets agree on custom_features,
+        # the Linux preset on its texture_format/* flags too, and the macOS
+        # preset's binary_format/architecture is "universal" or "x86_64": its
+        # texture_format/* flags have no effect, and "arm64" adds an ETC2/ASTC
+        # variant of every such texture. A game whose preset differs would be
+        # publishing the wrong bytes under that key -- nothing here would
+        # notice. ci.yml compares the pack of a preset named
         # "Linux" or "macOS" with this one on every pull request
         # (ci/check_desktop_packs.sh).
         run: |

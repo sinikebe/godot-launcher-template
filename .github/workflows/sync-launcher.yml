@@ -121,6 +121,7 @@ jobs:
           WORKFLOW_DRIFT: ${{ steps.sync.outputs.workflow_drift }}
           WORKFLOW_DIFFERS: ${{ steps.sync.outputs.workflow_differs }}
           WORKFLOW_MISSING: ${{ steps.sync.outputs.workflow_missing }}
+          WORKFLOW_TWIN: ${{ steps.sync.outputs.workflow_twin }}
           WORKFLOW_RETIRED: ${{ steps.sync.outputs.workflow_retired }}
           WORKFLOW_UNREADABLE: ${{ steps.sync.outputs.workflow_unreadable }}
           WORKFLOW_REJECTED: ${{ steps.sync.outputs.workflow_rejected }}
@@ -152,26 +153,32 @@ jobs:
           # Reported separately, each as what the sync could show (#40, #52). A
           # workflow that is new upstream and absent here cannot be noticed any
           # other way -- there is no local file to compare against. One that
-          # differs is called changed upstream only when the template's has moved
-          # since this game last took it in, and nothing here says to copy over a
-          # file that exists: that would replace a game's own edit to it.
-          if [[ -n "$WORKFLOW_DRIFT$WORKFLOW_DIFFERS$WORKFLOW_MISSING$WORKFLOW_RETIRED$WORKFLOW_UNREADABLE" ]]; then
+          # differs is called changed upstream only when the template's history
+          # shows it: the copy here is an older version of the template's, or the
+          # template's has changed since this game last synced. Nothing here says
+          # to copy over a file that exists, which would replace a game's own edit
+          # to it; the run summary says which copies were never edited.
+          if [[ -n "$WORKFLOW_DRIFT$WORKFLOW_DIFFERS$WORKFLOW_MISSING$WORKFLOW_TWIN$WORKFLOW_RETIRED$WORKFLOW_UNREADABLE" ]]; then
             DRIFT_LIST=""
             if [[ -n "$WORKFLOW_DRIFT" ]]; then
               DRIFT_LIST="${DRIFT_LIST}
-          - Changed upstream since this game last took them in: \`$WORKFLOW_DRIFT\`"
+          - Changed upstream, out of date here: \`$WORKFLOW_DRIFT\`"
             fi
             if [[ -n "$WORKFLOW_DIFFERS" ]]; then
               DRIFT_LIST="${DRIFT_LIST}
-          - Differ from the template's, with no record yet of which side changed: \`$WORKFLOW_DIFFERS\`"
+          - Differ from the template's, with nothing to show which side changed: \`$WORKFLOW_DIFFERS\`"
             fi
             if [[ -n "$WORKFLOW_MISSING" ]]; then
               DRIFT_LIST="${DRIFT_LIST}
           - New upstream, not present here: \`$WORKFLOW_MISSING\`"
             fi
+            if [[ -n "$WORKFLOW_TWIN" ]]; then
+              DRIFT_LIST="${DRIFT_LIST}
+          - Here under one of .yml and .yaml, in the template under the other; compare the two: \`$WORKFLOW_TWIN\`"
+            fi
             if [[ -n "$WORKFLOW_RETIRED" ]]; then
               DRIFT_LIST="${DRIFT_LIST}
-          - No longer in the template under these names, still here: \`$WORKFLOW_RETIRED\`"
+          - No longer in the template under these names, still here; delete them unless you have made them your own: \`$WORKFLOW_RETIRED\`"
             fi
             if [[ -n "$WORKFLOW_UNREADABLE" ]]; then
               DRIFT_LIST="${DRIFT_LIST}
@@ -180,7 +187,7 @@ jobs:
             BODY="$BODY
 
           ---
-          **These workflows are yours to bring up to date by hand.** A token scoped to \`contents\` cannot write \`.github/workflows/\`, so the sync leaves them alone. Copying the template's file over one that differs replaces any edit of your own in it, such as a branch added to \`release.yml\`: copy it only if you have made none.
+          **These workflows are yours to bring up to date by hand.** A token scoped to \`contents\` cannot write \`.github/workflows/\`, so the sync leaves them alone. Copying the template's file over one that differs replaces any edit of your own in it, such as a branch added to \`release.yml\`: the sync run's summary says which of these were never edited here, and gives the commands.
           ${DRIFT_LIST}"
           fi
 

@@ -5,10 +5,13 @@
 # release.yml exports ONE desktop content pack, from the "Windows Desktop" preset,
 # and publishes it under content:windows, content:linux and content:macos. That is
 # sound only while the desktop presets export the same bytes, which they do until
-# one of them gets its own texture_format/* options or custom_features: a macOS
-# preset set to etc2_astc packs texture variants the desktop pack does not hold at
-# all, and a build made from that preset would be sent a pack it cannot use, with
-# no failing run (#62). Checked, not assumed.
+# one of them differs in what decides a pack's contents: custom_features on any
+# of them; texture_format/* on the Linux preset; and on the macOS preset
+# binary_format/architecture, since its texture_format/* options have no effect
+# (Godot 4.7). "universal" and "x86_64" export the desktop pack byte for byte;
+# "arm64" adds an ETC2/ASTC variant of every VRAM-compressed texture. A build made
+# from a preset that differs is sent a pack that is not the one it was exported
+# with, and no run fails (#62). Checked, not assumed.
 #
 # For each preset named exactly "Linux" or "macOS" in export_presets.cfg -- Godot's
 # own names for them, and for Linux the one release.yml builds from -- this exports
@@ -49,7 +52,7 @@ if (( ${#found[@]} == 0 )); then
 fi
 
 if grep -qE '^encrypt_pck[[:space:]]*=[[:space:]]*true' export_presets.cfg; then
-	echo "::notice::PCK encryption is on, so the content pack of ${found[*]} is not compared with the desktop one. Keep their texture_format/* options and custom_features the same as \"Windows Desktop\"."
+	echo "::notice::PCK encryption is on, so the content pack of ${found[*]} is not compared with the desktop one. Keep custom_features the same as \"Windows Desktop\" on each, texture_format/* too on \"Linux\", and binary_format/architecture at \"universal\" or \"x86_64\" on \"macOS\"."
 	exit 0
 fi
 
@@ -74,7 +77,13 @@ for preset in "${found[@]}"; do
 		echo "::error::The \"${preset}\" preset's content pack could not be exported, so it could not be compared with the desktop one." >&2
 		failed=1
 	elif ! cmp -s "$DESKTOP" "$pack"; then
-		echo "::error::The \"${preset}\" preset exports a different content pack from \"Windows Desktop\", but the release publishes the Windows one for it. Give the two presets the same texture_format/* options and custom_features." >&2
+		if [[ "$preset" == "macOS" ]]; then
+			# Its texture_format/* options change nothing; the architecture does.
+			advice="Set its binary_format/architecture to \"universal\" or \"x86_64\" (\"arm64\" adds ETC2/ASTC textures the desktop pack does not hold), and give the two presets the same custom_features."
+		else
+			advice="Give the two presets the same texture_format/* options and custom_features."
+		fi
+		echo "::error::The \"${preset}\" preset exports a different content pack from \"Windows Desktop\", but the release publishes the Windows one for it. ${advice}" >&2
 		failed=1
 	else
 		echo "The \"${preset}\" preset exports the same content pack as \"Windows Desktop\"."
