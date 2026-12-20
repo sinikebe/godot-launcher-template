@@ -35,17 +35,19 @@ with each job opting into the minimum it needs. Flag any job holding a scope it
 does not use. Note that a token scoped to `contents` cannot write
 `.github/workflows/` — that limitation is load-bearing in the sync design.
 
-`sync-launcher.yml` is one job, `pull-request`, for the same reason (#23, #100).
-It holds the write scopes, so it runs nothing the template supplies: only the
-game's own copy of `ci/sync_launcher.sh`, which copies files, then git and gh,
-and it uses no cache. The template's `ci/*.sh`, the Godot they install and the
-project first run in `ci.yml` on the sync's pull request, whose run GitHub holds
-until someone with write access selects "Approve workflows to run"; it runs in
-the pull request's own cache, which `release.yml` never restores. Flag anything
-that runs template code, Godot or the project in `sync-launcher.yml`, a cache or
-a second job added to it, and a write scope, a secret, or a cache `release.yml`
-restores, reaching `ci.yml`'s run on a pull request. `SyncWorkflow` in
-`ci/tests/test_sync_launcher.py` holds the sync's rules.
+`sync-launcher.yml` is one job, `pull-request` (#23, #100). It holds the write
+scopes, so it runs nothing the template supplies: only the game's own copy of
+`ci/sync_launcher.sh`, which copies files, then git and gh, and it uses no cache.
+The template's `ci/*.sh`, the Godot they install and the project first run in
+`ci.yml` on the sync's pull request, whose run GitHub holds until someone with
+write access selects "Approve workflows to run". What that run saves to the
+Actions cache stays in the pull request's own scope, which `release.yml` never
+restores; it may restore what `main` saved, as any pull request's run can. Flag
+anything that runs template code, Godot or the project in `sync-launcher.yml`, a
+cache or a second job added to it, and a write scope or a secret reaching
+`ci.yml`'s run on a pull request, or a way for that run to save a cache
+`release.yml` restores. `SyncWorkflow` in `ci/tests/test_sync_launcher.py` holds
+the sync's rules.
 
 **Secret handling.** The established rules in `ci/setup_keystore.sh` and
 `docs/UPDATES.md#signing`, which you should hold new code to:
