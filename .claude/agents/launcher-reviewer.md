@@ -313,8 +313,11 @@ bash ci/check_boot.sh
 Read what the boot logs, never just its exit status: Godot exits 0 after a parse
 error, a bad preload or a broken scene reference (#71), so a bare `--quit-after`
 boot passes on all three. `ci/check_boot.sh` boots the main scene with every
-autoload and fails on any `ERROR:`, `SCRIPT ERROR:` or `SHADER ERROR:` line. It sees
-about a second of boot: not an error behind a timer or a download. The
+autoload and fails on any line that begins `ERROR:`, `SCRIPT ERROR:` or
+`SHADER ERROR:`, except Godot's report at exit of what was left behind and a line a
+game's `BOOT_IGNORE` matches; a non-zero exit or a boot that outlasts
+`BOOT_TIMEOUT` fails it too. It sees about a second of boot: not an error behind a
+timer or a download. The
 tests above cover the changelog formatting and the staged-pack mount decision, but
 not version comparison in `check_for_updates()`, the download and install steps, or
 anything Android-specific -- reason about those directly, and state plainly which of

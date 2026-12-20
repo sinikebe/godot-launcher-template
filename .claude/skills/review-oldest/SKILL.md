@@ -125,10 +125,10 @@ shellcheck --severity=warning ci/*.sh                    # if installed
   bash ci/check_boot.sh                                  # if Godot is installed
 ```
 
-Judge a boot by what it logs, never by its exit status: Godot exits 0 after a
-parse error, a bad preload or a broken scene reference (#71), so a bare
+Judge a boot by what it logs, not by its exit status alone: Godot exits 0 after
+a parse error, a bad preload or a broken scene reference (#71), so a bare
 `--quit-after` boot passes on all three. `ci/check_boot.sh` fails on the error
-lines.
+lines, and on a boot that exits non-zero or never ends.
 
 Say which of these you actually ran. If a tool is missing from the environment,
 say that rather than implying the check passed.
