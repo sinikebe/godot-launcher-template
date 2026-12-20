@@ -2629,7 +2629,9 @@ func _write_json(path: String, data: Variant) -> bool:
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file == null:
 		return false
-	file.store_string(JSON.stringify(data, "\t"))
+	# Keys in the order they were given, not sorted, which JSON.stringify() does by
+	# default: the cached catalog's branches are listed in its own order (#146).
+	file.store_string(JSON.stringify(data, "\t", false))
 	return true
 
 
@@ -3347,7 +3349,7 @@ func full_changelog() -> Array:
 	var seen := {}
 	if source is Array:
 		for entry: Variant in source:
-			if entry is Dictionary:
+			if entry is Dictionary and _version_readable(entry):
 				var version := int(entry.get("content_version", -1))
 				if not seen.has(version):
 					seen[version] = true
@@ -3367,6 +3369,17 @@ func full_changelog() -> Array:
 	return entries
 
 
+## Whether int() can read [param entry]'s content version, as it can a number, a string,
+## a bool, or none at all. Not null, a Dictionary or an Array, from a cache written
+## partway or a manifest edited by hand: int() of one is a script error, which ended the
+## loop reading the history and lost all of it (#50). full_changelog() and
+## pending_changelog() leave such an entry out, so what reads their entries after them
+## -- the sort, _format_entries() -- never meets one.
+static func _version_readable(entry: Dictionary) -> bool:
+	var version: Variant = entry.get("content_version", 0)
+	return version is int or version is float or version is String or version is bool
+
+
 ## The patch notes covering everything between the installed build and the
 ## release on offer, newest first.
 ##
@@ -3379,7 +3392,8 @@ func pending_changelog() -> Array:
 
 	var result: Array = []
 	for entry: Variant in entries:
-		if entry is Dictionary and int(entry.get("content_version", 0)) > BuildInfo.content_version:
+		if entry is Dictionary and _version_readable(entry) \
+				and int(entry.get("content_version", 0)) > BuildInfo.content_version:
 			result.append(entry)
 	return result
 
@@ -3461,7 +3475,12 @@ func _format_entries(entries: Array, max_lines: int, mark_installed: bool) -> St
 			# has no glyph for U+2190 -- it measured zero width and drew nothing.
 			heading += tr("     <- installed")
 
-		if lines.size() >= max_lines:
+		# An entry starts only where its heading and at least one of its changes fit, after
+		# the blank line that separates it from the one before: a heading left with nothing
+		# under it said a release had no notes (#75). The first is let start on its
+		# heading alone, so that some heading is drawn at any cap of one line or more.
+		var needs := 1 if lines.is_empty() else 3
+		if lines.size() + needs > max_lines:
 			for change: Variant in changes:
 				dropped += _changes_in(change)
 			continue

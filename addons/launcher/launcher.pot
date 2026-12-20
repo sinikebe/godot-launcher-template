@@ -29,7 +29,7 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
 
-#: addons/launcher/update_service.gd:3462
+#: addons/launcher/update_service.gd:3476
 msgid "     <- installed"
 msgstr ""
 
@@ -227,7 +227,7 @@ msgid "Check for updates"
 msgstr ""
 
 #: addons/launcher/launcher.gd:1933
-#: addons/launcher/update_service.gd:3537
+#: addons/launcher/update_service.gd:3556
 msgid "Checking for updates…"
 msgstr ""
 
@@ -261,7 +261,7 @@ msgstr ""
 msgid "Confirm the update in the system installer. The game will reopen on the new version once the install finishes."
 msgstr ""
 
-#: addons/launcher/update_service.gd:3548
+#: addons/launcher/update_service.gd:3567
 msgid "Content update available (v%s)."
 msgstr ""
 
@@ -269,7 +269,7 @@ msgstr ""
 msgid "Content update · %s"
 msgstr ""
 
-#: addons/launcher/update_service.gd:2690
+#: addons/launcher/update_service.gd:2692
 msgid "Could not move the download into place."
 msgstr ""
 
@@ -277,7 +277,7 @@ msgstr ""
 msgid "Could not open the installer. Opened the releases page so you can download the APK directly."
 msgstr ""
 
-#: addons/launcher/update_service.gd:2818
+#: addons/launcher/update_service.gd:2820
 msgid "Could not reach GitHub. Check your connection."
 msgstr ""
 
@@ -286,19 +286,19 @@ msgstr ""
 msgid "Could not record the chosen build."
 msgstr ""
 
-#: addons/launcher/update_service.gd:2998
+#: addons/launcher/update_service.gd:3000
 msgid "Could not replace the game's files. Download the new build from the releases page."
 msgstr ""
 
-#: addons/launcher/update_service.gd:2783
+#: addons/launcher/update_service.gd:2785
 msgid "Could not start the request (error %d). Check your connection."
 msgstr ""
 
-#: addons/launcher/update_service.gd:2989
+#: addons/launcher/update_service.gd:2991
 msgid "Could not start the updater. The new build is at %s."
 msgstr ""
 
-#: addons/launcher/update_service.gd:2830
+#: addons/launcher/update_service.gd:2832
 msgid "Could not write the download to storage. Is the device full?"
 msgstr ""
 
@@ -324,7 +324,7 @@ msgid "Download update"
 msgstr ""
 
 #: addons/launcher/launcher.gd:1577
-#: addons/launcher/update_service.gd:3541
+#: addons/launcher/update_service.gd:3560
 msgid "Downloading…"
 msgstr ""
 
@@ -366,7 +366,7 @@ msgstr ""
 msgid "Following the latest takes each new build as an update. Choosing a build pins the game to it."
 msgstr ""
 
-#: addons/launcher/update_service.gd:3558
+#: addons/launcher/update_service.gd:3577
 msgid "Handed over to the installer."
 msgstr ""
 
@@ -510,12 +510,12 @@ msgstr ""
 msgid "New app build · %s"
 msgstr ""
 
-#: addons/launcher/update_service.gd:3552
+#: addons/launcher/update_service.gd:3571
 msgid "New app version available (v%s)."
 msgstr ""
 
-#: addons/launcher/update_service.gd:3546
-#: addons/launcher/update_service.gd:3551
+#: addons/launcher/update_service.gd:3565
+#: addons/launcher/update_service.gd:3570
 #. NOTE: more than one placeholder. To reorder them, use
 #. indexed forms (%1$s, %2$d, …). Swapping a bare %s and %d
 #. is a runtime error, not a typo.
@@ -540,7 +540,7 @@ msgstr ""
 msgid "None is kept now."
 msgstr ""
 
-#: addons/launcher/update_service.gd:3535
+#: addons/launcher/update_service.gd:3554
 msgid "Not checked yet."
 msgstr ""
 
@@ -631,7 +631,7 @@ msgstr ""
 msgid "Restart now"
 msgstr ""
 
-#: addons/launcher/update_service.gd:3555
+#: addons/launcher/update_service.gd:3574
 msgid "Restart to switch builds."
 msgstr ""
 
@@ -667,7 +667,7 @@ msgstr ""
 msgid "Running %s from %s, pinned to it."
 msgstr ""
 
-#: addons/launcher/update_service.gd:2971
+#: addons/launcher/update_service.gd:2973
 msgid "Running from the editor — the new build was saved to %s."
 msgstr ""
 
@@ -675,7 +675,7 @@ msgstr ""
 msgid "Running from the editor: stop and play the project again."
 msgstr ""
 
-#: addons/launcher/update_service.gd:2828
+#: addons/launcher/update_service.gd:2830
 msgid "Secure connection failed."
 msgstr ""
 
@@ -733,20 +733,20 @@ msgstr ""
 msgid "The builds this app updates to by itself."
 msgstr ""
 
-#: addons/launcher/update_service.gd:2826
+#: addons/launcher/update_service.gd:2828
 msgid "The connection dropped part-way through. Try again."
 msgstr ""
 
-#: addons/launcher/update_service.gd:2820
+#: addons/launcher/update_service.gd:2822
 msgid "The connection timed out."
 msgstr ""
 
-#: addons/launcher/update_service.gd:2832
+#: addons/launcher/update_service.gd:2834
 msgid "The download failed (error %d)."
 msgstr ""
 
-#: addons/launcher/update_service.gd:2684
-#: addons/launcher/update_service.gd:3062
+#: addons/launcher/update_service.gd:2686
+#: addons/launcher/update_service.gd:3064
 msgid "The download is corrupted (checksum mismatch) and was discarded."
 msgstr ""
 
@@ -788,27 +788,27 @@ msgstr ""
 msgid "The list of builds could not be loaded: %s"
 msgstr ""
 
-#: addons/launcher/update_service.gd:2653
+#: addons/launcher/update_service.gd:2655
 msgid "The manifest entry has no download URL."
 msgstr ""
 
 #: addons/launcher/update_service.gd:1594
-#: addons/launcher/update_service.gd:2679
+#: addons/launcher/update_service.gd:2681
 msgid "The manifest is missing a checksum for this download."
 msgstr ""
 
 #: addons/launcher/update_service.gd:586
 #: addons/launcher/update_service.gd:1251
 #: addons/launcher/update_service.gd:1280
-#: addons/launcher/update_service.gd:3003
+#: addons/launcher/update_service.gd:3005
 msgid "The new app build is installed. Start the game again to run it."
 msgstr ""
 
-#: addons/launcher/update_service.gd:2801
+#: addons/launcher/update_service.gd:2803
 msgid "The server answered with HTTP %d."
 msgstr ""
 
-#: addons/launcher/update_service.gd:3308
+#: addons/launcher/update_service.gd:3310
 msgid "The update check did not finish. Try again, and if this keeps happening, reinstall the app."
 msgstr ""
 
@@ -834,7 +834,7 @@ msgstr ""
 msgid "The update manifest is malformed."
 msgstr ""
 
-#: addons/launcher/update_service.gd:2949
+#: addons/launcher/update_service.gd:2951
 msgid "The update manifest lists files this app cannot install."
 msgstr ""
 
@@ -872,7 +872,7 @@ msgstr ""
 msgid "This build was stamped for branch \"%s\", which is not a usable branch name: letters, digits, dot, underscore and hyphen only, starting with a letter or digit."
 msgstr ""
 
-#: addons/launcher/update_service.gd:3061
+#: addons/launcher/update_service.gd:3063
 msgid "This game's folder cannot be written to, so the new build cannot install itself. Download it from the releases page."
 msgstr ""
 
@@ -884,7 +884,7 @@ msgstr ""
 msgid "Try again"
 msgstr ""
 
-#: addons/launcher/update_service.gd:3539
+#: addons/launcher/update_service.gd:3558
 msgid "Up to date."
 msgstr ""
 
@@ -908,11 +908,11 @@ msgstr ""
 msgid "Update ready"
 msgstr ""
 
-#: addons/launcher/update_service.gd:3556
+#: addons/launcher/update_service.gd:3575
 msgid "Update ready — restart to finish."
 msgstr ""
 
-#: addons/launcher/update_service.gd:3543
+#: addons/launcher/update_service.gd:3562
 msgid "Verifying download…"
 msgstr ""
 
@@ -998,7 +998,7 @@ msgstr ""
 msgid "v%s"
 msgstr ""
 
-#: addons/launcher/update_service.gd:3458
+#: addons/launcher/update_service.gd:3472
 #. NOTE: more than one placeholder. To reorder them, use
 #. indexed forms (%1$s, %2$d, …). Swapping a bare %s and %d
 #. is a runtime error, not a typo.
@@ -1028,7 +1028,7 @@ msgstr ""
 msgid "{day} {month}, {time}"
 msgstr ""
 
-#: addons/launcher/update_service.gd:3486
+#: addons/launcher/update_service.gd:3505
 msgid "…and %d more change."
 msgid_plural "…and %d more changes."
 msgstr[0] ""
