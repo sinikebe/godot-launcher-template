@@ -292,13 +292,13 @@ There is a small test suite -- `ci/tests/` -- and the import-and-boot check is t
 safety net behind it. The tests cover the changelog formatting, the pack mount guards,
 `ci/make_manifest.py`, the release scripts `ci/collect_changes.sh`, `ci/prepare_build.sh`,
 `ci/publish_release.sh` and `ci/setup_keystore.sh` (against a fake `gh` and `keytool`), `ci/check_play_scene.sh`
-(against a fake `godot`: it boots `play_scene` and fails on what the scene logs, because Godot exits 0 after a
-runtime error), and a rehearsal of the end of
+and `ci/check_boot.sh` (against a fake `godot`: they boot `play_scene` and the main scene and fail on what is
+logged, because Godot exits 0 after an error), and a rehearsal of the end of
 `release.yml` (`ci/release_dry_run.sh`); an upload to GitHub and the install-over-the-old-version path
 are still untested.
 
 ```bash
-python3 -B -m unittest discover -s ci/tests -v
+python3 -I -B -m unittest discover -s ci/tests -v
 HOME=$(mktemp -d) ~/godot/godot --headless --path . --script ci/tests/run_gd_tests.gd
 ```
 
@@ -307,10 +307,17 @@ existing launcher state. Then import and boot:
 
 ```bash
 ~/godot/godot --headless --path . --import
-~/godot/godot --headless --path . --quit-after 180
+bash ci/check_boot.sh
 ```
 
-Boot alone catches parse errors, bad preloads, and broken scene references. The
+Read what the boot logs, never just its exit status: Godot exits 0 after a parse
+error, a bad preload or a broken scene reference (#71), so a bare `--quit-after`
+boot passes on all three. `ci/check_boot.sh` boots the main scene with every
+autoload and fails on any line that begins `ERROR:`, `SCRIPT ERROR:` or
+`SHADER ERROR:`, except Godot's report at exit of what was left behind and a line a
+game's `BOOT_IGNORE` matches; a non-zero exit or a boot that outlasts
+`BOOT_TIMEOUT` fails it too. It sees about a second of boot: not an error behind a
+timer or a download. The
 tests above cover the changelog formatting and the staged-pack mount decision, but
 not version comparison in `check_for_updates()`, the download and install steps, or
 anything Android-specific -- reason about those directly, and state plainly which of
