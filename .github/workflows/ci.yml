@@ -147,18 +147,14 @@ jobs:
         run: ~/godot/godot --headless --path . --import
 
       - name: Check for script and scene errors
-        # Loads every autoload and the main scene, then quits. Any parse error,
-        # bad preload or broken scene reference fails the job here.
-        #
-        # With a scratch HOME and XDG dirs, so user:// starts empty as it does on a
-        # fresh GitHub machine. On a runner that keeps its home between jobs, the
-        # settings, update state or downloaded pack an earlier run left there would
-        # otherwise carry into this one.
-        run: |
-          scratch="$(mktemp -d)"
-          trap 'rm -rf "$scratch"' EXIT
-          HOME="$scratch" XDG_DATA_HOME="$scratch/data" XDG_CONFIG_HOME="$scratch/config" XDG_CACHE_HOME="$scratch/cache" \
-            ~/godot/godot --headless --path . --quit-after 120
+        # Boots the project as a player's launch does: every autoload and the main
+        # scene, then quits. Godot exits 0 after a parse error, a bad preload or a
+        # broken scene reference, so this step, which went by the exit status,
+        # passed on all three (#71). ci/check_boot.sh reads what the boot logged
+        # and fails on it, in a scratch HOME so that user:// starts empty. A
+        # launcher sync keeps that script current: only this step has to be
+        # copied across by hand.
+        run: bash ci/check_boot.sh
 
       - name: Check that Play's scene runs
         # The boot above runs the launcher. A game's own scenes are reached only
@@ -230,20 +226,15 @@ jobs:
           mkdir -p build/content
           ~/godot/godot --headless --path . --export-pack "Android" build/content/content-android.pck
           ~/godot/godot --headless --path . --export-pack "Windows Desktop" build/content/content-desktop.pck
-          # The desktop pack is published for Linux too, which is right only while the
-          # Linux preset exports the same bytes (see release.yml). A game with a
-          # "Linux" preset is checked here.
-          if grep -qE '^name[[:space:]]*=[[:space:]]*"Linux"[[:space:]]*$' export_presets.cfg; then
-            ~/godot/godot --headless --path . --export-pack "Linux" build/content/content-linux-check.pck
-            if grep -qE '^encrypt_pck[[:space:]]*=[[:space:]]*true' export_presets.cfg; then
-              # Encrypted with a random seed, two exports of one pack differ as well.
-              echo "::notice::PCK encryption is on, so the \"Linux\" preset's content pack is not compared with the desktop one. Keep their texture_format/* options and custom_features the same."
-            elif ! cmp -s build/content/content-desktop.pck build/content/content-linux-check.pck; then
-              echo "::error::The \"Linux\" preset exports a different content pack from \"Windows Desktop\", but the release publishes the Windows one for Linux. Give the two presets the same texture_format/* options and custom_features."
-              exit 1
-            fi
-            rm build/content/content-linux-check.pck
-          fi
+
+      - name: Check the desktop presets export the same content pack
+        # The desktop pack above is published for Linux and macOS too, which is
+        # right only while a preset named "Linux" or "macOS" exports the same
+        # bytes (see release.yml). Checked, not assumed; with neither preset,
+        # nothing extra is exported. See ci/check_desktop_packs.sh, which a
+        # launcher sync keeps current: only this step has to be copied across by
+        # hand.
+        run: bash ci/check_desktop_packs.sh build/content/content-desktop.pck
 
       - name: Rehearse the release assembly and publish script
         # Until this step, nothing on a pull request ran the end of release.yml:

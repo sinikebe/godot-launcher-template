@@ -254,15 +254,16 @@ same way through `ci.yml` and publish nothing, so open one: a push straight to
   default one (`dev`, as shipped) publishes a separate [prerelease
   build](docs/UPDATES.md#trying-a-change-on-a-device-before-it-ships). Add your
   default branch to that list if it is not `main`, and take `dev` out if your
-  game uses that branch for something else. After either edit, the daily sync
-  reports `release.yml` as changed upstream on every run: the difference it sees
-  is your own. Copy the template's version across only when it really has
-  changed, then put your edit back.
+  game uses that branch for something else. The daily sync leaves an edit of
+  your own alone: it reports `release.yml` only when the template's has changed
+  since your last sync. Bring that change into your file then, and keep your
+  edit; copying the template's file over yours would drop it.
 
 ### Repository settings
 
 These are set under *Settings → Secrets and variables → Actions*. None is a
-workflow edit, so none shows up as drift on a launcher sync.
+workflow edit, so none has to be carried across when the template changes a
+workflow.
 
 | Name | Kind | Does |
 |---|---|---|
@@ -697,9 +698,9 @@ Things to watch:
   parse, the launcher logs `launcher_hooks.gd could not be loaded; carrying on
   without it` and runs without it: no catalogs registered, no buttons wired,
   and with `play_scene` empty no Play. Updates keep working, so the next content
-  update can repair it. The CI boot check does not fail on this (#71), so look
-  for that line before you ship. An error while the function runs stops the
-  rest of the function, and nothing else.
+  update can repair it. The CI boot check (`ci/check_boot.sh`) fails on the
+  parse error, if your `ci.yml` has the step that runs it. An error while the
+  function runs stops the rest of the function, and nothing else.
 - **Once an app build has shipped the file, keep it.** A content update can
   replace the file but never remove it. Delete it from the project and devices
   carry on running the copy their app build shipped. To retire it, ship one
@@ -820,16 +821,21 @@ Review the diff, approve its workflows to run, wait for its checks, then merge
 it yourself. A sync run updates the pull request only when the template has
 moved, and its checks then wait for approval again.
 
-The synced revision is recorded in `addons/launcher/.launcher-sync.json`.
+The synced revision is recorded in `addons/launcher/.launcher-sync.json`, with a
+hash of each of the template's workflows as your game last took it in.
 
 A token scoped to `contents` is not allowed to write `.github/workflows/`, so the
-starter workflows are **not** synced. When they change upstream — or when the
-template adds one you do not have — the sync says so in the run summary of every
-sync run, and in the pull request body when one is opened. You copy them across
-by hand. The sync cannot tell an edit of your own from a change upstream. A
-branch you added to `release.yml` therefore gets that file reported on every
-run, and copying it across drops your branch, so put the edit back after
-copying.
+starter workflows are **not** synced. When one changes upstream, or the template
+adds one you do not have, or drops or renames one you still have, the sync says
+so in the run summary and in the pull request body when one is opened, and you
+bring it across by hand. An edit of your own is not reported: from the hashes in
+its record, the sync knows whether the template's file has changed since your
+last sync, and says nothing while it has not. A branch you added to
+`release.yml` is left in peace until the template changes that file; bring the
+change into yours then, as copying the template's file over it would drop your
+branch. A copy you never edited and never updated goes on being reported until
+you update it. See [The sync says my workflows have
+drifted](docs/TROUBLESHOOTING.md#the-sync-says-my-workflows-have-drifted).
 
 > A pull request opened with `GITHUB_TOKEN` gets its workflow runs in an
 > approval-required state: nothing runs on the sync's pull request until someone
@@ -838,8 +844,8 @@ copying.
 >
 > A game whose workflows predate #100 has the older `sync-launcher.yml`, which
 > imports and boots the synced project before opening the pull request. The
-> sync's pull request lists it as changed upstream: copy it, and `ci.yml`, across
-> by hand to stop the template's code running before you review it.
+> sync's pull request lists it as differing from the template's: copy it, and
+> `ci.yml`, across by hand to stop the template's code running before you review it.
 
 ### What a sync trusts
 

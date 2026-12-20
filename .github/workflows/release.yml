@@ -18,7 +18,7 @@ name: Release
 #
 # Two repository variables (Settings -> Secrets and variables -> Actions ->
 # Variables) change where it runs and publishes, with no edit to this file -- an
-# edit would show up as drift on every launcher sync:
+# edit has to be carried across by hand whenever the template changes this file:
 #   RELEASE_REPO    owner/name of a separate public repository that holds only
 #                   releases, for a game whose code is private. Needs the
 #                   RELEASE_TOKEN secret. Unset publishes here.
@@ -223,9 +223,9 @@ jobs:
         # texture_format/* flags and custom_features. A game that adds a macOS
         # preset with etc2_astc, or a Linux preset with its own custom_features,
         # breaks it and would be publishing the wrong bytes under those keys --
-        # nothing here would notice. ci.yml compares the "Linux" preset's pack with
-        # this one on every pull request; a game that adds a macOS preset should
-        # diff its pack against this one.
+        # nothing here would notice. ci.yml compares the pack of a preset named
+        # "Linux" or "macOS" with this one on every pull request
+        # (ci/check_desktop_packs.sh).
         run: |
           mkdir -p build/content
           ~/godot/godot --headless --path . --export-pack "Android" build/content/content-android.pck

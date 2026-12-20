@@ -412,9 +412,38 @@ neither is code behind `await RenderingServer.frame_post_draw`, which never
 completes headless.
 
 If your `ci.yml` has no such step, copy it from the template's. The sync keeps
-`ci/check_play_scene.sh` current but cannot write workflows, and reports
-`ci.yml` as having drifted until you do
+`ci/check_play_scene.sh` current but cannot write workflows, and names `ci.yml`
+when the template's changes
 ([The sync says my workflows have drifted](#the-sync-says-my-workflows-have-drifted)).
+
+### The CI boot check fails
+
+The **Check for script and scene errors** step in `ci.yml` runs
+`ci/check_boot.sh`, which boots the project headless for about a second, every
+autoload and the main scene, as a player's launch does, and fails when anything
+logs an error. Godot exits 0 after a parse error, a `preload` of a missing file
+or a scene that names a missing resource, so the step reads what was printed.
+The log above the red line has the error and where it came from:
+
+```
+SCRIPT ERROR: Parse Error: Cannot find member "RELEASE_BRANCH" in base "res://build_version.gd".
+ERROR: Failed to load script "res://addons/launcher/build_info.gd" with error "Parse error".
+```
+
+Fix that, and push. A `push_error()` of your own in an autoload or in
+`launcher_hooks.gd` counts as an error too, as it does for Play's scene, and the
+same lines are left out: warnings, and what Godot reports leaving behind as it
+exits. It runs with no window or display, so see the list above for code that
+needs one. A boot that never ends is stopped after two minutes (`BOOT_TIMEOUT`,
+in seconds, under `env:` on the step, changes the limit). To reproduce it:
+
+```bash
+bash ci/check_boot.sh      # Godot at $GODOT, else ~/godot/godot
+```
+
+A `ci.yml` copied before this step ran the script boots the project with
+`godot --headless --path . --quit-after 120` and passes whatever is logged. Copy
+the step from the template's.
 
 ### The CI check on the launcher's screen fails
 
@@ -608,28 +637,49 @@ request opened with the built-in `GITHUB_TOKEN` until someone with write access
 selects **Approve workflows to run** in the pull request: review the template's
 changes first, as nothing of them has run yet (#100). Where no such button
 appears, close the pull request and reopen it to run your CI. A personal access
-token would run it unasked, but only by editing `sync-launcher.yml`, which the
-sync then reports as changed upstream on every run, and it would run the
-template's code before anyone reviews it.
+token would run it unasked, but only by editing `sync-launcher.yml`, and it
+would run the template's code before anyone reviews it.
 
 ### The sync says my workflows have drifted
 
 Workflow files are the one thing that cannot be synced: a token scoped to
 `contents` is not allowed to write `.github/workflows/`. The sync names which
-ones, in the run summary of every sync run and in the PR body when one is
-opened, under two headings: *changed upstream* (you have the file, it differs)
-and *new upstream, not present here* (the template added or split a workflow
-and you do not have it at all).
+ones, in the run summary and in the PR body when one is opened. The sync's
+record (`addons/launcher/.launcher-sync.json`) keeps a hash of each of the
+template's workflows as your game last took it in, so it can say which side
+changed:
 
-**Fix:** copy them across by hand, then put back any edit of your own, such as
-a branch you added to `release.yml`. The runner each job uses and the repository
-releases go to are repository variables, not edits, so they never count as
-drift; see [Running the workflows on your own
-machine](UPDATES.md#running-the-workflows-on-your-own-machine).
+- *Changed upstream since this game last took them in.* The template's file has
+  changed since your last sync. If yours has edits of your own, such as a branch
+  added to `release.yml`, it is named until that sync's pull request is merged,
+  and not again until the template next changes it. If yours is the older
+  version untouched, it is named on every run until you bring it up to date.
+- *Differ from the template's, with no record yet of which side changed.* Your
+  record predates the hashes, or the file is one the record does not name. This
+  stops once the next sync's pull request is merged.
+- *New upstream, not present here.* The template added or split a workflow, and
+  you do not have it at all.
+- *No longer in the template under these names, still here.* The template
+  dropped the workflow, or renamed it between `.yml` and `.yaml`, and your copy
+  still runs. A workflow of your own is never listed. Delete it, or edit it to
+  make it yours.
+- *Could not be read here, so not compared.* Check the file's permissions.
+
+A file that differs only by your own edit, with the template's unchanged since
+your last sync, is not reported at all.
+
+**Fix:** look at what changed, then bring it across. Copying the template's
+file over yours replaces any edit of your own in it, and a `release.yml` copied
+over one with your branch in it stops that branch's releases with no failing
+run: copy a file only if you have not edited it, and otherwise make the
+template's change in yours. The runner each job uses and the repository releases
+go to are repository variables, not edits; see [Running the workflows on your
+own machine](UPDATES.md#running-the-workflows-on-your-own-machine).
 
 ```bash
 rm -rf /tmp/lt && git clone --depth 1 https://github.com/sinikebe/godot-launcher-template /tmp/lt
-cp /tmp/lt/.github/workflows/*.yml .github/workflows/
+git diff --no-index .github/workflows/ci.yml /tmp/lt/.github/workflows/ci.yml   # what differs
+cp /tmp/lt/.github/workflows/ci.yml .github/workflows/                          # only if yours has no edit of your own
 ```
 
 If the run also warns that upstream workflow filenames "are not plain names",

@@ -394,8 +394,10 @@ exceptions. A symbolic link, such as a library's soname link, goes in as a copy 
 the file it points to, which must be inside the export. And the `Linux` preset must
 export for x86_64 (`binary_format/architecture`): its build is published as
 `<Game>.x86_64`, which is the architecture the launcher checks, so a build for
-another one stops the release. With PCK encryption on, `ci.yml` cannot compare the
-`Linux` preset's content pack with the desktop one byte for byte, and only notes it.
+another one stops the release. `ci.yml` compares the content pack of a preset named
+`Linux` or `macOS` with the desktop one byte for byte (`ci/check_desktop_packs.sh`),
+since the desktop pack is the one published for all three; with PCK encryption on it
+cannot, and only notes it.
 
 To adopt this in a game that already ships:
 
@@ -597,7 +599,7 @@ is enough: the launcher reads its config after mounting the content pack.
 Actions minutes are charged on a private repository, so a game may run its jobs
 on a [self-hosted runner](https://docs.github.com/en/actions/hosting-your-own-runners)
 instead. Two repository variables pick the runner, with no edit to the workflows,
-which would otherwise show up as drift on every launcher sync:
+which you would otherwise have to carry across whenever the template changes them:
 
 | Variable | Jobs | Unset |
 |---|---|---|

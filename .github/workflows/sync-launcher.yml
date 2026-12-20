@@ -97,8 +97,8 @@ jobs:
           BRANCH: launcher-sync
           BASE: ${{ github.event.repository.default_branch }}
           # Everything below comes from the TEMPLATE repository, not this one:
-          # SUBJECT is its HEAD commit subject, WORKFLOW_DRIFT and
-          # WORKFLOW_MISSING are lists of its workflow filenames. A `${{ }}` is
+          # SUBJECT is its HEAD commit subject, and the WORKFLOW_* lists are
+          # workflow filenames, most of them its own. A `${{ }}` is
           # substituted into the script as text before bash parses it, so
           # interpolating any of them directly would let a commit subject or a
           # filename run commands here -- with this job's contents:write and
@@ -119,7 +119,10 @@ jobs:
           COMMIT: ${{ steps.sync.outputs.commit }}
           SUBJECT: ${{ steps.sync.outputs.subject }}
           WORKFLOW_DRIFT: ${{ steps.sync.outputs.workflow_drift }}
+          WORKFLOW_DIFFERS: ${{ steps.sync.outputs.workflow_differs }}
           WORKFLOW_MISSING: ${{ steps.sync.outputs.workflow_missing }}
+          WORKFLOW_RETIRED: ${{ steps.sync.outputs.workflow_retired }}
+          WORKFLOW_UNREADABLE: ${{ steps.sync.outputs.workflow_unreadable }}
           WORKFLOW_REJECTED: ${{ steps.sync.outputs.workflow_rejected }}
           # GitHub-controlled and not attacker-influenced, but routed the same
           # way so the rule stays one a reviewer can check by eye: no `${{ }}`
@@ -146,23 +149,38 @@ jobs:
 
           **Merge once they pass** -- merging publishes a release to players."
 
-          # Two categories, reported separately. A workflow that is new upstream
-          # and absent here cannot be noticed any other way -- there is no local
-          # file to compare against, and nothing on disk to look at.
-          if [[ -n "$WORKFLOW_DRIFT$WORKFLOW_MISSING" ]]; then
+          # Reported separately, each as what the sync could show (#40, #52). A
+          # workflow that is new upstream and absent here cannot be noticed any
+          # other way -- there is no local file to compare against. One that
+          # differs is called changed upstream only when the template's has moved
+          # since this game last took it in, and nothing here says to copy over a
+          # file that exists: that would replace a game's own edit to it.
+          if [[ -n "$WORKFLOW_DRIFT$WORKFLOW_DIFFERS$WORKFLOW_MISSING$WORKFLOW_RETIRED$WORKFLOW_UNREADABLE" ]]; then
             DRIFT_LIST=""
             if [[ -n "$WORKFLOW_DRIFT" ]]; then
               DRIFT_LIST="${DRIFT_LIST}
-          - Changed upstream: \`$WORKFLOW_DRIFT\`"
+          - Changed upstream since this game last took them in: \`$WORKFLOW_DRIFT\`"
+            fi
+            if [[ -n "$WORKFLOW_DIFFERS" ]]; then
+              DRIFT_LIST="${DRIFT_LIST}
+          - Differ from the template's, with no record yet of which side changed: \`$WORKFLOW_DIFFERS\`"
             fi
             if [[ -n "$WORKFLOW_MISSING" ]]; then
               DRIFT_LIST="${DRIFT_LIST}
           - New upstream, not present here: \`$WORKFLOW_MISSING\`"
             fi
+            if [[ -n "$WORKFLOW_RETIRED" ]]; then
+              DRIFT_LIST="${DRIFT_LIST}
+          - No longer in the template under these names, still here: \`$WORKFLOW_RETIRED\`"
+            fi
+            if [[ -n "$WORKFLOW_UNREADABLE" ]]; then
+              DRIFT_LIST="${DRIFT_LIST}
+          - Could not be read here, so not compared: \`$WORKFLOW_UNREADABLE\`"
+            fi
             BODY="$BODY
 
           ---
-          **These workflows must be copied by hand.** A token scoped to \`contents\` cannot write \`.github/workflows/\`, so the sync leaves them alone.
+          **These workflows are yours to bring up to date by hand.** A token scoped to \`contents\` cannot write \`.github/workflows/\`, so the sync leaves them alone. Copying the template's file over one that differs replaces any edit of your own in it, such as a branch added to \`release.yml\`: copy it only if you have made none.
           ${DRIFT_LIST}"
           fi
 

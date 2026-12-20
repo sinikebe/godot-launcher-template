@@ -52,11 +52,64 @@ fi
 # state it was written for: once a game merges its sync pull request,
 # PREVIOUS_SHA equals SHA on every later scheduled run, and the check never ran
 # again.
+#
+# What it reports is what it can show (#52). The record keeps, for each of the
+# template's workflows, the hash it had when this game last took it in: so a
+# copy that differs is reported as changed upstream only when the template's has
+# moved since, and a game's own edit -- a branch added to release.yml, a step of
+# its own in ci.yml -- is left in peace until there is something new to bring
+# across. A copy still byte for byte the version the record names is the other
+# case: out of date and never edited, so it goes on being reported until it is
+# brought up to date. With no record of a file yet, all that can be said is that
+# the two differ, and that is all that is said.
+#
+# "name hash" lines. Empty for a record written before these were kept.
+RECORDED_WORKFLOWS="$WORK/recorded-workflows"
+: > "$RECORDED_WORKFLOWS"
+if [[ -f "$RECORD" ]]; then
+	python3 -I - "$RECORD" > "$RECORDED_WORKFLOWS" <<'PY' || : > "$RECORDED_WORKFLOWS"
+import json, re, sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as fh:
+        workflows = json.load(fh).get("workflows")
+except (OSError, ValueError, AttributeError):
+    workflows = None
+# The record is this repository's own file, but these reach the same sinks as the
+# template's filenames below, so they are held to the same shape.
+if isinstance(workflows, dict):
+    for name, digest in workflows.items():
+        if (re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]*\.ya?ml", str(name))
+                and re.fullmatch(r"[0-9a-f]{40,64}", str(digest))):
+            print(name, digest)
+PY
+fi
+
+recorded_hash() {
+	awk -v name="$1" '$1 == name { print $2; exit }' "$RECORDED_WORKFLOWS"
+}
+
+# The file's bytes as git names them. Compared as hashes, not with diff: a diff
+# that is not installed, or a file that cannot be read, exits non-zero exactly as
+# a difference does, and every workflow was then reported as changed (#40).
+workflow_hash() {
+	git hash-object --no-filters -- "$1" 2>/dev/null
+}
+
+# What the next record will hold, written only when there is something to sync.
+NEXT_WORKFLOWS="$WORK/next-workflows"
+: > "$NEXT_WORKFLOWS"
+
 WORKFLOW_CHANGED=()
+WORKFLOW_DIFFERS=()
 WORKFLOW_MISSING=()
+WORKFLOW_RETIRED=()
+WORKFLOW_UNREADABLE=()
 WORKFLOW_REJECTED=0
-for candidate in "$WORK/template/.github/workflows/"*.yml; do
-	[[ -e "$candidate" ]] || continue
+# Both extensions: GitHub loads .yaml as it loads .yml, and a glob for one let a
+# workflow the template had renamed to the other go unseen (#40).
+for candidate in "$WORK/template/.github/workflows/"*.yml "$WORK/template/.github/workflows/"*.yaml; do
+	[[ -f "$candidate" ]] || continue
 	name="$(basename "$candidate")"
 	# This name comes from the TEMPLATE repository, so it is attacker-controlled
 	# if that repository is compromised. Git allows every byte but "/" and NUL in
@@ -80,14 +133,13 @@ for candidate in "$WORK/template/.github/workflows/"*.yml; do
 	# called workflow, and an earlier version of this allowlist rejected it,
 	# hiding a real new workflow and announcing it as though it were hostile.
 	# GitHub loads any .yml in .github/workflows/ whatever it is named.
-	#
-	# .yaml is permitted here but unreachable while the glob above is *.yml only
-	# (see the drift-detection gaps issue); matching it now means the glob can be
-	# widened without this line silently rejecting everything it newly finds.
 	if [[ ! "$name" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*\.ya?ml$ ]]; then
 		WORKFLOW_REJECTED=$((WORKFLOW_REJECTED + 1))
 		continue
 	fi
+	theirs="$(workflow_hash "$candidate")" || theirs=""
+	was="$(recorded_hash "$name")"
+	keep="$theirs"
 	mine=".github/workflows/${name}"
 	if [[ ! -f "$mine" ]]; then
 		# Upstream-only: the template added a workflow, or split an existing one
@@ -96,8 +148,49 @@ for candidate in "$WORK/template/.github/workflows/"*.yml; do
 		# drift a game cannot notice for itself, because there is nothing on
 		# disk to look at.
 		WORKFLOW_MISSING+=("$name")
-	elif ! diff -q "$candidate" "$mine" >/dev/null 2>&1; then
+	elif ! ours="$(workflow_hash "$mine")" || [[ -z "$ours" || -z "$theirs" ]]; then
+		# Not compared is not the same as different, and is said as itself.
+		WORKFLOW_UNREADABLE+=("$name")
+		keep="${was:-$theirs}"
+	elif [[ "$ours" == "$theirs" ]]; then
+		:
+	elif [[ -z "$was" ]]; then
+		WORKFLOW_DIFFERS+=("$name")
+	elif [[ "$was" != "$theirs" ]]; then
 		WORKFLOW_CHANGED+=("$name")
+		# Still the version the record names, never edited: it stays recorded as
+		# that version, and so stays reported, until it is brought up to date.
+		if [[ "$ours" == "$was" ]]; then
+			keep="$was"
+		fi
+	fi
+	if [[ -n "$keep" ]]; then
+		printf '%s %s\n' "$name" "$keep" >> "$NEXT_WORKFLOWS"
+	fi
+done
+
+# The other direction: a workflow here that the template no longer has (#40). The
+# loop above reads the template's files, so it could never name one. Only a file
+# shown to be the template's is reported, never a workflow of the game's own: one
+# the record names, or one the template now has under the other extension, which
+# is a rename, and GitHub would go on running the old file beside the new.
+for mine in .github/workflows/*.yml .github/workflows/*.yaml; do
+	[[ -f "$mine" ]] || continue
+	name="$(basename "$mine")"
+	[[ "$name" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*\.ya?ml$ ]] || continue
+	[[ ! -e "$WORK/template/.github/workflows/${name}" ]] || continue
+	case "$name" in
+		*.yml) twin="${name%.yml}.yaml" ;;
+		*) twin="${name%.yaml}.yml" ;;
+	esac
+	was="$(recorded_hash "$name")"
+	if [[ -n "$was" || -f "$WORK/template/.github/workflows/${twin}" ]]; then
+		WORKFLOW_RETIRED+=("$name")
+		# As above: an unedited copy of the template's stays on record, and
+		# reported, until it is deleted. An edited one has become the game's own.
+		if [[ -n "$was" && "$(workflow_hash "$mine" || true)" == "$was" ]]; then
+			printf '%s %s\n' "$name" "$was" >> "$NEXT_WORKFLOWS"
+		fi
 	fi
 done
 
@@ -105,12 +198,24 @@ done
 # end. The previous string form accumulated "${name} " and carried a trailing
 # space into the pull request body, where it rendered inside the backticks.
 CHANGED_LIST=""
+DIFFERS_LIST=""
 MISSING_LIST=""
+RETIRED_LIST=""
+UNREADABLE_LIST=""
 if (( ${#WORKFLOW_CHANGED[@]} > 0 )); then
 	CHANGED_LIST="${WORKFLOW_CHANGED[*]}"
 fi
+if (( ${#WORKFLOW_DIFFERS[@]} > 0 )); then
+	DIFFERS_LIST="${WORKFLOW_DIFFERS[*]}"
+fi
 if (( ${#WORKFLOW_MISSING[@]} > 0 )); then
 	MISSING_LIST="${WORKFLOW_MISSING[*]}"
+fi
+if (( ${#WORKFLOW_RETIRED[@]} > 0 )); then
+	RETIRED_LIST="${WORKFLOW_RETIRED[*]}"
+fi
+if (( ${#WORKFLOW_UNREADABLE[@]} > 0 )); then
+	UNREADABLE_LIST="${WORKFLOW_UNREADABLE[*]}"
 fi
 
 # Report to the job log and to the run summary.
@@ -121,7 +226,8 @@ fi
 # written here, by the script itself, so it does not depend on a later step
 # running.
 drift_report() {
-	if [[ -z "$CHANGED_LIST$MISSING_LIST" ]] && (( WORKFLOW_REJECTED == 0 )); then
+	local all="$CHANGED_LIST$DIFFERS_LIST$MISSING_LIST$RETIRED_LIST$UNREADABLE_LIST"
+	if [[ -z "$all" ]] && (( WORKFLOW_REJECTED == 0 )); then
 		return 0
 	fi
 
@@ -130,37 +236,72 @@ drift_report() {
 	# annotation surfaces in the Actions list without one. Safe to build from these
 	# names only because the allowlist above admits nothing the runner or a
 	# markdown renderer decodes -- no %, no backtick, no @, no control character.
+	#
+	# None of them says "copy it across" of a file that exists here: copying
+	# replaces a game's own edit, and a release.yml copied over one with a branch
+	# added to it stops that branch's releases with no failing run (#52).
 	if [[ -n "$CHANGED_LIST" ]]; then
-		echo "::warning::Workflows changed upstream and must be copied by hand: ${CHANGED_LIST}"
+		echo "::warning::Workflows changed upstream since this game last took them in; bring the change across by hand: ${CHANGED_LIST}"
+	fi
+	if [[ -n "$DIFFERS_LIST" ]]; then
+		echo "::warning::Workflows differ from the template's, and there is no record yet of which side changed: ${DIFFERS_LIST}"
 	fi
 	if [[ -n "$MISSING_LIST" ]]; then
 		echo "::warning::Workflows are new upstream and not present here; copy them by hand: ${MISSING_LIST}"
+	fi
+	if [[ -n "$RETIRED_LIST" ]]; then
+		echo "::warning::Workflows the template no longer has under these names are still here; delete them by hand: ${RETIRED_LIST}"
+	fi
+	if [[ -n "$UNREADABLE_LIST" ]]; then
+		echo "::warning::Workflows could not be read here, so they were not compared with the template's: ${UNREADABLE_LIST}"
 	fi
 	if (( WORKFLOW_REJECTED > 0 )); then
 		echo "::warning::${WORKFLOW_REJECTED} upstream workflow filename(s) are not plain names and were not reported by name."
 	fi
 
 	[[ -n "${GITHUB_STEP_SUMMARY:-}" ]] || return 0
+	local name
 	{
 		# Guarded: a run whose only finding is a rejection would otherwise print
 		# this heading, the "leaves these alone" line, and then no list at all.
-		if [[ -n "$CHANGED_LIST$MISSING_LIST" ]]; then
-			echo "### Workflows need copying by hand"
+		if [[ -n "$all" ]]; then
+			echo "### Workflows to bring up to date by hand"
 			echo
 			echo "A token scoped to \`contents\` cannot write \`.github/workflows/\`, so the sync leaves these alone:"
 			echo
 			if [[ -n "$CHANGED_LIST" ]]; then
-				echo "- **Changed upstream:** \`${CHANGED_LIST}\`"
+				echo "- **Changed upstream since this game last took them in:** \`${CHANGED_LIST}\`"
+			fi
+			if [[ -n "$DIFFERS_LIST" ]]; then
+				echo "- **Differ from the template's, with no record yet of which side changed:** \`${DIFFERS_LIST}\`"
 			fi
 			if [[ -n "$MISSING_LIST" ]]; then
 				echo "- **New upstream, not present here:** \`${MISSING_LIST}\`"
 			fi
+			if [[ -n "$RETIRED_LIST" ]]; then
+				echo "- **No longer in the template under these names, still here:** \`${RETIRED_LIST}\`"
+			fi
+			if [[ -n "$UNREADABLE_LIST" ]]; then
+				echo "- **Could not be read here, so not compared:** \`${UNREADABLE_LIST}\`"
+			fi
 			echo
 			echo '```bash'
 			echo "git clone --depth 1 https://github.com/${TEMPLATE_REPO}.git /tmp/launcher-template"
-			echo "cp /tmp/launcher-template/.github/workflows/*.yml .github/workflows/"
+			for name in ${WORKFLOW_CHANGED[@]+"${WORKFLOW_CHANGED[@]}"} ${WORKFLOW_DIFFERS[@]+"${WORKFLOW_DIFFERS[@]}"}; do
+				echo "git diff --no-index .github/workflows/${name} /tmp/launcher-template/.github/workflows/${name}"
+			done
+			for name in ${WORKFLOW_MISSING[@]+"${WORKFLOW_MISSING[@]}"}; do
+				echo "cp /tmp/launcher-template/.github/workflows/${name} .github/workflows/"
+			done
+			for name in ${WORKFLOW_RETIRED[@]+"${WORKFLOW_RETIRED[@]}"}; do
+				echo "git rm .github/workflows/${name}"
+			done
 			echo "rm -rf /tmp/launcher-template"
 			echo '```'
+			if [[ -n "$CHANGED_LIST$DIFFERS_LIST" ]]; then
+				echo
+				echo "Copying the template's file over one that differs replaces any edit of your own in it, such as a branch added to \`release.yml\`. Copy it only if you have made none; otherwise bring the template's change into your file."
+			fi
 		fi
 		if (( WORKFLOW_REJECTED > 0 )); then
 			echo
@@ -199,7 +340,10 @@ emit_outputs() {
 		printf 'subject<<%s\n%s\n%s\n'          "$delim" "$SUBJECT"      "$delim"
 		printf 'previous<<%s\n%s\n%s\n'         "$delim" "$PREVIOUS_SHA" "$delim"
 		printf 'workflow_drift<<%s\n%s\n%s\n'   "$delim" "$CHANGED_LIST" "$delim"
+		printf 'workflow_differs<<%s\n%s\n%s\n' "$delim" "$DIFFERS_LIST" "$delim"
 		printf 'workflow_missing<<%s\n%s\n%s\n' "$delim" "$MISSING_LIST" "$delim"
+		printf 'workflow_retired<<%s\n%s\n%s\n' "$delim" "$RETIRED_LIST" "$delim"
+		printf 'workflow_unreadable<<%s\n%s\n%s\n' "$delim" "$UNREADABLE_LIST" "$delim"
 		printf 'workflow_rejected<<%s\n%s\n%s\n' "$delim" "$WORKFLOW_REJECTED" "$delim"
 	} >> "$GITHUB_OUTPUT"
 }
@@ -282,10 +426,12 @@ for path in "${OWNED_PATHS[@]}"; do
 	cp -R "$WORK/template/$path" "$ROOT/$path"
 done
 
-python3 -I - "$RECORD" "$TEMPLATE_REPO" "$TEMPLATE_REF" "$SHA" "$SUBJECT" <<'PY'
+python3 -I - "$RECORD" "$TEMPLATE_REPO" "$TEMPLATE_REF" "$SHA" "$SUBJECT" "$NEXT_WORKFLOWS" <<'PY'
 import datetime, json, sys
 
-record, repo, ref, sha, subject = sys.argv[1:6]
+record, repo, ref, sha, subject, workflows = sys.argv[1:7]
+with open(workflows, encoding="utf-8") as fh:
+    workflows = dict(line.split() for line in fh if line.strip())
 with open(record, "w", encoding="utf-8") as fh:
     json.dump({
         "_comment": "Written by ci/sync_launcher.sh. Do not edit addons/launcher/ or ci/ by hand -- the next sync overwrites them.",
@@ -295,6 +441,9 @@ with open(record, "w", encoding="utf-8") as fh:
         "subject": subject,
         "synced_at": datetime.datetime.now(datetime.timezone.utc)
             .replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+        # The template's workflows as this game last took them in: what a later
+        # run compares the template's with, to say which side changed (#52).
+        "workflows": dict(sorted(workflows.items())),
     }, fh, indent=2)
     fh.write("\n")
 PY
