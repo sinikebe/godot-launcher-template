@@ -282,6 +282,8 @@ func _test_full_changelog() -> void:
 	# a string is no script error to int(): it is read as it always was, not dropped
 	_us.manifest = {"changelog": [_entry(6, ["live"]), {"content_version": "4", "version_name": "x", "changes": ["s"]}]}
 	eq(_versions(_us.full_changelog()), [6, 4], "an entry whose content_version is a string is still read, as int() reads it")
+	_us.manifest = {"changelog": [_entry(6, ["live"]), {"content_version": true, "version_name": "x", "changes": ["b"]}]}
+	eq(_versions(_us.full_changelog()), [6, 1], "an entry whose content_version is a bool is still read, as int() reads it")
 	_us.manifest = {}
 	g = FileAccess.open(_us.CHANGELOG_CACHE_PATH, FileAccess.WRITE)
 	g.store_string(JSON.stringify({"changelog": "nope"}))
