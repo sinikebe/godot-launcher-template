@@ -71,9 +71,11 @@ on `LauncherConfig`.
   so they work from any cwd.
 - `ci/sync_launcher.sh` overwrites itself while running, which is why the
   workflow copies it to `$RUNNER_TEMP` first. Preserve that.
-- `sync-launcher.yml` runs the freshly synced `ci/*.sh` only in its read-only
-  `check` job. The `pull-request` job, which can write, re-runs the sync and
-  must never run a synced script, the project or Godot after it (#23).
+- `sync-launcher.yml` runs nothing the template supplies: only the game's own
+  copy of `ci/sync_launcher.sh`, which copies files, then git and gh. Its one job
+  can write, so it must never run a synced `ci/*.sh`, the project or Godot after
+  the sync (#23, #100). Those run in `ci.yml` on the sync's pull request, which
+  GitHub holds until someone with write access approves it.
 - Files are LF-normalised by `.gitattributes`; a CRLF shell script fails on the
   runner with `\r: command not found`.
 

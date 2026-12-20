@@ -122,8 +122,13 @@ python3 -m py_compile ci/make_manifest.py
 bash -n ci/*.sh
 shellcheck --severity=warning ci/*.sh                    # if installed
 ~/godot/godot --headless --path . --import && \
-  ~/godot/godot --headless --path . --quit-after 120     # if Godot is installed
+  bash ci/check_boot.sh                                  # if Godot is installed
 ```
+
+Judge a boot by what it logs, never by its exit status: Godot exits 0 after a
+parse error, a bad preload or a broken scene reference (#71), so a bare
+`--quit-after` boot passes on all three. `ci/check_boot.sh` fails on the error
+lines.
 
 Say which of these you actually ran. If a tool is missing from the environment,
 say that rather than implying the check passed.
