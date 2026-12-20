@@ -174,6 +174,18 @@ func _test_format_entries() -> void:
 	# a heading is never drawn without room for it, and never left bare
 	eq(f.call([a, b], 1, false), "v1.3  ·  build 3\n\n…and 4 more changes.",
 			"a heading alone fits max_lines=1; both entries' changes are counted as dropped")
+	# a later entry starts only where its blank line, heading and one change fit (#75)
+	for cap: int in [4, 5]:
+		eq(f.call([a, b], cap, false), "v1.3  ·  build 3\n  •  a1\n  •  a2\n\n…and 2 more changes.",
+				"no room for a change under it: the next entry is dropped whole, not left a bare heading (cap %d)" % cap)
+	eq(f.call([a, b], 6, false), "v1.3  ·  build 3\n  •  a1\n  •  a2\n\nv1.2  ·  build 2\n  •  b1\n\n…and 1 more change.",
+			"room for one change: the next entry starts, and the rest of it is counted")
+	# the case reported: build 9's ten changes, then build 8's four, at the prompt's cap of 12
+	var nine := _entry(9, range(10).map(func(i: int) -> String: return "change %d" % i), "1.1.0")
+	var eight := _entry(8, ["e1", "e2", "e3", "e4"], "1.0.9")
+	var prompt: String = f.call([nine, eight], 12, false)
+	eq([prompt.contains("build 8"), prompt.ends_with("…and 4 more changes."), prompt.split("\n").size()], [false, true, 13],
+			"the prompt's notes end with build 9's changes and a count of build 8's, no bare heading")
 
 	# CI's own cap ends a long release in a line counting the rest: left out, it
 	# stands for that many changes, not one
@@ -255,6 +267,22 @@ func _test_full_changelog() -> void:
 	g.close()
 	_us.manifest = {}
 	eq(_us.full_changelog(), [], "unreadable cache is treated as empty")
+	# an entry whose content_version is no number is dropped, and the rest kept: int() of
+	# null, a Dictionary or an Array was a script error that lost the whole history (#50)
+	for bad: Variant in [null, {}, []]:
+		var broken := {"content_version": bad, "version_name": "x", "changes": ["lost?"]}
+		g = FileAccess.open(_us.CHANGELOG_CACHE_PATH, FileAccess.WRITE)
+		g.store_string(JSON.stringify({"changelog": [broken, _entry(5, ["kept"])]}))
+		g.close()
+		eq(_versions(_us.full_changelog()), [5], "a cached entry with content_version %s is dropped, the rest kept" % [bad])
+		_us.manifest = {"changelog": [_entry(6, ["live"]), broken]}
+		eq([_versions(_us.full_changelog()), _versions(_us.pending_changelog())], [[6], [6]],
+			"a manifest's entry with content_version %s is dropped from the history and the notes on offer" % [bad])
+		_us.manifest = {}
+	# a string is no script error to int(): it is read as it always was, not dropped
+	_us.manifest = {"changelog": [_entry(6, ["live"]), {"content_version": "4", "version_name": "x", "changes": ["s"]}]}
+	eq(_versions(_us.full_changelog()), [6, 4], "an entry whose content_version is a string is still read, as int() reads it")
+	_us.manifest = {}
 	g = FileAccess.open(_us.CHANGELOG_CACHE_PATH, FileAccess.WRITE)
 	g.store_string(JSON.stringify({"changelog": "nope"}))
 	g.close()
@@ -1495,6 +1523,18 @@ func _test_catalog() -> void:
 	eq(_tags(_us.catalog_branches[0]), ["v1"], "catalog cache: as the catalog it was")
 	eq(_us._take_catalog(_json({"schema": 9}), true), "schema", "catalog cache: a newer format is not taken")
 	eq(_tags(_us.catalog_branches[0]), ["v1"], "catalog cache: nor does it replace what was")
+	# In the catalog's own order, offline as online (#146): the copy is written as given,
+	# not with its keys sorted. Built by hand, as _json() would sort them on the way in.
+	var unsorted := {"schema": 1, "branches": {}}
+	for name: String in ["dev", "zeta", "alpha"]:
+		unsorted["branches"][name] = [_json(_cat_build("t-" + name, 1))]
+	var names := func() -> Array: return _us.catalog_branches.map(func(b: Dictionary) -> String: return b["name"])
+	_us._take_catalog(unsorted, true)
+	var online: Array = names.call()
+	_us.catalog_branches = []
+	_us._take_catalog(_us._read_cached_catalog(), false)
+	eq([online, names.call()], [["dev", "zeta", "alpha"], ["dev", "zeta", "alpha"]],
+		"catalog cache: the branches read back in the catalog's order, not alphabetically")
 	config.build_catalog_url = "https://example.invalid/another.json"
 	eq(_us._read_cached_catalog(), null, "catalog cache: a copy of another catalog is not used")
 	config.update_repo = saved[0]
