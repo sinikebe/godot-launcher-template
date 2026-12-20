@@ -92,7 +92,13 @@ func _init() -> void:
 	commit = BuildVersion.COMMIT
 	built_at = BuildVersion.BUILT_AT
 	is_ci_build = BuildVersion.IS_CI_BUILD
-	release_branch = BuildVersion.RELEASE_BRANCH
+	# By name, with what an unstamped build reports as the fallback. The sync does
+	# not own a game's committed build_version.gd, so one written before a constant
+	# existed lacks it, and a direct read is then a parse error in the first
+	# autoload: nothing loads in the editor or a local run (#59). Only the
+	# constants above, which every copy has had, are read directly.
+	var stamp: Script = BuildVersion
+	release_branch = str(stamp.get_script_constant_map().get("RELEASE_BRANCH", ""))
 	own_changes = BuildVersion.CHANGES.duplicate()
 
 	# A build chosen in the launcher replaces the staged update for this launch. With no
