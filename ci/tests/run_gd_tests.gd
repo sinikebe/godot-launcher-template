@@ -4355,6 +4355,16 @@ func _test_controls_look() -> void:
 		for item in ["grabber", "grabber_highlight", "grabber_disabled"]:
 			var knob := extra.get_icon(item, type)
 			eq(Vector2(knob.get_image().get_used_rect().size), knob.get_size(), "controls: %s's %s reaches its icon's edges" % [type, item])
+		# At 0 there is no fill to brighten: the knob alone says that the slider has the focus.
+		var share := _drawn_apart(extra.get_icon("grabber", type), extra.get_icon("grabber_highlight", type))
+		check(share >= 0.25, "controls: %s's knob shows the focus, on %.0f%% of it" % [type, share * 100])
+	# On and off are told apart by their drawing: what is on is the fuller one.
+	for pair: Array in [["CheckBox", "checked", "unchecked"], ["CheckBox", "radio_checked", "radio_unchecked"],
+			["CheckButton", "checked", "unchecked"], ["CheckButton", "checked_mirrored", "unchecked_mirrored"]]:
+		check(_ink(extra.get_icon(pair[1], pair[0])) > _ink(extra.get_icon(pair[2], pair[0])),
+			"controls: %s's %s icon is fuller than %s" % pair)
+	var selected := extra.get_color("selection_color", "LineEdit").a
+	check(selected > 0.1 and selected < 0.9, "controls: a field's selection shows, and so does its text")
 
 	# The palette is written out twice, so a change to the launcher's has to reach both.
 	for type in ["CheckBox", "CheckButton"]:
@@ -4450,6 +4460,31 @@ func _look_color(theme: Theme, path: String) -> Color:
 		return image.get_pixelv(image.get_size() / 2)
 	check(theme.has_color(item, type), "(premise) the theme has %s" % path)
 	return theme.get_color(item, type)
+
+
+## How much of an icon is drawn, in pixels.
+func _ink(icon: Texture2D) -> float:
+	var image := icon.get_image()
+	var total := 0.0
+	for x in image.get_width():
+		for y in image.get_height():
+			total += image.get_pixel(x, y).a
+	return total
+
+
+## The share of an icon's drawing that another shows at 3:1 or more against it.
+func _drawn_apart(icon: Texture2D, other: Texture2D) -> float:
+	var a := icon.get_image()
+	var b := other.get_image()
+	var apart := 0
+	var drawn := 0
+	for x in a.get_width():
+		for y in a.get_height():
+			if a.get_pixel(x, y).a > 0.9:
+				drawn += 1
+				if b.get_pixel(x, y).a > 0.9 and _contrast(a.get_pixel(x, y), b.get_pixel(x, y)) >= 3.0:
+					apart += 1
+	return float(apart) / maxi(drawn, 1)
 
 
 func _contrast(a: Color, b: Color) -> float:

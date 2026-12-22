@@ -648,8 +648,8 @@ uses it until you do:
   change to it, with an app build.
 
 A slider is only as tall as its knob. For a touch screen, raise the `y` of its
-`custom_minimum_size`, to 56 for the height of the launcher's buttons: the track
-stays as thin, and more of the slider can be touched.
+`custom_minimum_size`, or the `x` for a `VSlider`, to 56 for the height of the
+launcher's buttons: the track stays as thin, and more of the slider can be touched.
 
 To change part of this look, put a theme of your own on a container inside. It
 styles what it sets, and the rest still comes from the launcher's. Both files belong to
