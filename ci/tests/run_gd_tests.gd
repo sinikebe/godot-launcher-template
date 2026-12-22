@@ -4345,6 +4345,17 @@ func _test_controls_look() -> void:
 			var least := extra.get_stylebox(item, type).get_minimum_size()
 			check(least.x > 0 and least.y > 0, "controls: %s's %s has a thickness" % [type, item])
 
+	# An icon whose drawing Godot cannot read is blank, not an error.
+	for type in CONTROL_TYPES:
+		for item in extra.get_icon_list(type):
+			check(extra.get_icon(item, type).get_image().get_used_rect().has_area(), "controls: %s's %s icon draws something" % [type, item])
+	# Godot fills a slider up to the middle of its knob's icon, so a knob smaller than its
+	# icon leaves a sliver of the fill showing at 0.
+	for type in ["HSlider", "VSlider"]:
+		for item in ["grabber", "grabber_highlight", "grabber_disabled"]:
+			var knob := extra.get_icon(item, type)
+			eq(Vector2(knob.get_image().get_used_rect().size), knob.get_size(), "controls: %s's %s reaches its icon's edges" % [type, item])
+
 	# The palette is written out twice, so a change to the launcher's has to reach both.
 	for type in ["CheckBox", "CheckButton"]:
 		for item in ["normal", "hover", "pressed", "disabled", "focus"]:
@@ -4357,17 +4368,38 @@ func _test_controls_look() -> void:
 		eq(extra.get_color("font_hover_pressed_color", type), own.get_color("font_pressed_color", "Button"),
 			"controls: and %s's text keeps its colour too" % type)
 		eq(extra.get_font_size("font_size", type), own.get_font_size("font_size", "Button"), "controls: %s's text is the Button's size" % type)
-	var fill := (own.get_stylebox("fill", "ProgressBar") as StyleBoxFlat).bg_color
-	var well := (own.get_stylebox("background", "ProgressBar") as StyleBoxFlat).bg_color
-	var ring := own.get_stylebox("focus", "Button") as StyleBoxFlat
-	for type in ["HSlider", "VSlider"]:
-		eq((extra.get_stylebox("grabber_area", type) as StyleBoxFlat).bg_color, fill, "controls: %s fills as the progress bar does" % type)
-	eq([extra.get_color("checkbox_checked_color", "CheckBox"), extra.get_color("button_checked_color", "CheckButton")], [fill, fill],
-		"controls: a tick and a switch that are on are that colour")
-	eq((extra.get_stylebox("normal", "LineEdit") as StyleBoxFlat).bg_color, well, "controls: a field is the progress bar's background")
-	eq([(extra.get_stylebox("focus", "LineEdit") as StyleBoxFlat).border_color, (extra.get_stylebox("focus", "LineEdit") as StyleBoxFlat).border_width_left],
-		[ring.border_color, ring.border_width_left], "controls: a field's focus ring is the Button's")
-	eq(extra.get_color("font_color", "LineEdit"), own.get_color("font_color", "Label"), "controls: a field's text is the Label's colour")
+	var pairs := {
+		"HSlider/grabber_area": "ProgressBar/fill", "HSlider/grabber_area_highlight": "Button/font_pressed_color",
+		"HSlider/slider": "Button/normal:border", "HSlider/grabber": "Label/font_color",
+		"HSlider/grabber_highlight": "Button/font_pressed_color", "HSlider/grabber_disabled": "Button/font_disabled_color",
+		"HSlider/tick": "LauncherVersion/font_color",
+		"CheckBox/checkbox_checked_color": "ProgressBar/fill", "CheckBox/checkbox_unchecked_color": "LauncherTagline/font_color",
+		"CheckButton/button_checked_color": "ProgressBar/fill", "CheckButton/button_unchecked_color": "LauncherTagline/font_color",
+		"LineEdit/normal": "ProgressBar/background", "LineEdit/normal:border": "LauncherVersion/font_color",
+		"LineEdit/read_only": "Button/disabled", "LineEdit/read_only:border": "Button/disabled:border",
+		"LineEdit/focus:border": "Button/focus:border",
+		"LineEdit/font_color": "Label/font_color", "LineEdit/font_selected_color": "Button/font_focus_color",
+		"LineEdit/font_uneditable_color": "Button/font_disabled_color", "LineEdit/font_placeholder_color": "LauncherTagline/font_color",
+		"LineEdit/caret_color": "Button/font_pressed_color", "LineEdit/selection_color": "ProgressBar/fill",
+		"LineEdit/clear_button_color": "LauncherStatus/font_color", "LineEdit/clear_button_color_pressed": "Button/font_hover_color",
+		"VScrollBar/scroll": "ProgressBar/background", "VScrollBar/scroll_focus:border": "Button/focus:border",
+		"VScrollBar/grabber": "LauncherVersion/font_color", "VScrollBar/grabber_highlight": "LauncherTagline/font_color",
+		"VScrollBar/grabber_pressed": "ProgressBar/fill",
+	}
+	for item: String in pairs.keys():
+		for twin in [["HSlider", "VSlider"], ["VScrollBar", "HScrollBar"]]:
+			if item.begins_with(twin[0]):
+				pairs[item.replace(twin[0], twin[1])] = pairs[item]
+	for item: String in pairs:
+		var got := _look_color(extra, item)
+		var want := _look_color(own, pairs[item])
+		# The selection is the accent let through; an icon's colours are whole 255ths.
+		if item == "LineEdit/selection_color":
+			want.a = got.a
+		check(absf(got.r - want.r) < 0.005 and absf(got.g - want.g) < 0.005 and absf(got.b - want.b) < 0.005
+			and absf(got.a - want.a) < 0.005, "controls: %s is the launcher's %s: %s, %s" % [item, pairs[item], got, want])
+	eq((extra.get_stylebox("focus", "LineEdit") as StyleBoxFlat).border_width_left,
+		(own.get_stylebox("focus", "Button") as StyleBoxFlat).border_width_left, "controls: a field's focus ring is as wide as the Button's")
 
 	# What tells a control apart from what it is on: 3:1, WCAG's floor for that.
 	var on_panel := (own.get_stylebox("panel", "PanelContainer") as StyleBoxFlat).bg_color
@@ -4403,6 +4435,21 @@ func _flat_look(box: StyleBox) -> Array:
 	return [flat.bg_color, flat.draw_center, flat.border_color, flat.border_width_left, flat.border_width_top,
 		flat.border_width_right, flat.border_width_bottom, flat.corner_radius_top_left, flat.corner_radius_top_right,
 		flat.corner_radius_bottom_right, flat.corner_radius_bottom_left, flat.get_minimum_size()]
+
+
+## The colour of a theme's "Type/item": a colour, a flat box's fill, its edge for
+## "Type/item:border", or the middle of an icon.
+func _look_color(theme: Theme, path: String) -> Color:
+	var type := path.get_slice("/", 0)
+	var item := path.get_slice("/", 1).get_slice(":", 0)
+	if theme.has_stylebox(item, type):
+		var flat := theme.get_stylebox(item, type) as StyleBoxFlat
+		return flat.border_color if path.ends_with(":border") else flat.bg_color
+	if theme.has_icon(item, type):
+		var image := theme.get_icon(item, type).get_image()
+		return image.get_pixelv(image.get_size() / 2)
+	check(theme.has_color(item, type), "(premise) the theme has %s" % path)
+	return theme.get_color(item, type)
 
 
 func _contrast(a: Color, b: Color) -> float:

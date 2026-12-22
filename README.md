@@ -641,12 +641,18 @@ uses it until you do:
   **Theme** of the container that holds the controls. For the buttons and text
   around them, set `launcher_theme.tres` on a container outside that one.
 - **In the whole project**: set it as **GUI > Theme > Custom** in the Project
-  Settings. The scroll bar of the launcher's dialogs takes it too. Godot loads
-  this one from the installed app before any content update, so players get it,
-  and any later change to the file, with an app build.
+  Settings. That styles these controls alone: a panel whose buttons, text and
+  background should match still needs both themes, set as above. The scroll bar
+  of the launcher's dialogs takes it too. Set this way, Godot loads the file from
+  the installed app before any content update, so players get it, and any later
+  change to it, with an app build.
 
-To change part of it, put a theme of your own on a container inside. It styles
-what it sets, and the rest still comes from the launcher's. Both files belong to
+A slider is only as tall as its knob. For a touch screen, raise the `y` of its
+`custom_minimum_size`, to 56 for the height of the launcher's buttons: the track
+stays as thin, and more of the slider can be touched.
+
+To change part of this look, put a theme of your own on a container inside. It
+styles what it sets, and the rest still comes from the launcher's. Both files belong to
 the launcher and a sync replaces them, so edit neither.
 
 For anything else you draw, read the colours from the bundled theme instead of
