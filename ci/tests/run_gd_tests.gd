@@ -84,6 +84,7 @@ func _initialize() -> void:
 	await process_frame
 	_test_screen()
 	await _test_default_look()
+	_test_controls_look()
 	await _test_game_screen()
 	await _test_builds_dialog()
 	await _test_install_latest()
@@ -4289,6 +4290,124 @@ func _test_dialog_input() -> void:
 	launcher.free()
 	config.check_on_launch = saved[0]
 	config.update_repo = saved[1]
+
+
+## launcher_controls.tres (#41): the launcher's look for the controls its own theme does
+## not style, for a game to use on its own.
+const CONTROLS_THEME := "res://addons/launcher/theme/launcher_controls.tres"
+const CONTROL_TYPES: Array[String] = ["CheckBox", "CheckButton", "HScrollBar", "HSlider", "LineEdit", "VScrollBar", "VSlider"]
+
+
+func _test_controls_look() -> void:
+	var own := load("res://addons/launcher/theme/launcher_theme.tres") as Theme
+	var extra := load(CONTROLS_THEME) as Theme
+	var types := Array(extra.get_type_list())
+	types.sort()
+	eq(types, CONTROL_TYPES, "controls: it styles these types and no other")
+
+	# A game gets it by asking. In the launcher's own theme, the same entries would
+	# restyle the sliders and fields of every game that never did.
+	for type in CONTROL_TYPES:
+		check(not type in own.get_type_list(), "controls: %s is not in the launcher's own theme" % type)
+	for path in ["launcher.tscn", "screen/default_screen.tscn", "screen/default_dialog.tscn"]:
+		check(not CONTROLS_THEME in ResourceLoader.get_dependencies("res://addons/launcher/" + path),
+			"controls: %s does not use it" % path)
+
+	# Inside a panel in the launcher's theme, as a game would use it: nothing drawn is left
+	# to Godot's own look. The scroll bars' arrows are empty there, and stay so; a field's
+	# clear cross is Godot's shape in the launcher's colour (clear_button_color).
+	var panel := PanelContainer.new()
+	panel.theme = own
+	var box := VBoxContainer.new()
+	box.theme = extra
+	panel.add_child(box)
+	root.add_child(panel)
+	var stock := ThemeDB.get_default_theme()
+	for type in CONTROL_TYPES:
+		var control := ClassDB.instantiate(type) as Control
+		box.add_child(control)
+		var left: Array[String] = []
+		for item in stock.get_stylebox_list(type):
+			if control.get_theme_stylebox(item) == stock.get_stylebox(item, type):
+				left.append(item)
+		for item in stock.get_icon_list(type):
+			if stock.get_icon(item, type).get_size() != Vector2.ZERO and item != "clear" \
+					and control.get_theme_icon(item) == stock.get_icon(item, type):
+				left.append(item)
+		for item in stock.get_color_list(type):
+			if item != "font_outline_color" and not extra.has_color(item, type):
+				left.append(item)
+		eq(left, [] as Array[String], "controls: %s takes nothing from Godot's look" % type)
+
+	# A track with no size of its own is not drawn: only the knob would be.
+	for type in ["HSlider", "VSlider"]:
+		for item in ["slider", "grabber_area", "grabber_area_highlight"]:
+			var least := extra.get_stylebox(item, type).get_minimum_size()
+			check(least.x > 0 and least.y > 0, "controls: %s's %s has a thickness" % [type, item])
+
+	# The palette is written out twice, so a change to the launcher's has to reach both.
+	for type in ["CheckBox", "CheckButton"]:
+		for item in ["normal", "hover", "pressed", "disabled", "focus"]:
+			eq(_flat_look(extra.get_stylebox(item, type)), _flat_look(own.get_stylebox(item, "Button")),
+				"controls: %s's %s box is the launcher's Button's" % [type, item])
+		eq(extra.get_stylebox("hover_pressed", type), extra.get_stylebox("pressed", type),
+			"controls: %s keeps its box when on and pointed at" % type)
+		for item in own.get_color_list("Button"):
+			eq(extra.get_color(item, type), own.get_color(item, "Button"), "controls: %s's %s is the Button's" % [type, item])
+		eq(extra.get_color("font_hover_pressed_color", type), own.get_color("font_pressed_color", "Button"),
+			"controls: and %s's text keeps its colour too" % type)
+		eq(extra.get_font_size("font_size", type), own.get_font_size("font_size", "Button"), "controls: %s's text is the Button's size" % type)
+	var fill := (own.get_stylebox("fill", "ProgressBar") as StyleBoxFlat).bg_color
+	var well := (own.get_stylebox("background", "ProgressBar") as StyleBoxFlat).bg_color
+	var ring := own.get_stylebox("focus", "Button") as StyleBoxFlat
+	for type in ["HSlider", "VSlider"]:
+		eq((extra.get_stylebox("grabber_area", type) as StyleBoxFlat).bg_color, fill, "controls: %s fills as the progress bar does" % type)
+	eq([extra.get_color("checkbox_checked_color", "CheckBox"), extra.get_color("button_checked_color", "CheckButton")], [fill, fill],
+		"controls: a tick and a switch that are on are that colour")
+	eq((extra.get_stylebox("normal", "LineEdit") as StyleBoxFlat).bg_color, well, "controls: a field is the progress bar's background")
+	eq([(extra.get_stylebox("focus", "LineEdit") as StyleBoxFlat).border_color, (extra.get_stylebox("focus", "LineEdit") as StyleBoxFlat).border_width_left],
+		[ring.border_color, ring.border_width_left], "controls: a field's focus ring is the Button's")
+	eq(extra.get_color("font_color", "LineEdit"), own.get_color("font_color", "Label"), "controls: a field's text is the Label's colour")
+
+	# What tells a control apart from what it is on: 3:1, WCAG's floor for that.
+	var on_panel := (own.get_stylebox("panel", "PanelContainer") as StyleBoxFlat).bg_color
+	var on_button := on_panel.blend((own.get_stylebox("normal", "Button") as StyleBoxFlat).bg_color)
+	for pair: Array in [
+		["a field's edge", (extra.get_stylebox("normal", "LineEdit") as StyleBoxFlat).border_color, on_panel],
+		["an empty tick box", extra.get_color("checkbox_unchecked_color", "CheckBox"), on_button],
+		["a switch that is off", extra.get_color("button_unchecked_color", "CheckButton"), on_button],
+		["a vertical scroll bar", (extra.get_stylebox("grabber", "VScrollBar") as StyleBoxFlat).bg_color, on_panel],
+		["a horizontal scroll bar", (extra.get_stylebox("grabber", "HScrollBar") as StyleBoxFlat).bg_color, on_panel],
+	]:
+		var ratio := _contrast(pair[1], pair[2])
+		check(ratio >= 3.0, "controls: %s stands out (%.2f:1)" % [pair[0], ratio])
+
+	# A game's own theme inside it wins, item by item.
+	var game := Theme.new()
+	game.set_stylebox("slider", "HSlider", StyleBoxFlat.new())
+	var inner := VBoxContainer.new()
+	inner.theme = game
+	box.add_child(inner)
+	var slider := HSlider.new()
+	inner.add_child(slider)
+	eq([slider.get_theme_stylebox("slider"), slider.get_theme_stylebox("grabber_area")],
+		[game.get_stylebox("slider", "HSlider"), extra.get_stylebox("grabber_area", "HSlider")],
+		"controls: a game's own theme inside it styles what it sets, and leaves the rest")
+	root.remove_child(panel)
+	panel.free()
+
+
+## How a flat box looks, to compare one with another.
+func _flat_look(box: StyleBox) -> Array:
+	var flat := box as StyleBoxFlat
+	return [flat.bg_color, flat.draw_center, flat.border_color, flat.border_width_left, flat.border_width_top,
+		flat.border_width_right, flat.border_width_bottom, flat.corner_radius_top_left, flat.corner_radius_top_right,
+		flat.corner_radius_bottom_right, flat.corner_radius_bottom_left, flat.get_minimum_size()]
+
+
+func _contrast(a: Color, b: Color) -> float:
+	var lights: Array[float] = [a.srgb_to_linear().get_luminance(), b.srgb_to_linear().get_luminance()]
+	return (lights.max() + 0.05) / (lights.min() + 0.05)
 
 
 ## The default screen's text is styled by theme type variations, which a game's own

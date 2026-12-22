@@ -41,6 +41,9 @@ changes:
   the theme's type variations, `LauncherTitle`, `OverlayBody` and the rest,
   which the README's [Look](../README.md#look) lists. Each one your theme does
   not define keeps the launcher's look.
+  For sliders, tick boxes and text fields you add, the launcher has
+  [a second theme](../README.md#sliders-tick-boxes-and-fields-of-your-own) to
+  set on the container that holds them.
 
 The copied script still does what the default screen does with the config's
 Identity, Background, Layout and Buttons fields, in four functions:
@@ -316,6 +319,13 @@ receives the pack sees it, whichever app build they have installed.
 
 Each version of the launcher's screen parts, and each part or hook added
 within one, with the launcher version that brought it.
+
+### Launcher 2.24.0, still version 1
+
+No part or hook changed. `addons/launcher/theme/launcher_controls.tres` is new:
+the launcher's look for sliders, tick boxes, switches, text fields and scroll
+bars, which no screen uses until its game sets it (#41). Like the files above, it
+moves or is renamed only with a new version.
 
 ### Launcher 2.21.4, still version 1
 

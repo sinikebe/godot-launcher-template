@@ -246,9 +246,9 @@ and worked around. A screen that cannot be used falls back to the default, and a
 never cost a player their updates. Renaming or removing a part, narrowing its
 class, or changing when a hook is called or with what moves `SCREEN_VERSION`, and
 gets an entry in docs/SCREEN.md's "What changed". So does moving or renaming
-`addons/launcher/screen/default_screen.tscn`, `default_dialog.tscn` or
-`addons/launcher/theme/launcher_theme.tres`: a copied or inherited screen
-references them by path. Adding a part or a hook gets an
+`addons/launcher/screen/default_screen.tscn`, `default_dialog.tscn`, or
+`launcher_theme.tres` or `launcher_controls.tres` in `addons/launcher/theme/`: a
+game's screens and scenes reference them by path. Adding a part or a hook gets an
 entry but does not move the version. The screen's hooks are awaited only with a
 cap (`_wait_for_screen()`), and "a dialog is open" is `_overlay_open`, not
 `_overlay.visible`: a closing animation keeps `%Dialog` on screen after the
