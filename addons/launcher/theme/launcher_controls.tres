@@ -1,0 +1,383 @@
+[gd_resource type="Theme" load_steps=39 format=3]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_check_normal"]
+content_margin_left = 22.0
+content_margin_top = 14.0
+content_margin_right = 22.0
+content_margin_bottom = 14.0
+bg_color = Color(0.063, 0.141, 0.125, 0.902)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.141, 0.278, 0.247, 1)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_check_hover"]
+content_margin_left = 22.0
+content_margin_top = 14.0
+content_margin_right = 22.0
+content_margin_bottom = 14.0
+bg_color = Color(0.086, 0.204, 0.176, 0.961)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.239, 0.863, 0.592, 0.702)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_check_pressed"]
+content_margin_left = 22.0
+content_margin_top = 14.0
+content_margin_right = 22.0
+content_margin_bottom = 14.0
+bg_color = Color(0.047, 0.110, 0.098, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.239, 0.863, 0.592, 1)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_check_disabled"]
+content_margin_left = 22.0
+content_margin_top = 14.0
+content_margin_right = 22.0
+content_margin_bottom = 14.0
+bg_color = Color(0.047, 0.082, 0.075, 0.702)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.102, 0.165, 0.149, 1)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_check_focus"]
+content_margin_left = 22.0
+content_margin_top = 14.0
+content_margin_right = 22.0
+content_margin_bottom = 14.0
+draw_center = false
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.490, 1.0, 0.831, 0.612)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_field_normal"]
+content_margin_left = 16.0
+content_margin_top = 14.0
+content_margin_right = 16.0
+content_margin_bottom = 14.0
+bg_color = Color(0.047, 0.098, 0.090, 1)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.318, 0.463, 0.435, 1)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_field_read_only"]
+content_margin_left = 16.0
+content_margin_top = 14.0
+content_margin_right = 16.0
+content_margin_bottom = 14.0
+bg_color = Color(0.047, 0.082, 0.075, 0.702)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.102, 0.165, 0.149, 1)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_field_focus"]
+content_margin_left = 16.0
+content_margin_top = 14.0
+content_margin_right = 16.0
+content_margin_bottom = 14.0
+draw_center = false
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.490, 1.0, 0.831, 0.612)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_slider_track"]
+content_margin_left = 4.0
+content_margin_top = 4.0
+content_margin_right = 4.0
+content_margin_bottom = 4.0
+bg_color = Color(0.141, 0.278, 0.247, 1)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_slider_fill"]
+content_margin_left = 4.0
+content_margin_top = 4.0
+content_margin_right = 4.0
+content_margin_bottom = 4.0
+bg_color = Color(0.239, 0.863, 0.592, 1)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_slider_fill_highlight"]
+content_margin_left = 4.0
+content_margin_top = 4.0
+content_margin_right = 4.0
+content_margin_bottom = 4.0
+bg_color = Color(0.490, 1.0, 0.831, 1)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_scroll_grabber"]
+content_margin_left = 4.0
+content_margin_top = 4.0
+content_margin_right = 4.0
+content_margin_bottom = 4.0
+bg_color = Color(0.318, 0.463, 0.435, 1)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_scroll_grabber_highlight"]
+content_margin_left = 4.0
+content_margin_top = 4.0
+content_margin_right = 4.0
+content_margin_bottom = 4.0
+bg_color = Color(0.404, 0.639, 0.588, 1)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_scroll_grabber_pressed"]
+content_margin_left = 4.0
+content_margin_top = 4.0
+content_margin_right = 4.0
+content_margin_bottom = 4.0
+bg_color = Color(0.239, 0.863, 0.592, 1)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_scroll_focus"]
+content_margin_left = 4.0
+content_margin_top = 4.0
+content_margin_right = 4.0
+content_margin_bottom = 4.0
+draw_center = false
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.490, 1.0, 0.831, 0.612)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_scroll_track_v"]
+content_margin_left = 4.0
+content_margin_top = 0.0
+content_margin_right = 4.0
+content_margin_bottom = 0.0
+bg_color = Color(0.047, 0.098, 0.090, 1)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_scroll_track_h"]
+content_margin_left = 0.0
+content_margin_top = 4.0
+content_margin_right = 0.0
+content_margin_bottom = 4.0
+bg_color = Color(0.047, 0.098, 0.090, 1)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="DPITexture" id="DPITexture_checked"]
+_source = "<svg xmlns='http://www.w3.org/2000/svg' width='22' height='22'><path fill='#fff' fill-rule='evenodd' d='M6 2h10a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V6a4 4 0 0 1 4-4zM5.6 11.3L7.1 9.8L9.7 12.4L14.8 6.6L16.4 8L9.8 15.5z'/></svg>"
+
+[sub_resource type="DPITexture" id="DPITexture_checked_disabled"]
+_source = "<svg xmlns='http://www.w3.org/2000/svg' width='22' height='22'><g opacity='0.4'><path fill='#fff' fill-rule='evenodd' d='M6 2h10a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V6a4 4 0 0 1 4-4zM5.6 11.3L7.1 9.8L9.7 12.4L14.8 6.6L16.4 8L9.8 15.5z'/></g></svg>"
+
+[sub_resource type="DPITexture" id="DPITexture_unchecked"]
+_source = "<svg xmlns='http://www.w3.org/2000/svg' width='22' height='22'><rect x='3' y='3' width='16' height='16' rx='3' fill='none' stroke='#fff' stroke-width='2'/></svg>"
+
+[sub_resource type="DPITexture" id="DPITexture_unchecked_disabled"]
+_source = "<svg xmlns='http://www.w3.org/2000/svg' width='22' height='22'><g opacity='0.4'><rect x='3' y='3' width='16' height='16' rx='3' fill='none' stroke='#fff' stroke-width='2'/></g></svg>"
+
+[sub_resource type="DPITexture" id="DPITexture_radio_checked"]
+_source = "<svg xmlns='http://www.w3.org/2000/svg' width='22' height='22'><circle cx='11' cy='11' r='8' fill='none' stroke='#fff' stroke-width='2'/><circle cx='11' cy='11' r='4.5' fill='#fff'/></svg>"
+
+[sub_resource type="DPITexture" id="DPITexture_radio_checked_disabled"]
+_source = "<svg xmlns='http://www.w3.org/2000/svg' width='22' height='22'><g opacity='0.4'><circle cx='11' cy='11' r='8' fill='none' stroke='#fff' stroke-width='2'/><circle cx='11' cy='11' r='4.5' fill='#fff'/></g></svg>"
+
+[sub_resource type="DPITexture" id="DPITexture_radio_unchecked"]
+_source = "<svg xmlns='http://www.w3.org/2000/svg' width='22' height='22'><circle cx='11' cy='11' r='8' fill='none' stroke='#fff' stroke-width='2'/></svg>"
+
+[sub_resource type="DPITexture" id="DPITexture_radio_unchecked_disabled"]
+_source = "<svg xmlns='http://www.w3.org/2000/svg' width='22' height='22'><g opacity='0.4'><circle cx='11' cy='11' r='8' fill='none' stroke='#fff' stroke-width='2'/></g></svg>"
+
+[sub_resource type="DPITexture" id="DPITexture_switch_checked"]
+_source = "<svg xmlns='http://www.w3.org/2000/svg' width='44' height='24'><path fill='#fff' fill-rule='evenodd' d='M12 2h20a10 10 0 0 1 0 20H12a10 10 0 0 1 0-20zM32 5.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13z'/></svg>"
+
+[sub_resource type="DPITexture" id="DPITexture_switch_checked_disabled"]
+_source = "<svg xmlns='http://www.w3.org/2000/svg' width='44' height='24'><g opacity='0.4'><path fill='#fff' fill-rule='evenodd' d='M12 2h20a10 10 0 0 1 0 20H12a10 10 0 0 1 0-20zM32 5.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13z'/></g></svg>"
+
+[sub_resource type="DPITexture" id="DPITexture_switch_checked_mirrored"]
+_source = "<svg xmlns='http://www.w3.org/2000/svg' width='44' height='24'><path fill='#fff' fill-rule='evenodd' d='M12 2h20a10 10 0 0 1 0 20H12a10 10 0 0 1 0-20zM12 5.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13z'/></svg>"
+
+[sub_resource type="DPITexture" id="DPITexture_switch_checked_disabled_mirrored"]
+_source = "<svg xmlns='http://www.w3.org/2000/svg' width='44' height='24'><g opacity='0.4'><path fill='#fff' fill-rule='evenodd' d='M12 2h20a10 10 0 0 1 0 20H12a10 10 0 0 1 0-20zM12 5.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13z'/></g></svg>"
+
+[sub_resource type="DPITexture" id="DPITexture_switch_unchecked"]
+_source = "<svg xmlns='http://www.w3.org/2000/svg' width='44' height='24'><rect x='3' y='3' width='38' height='18' rx='9' fill='none' stroke='#fff' stroke-width='2'/><circle cx='12' cy='12' r='5' fill='#fff'/></svg>"
+
+[sub_resource type="DPITexture" id="DPITexture_switch_unchecked_disabled"]
+_source = "<svg xmlns='http://www.w3.org/2000/svg' width='44' height='24'><g opacity='0.4'><rect x='3' y='3' width='38' height='18' rx='9' fill='none' stroke='#fff' stroke-width='2'/><circle cx='12' cy='12' r='5' fill='#fff'/></g></svg>"
+
+[sub_resource type="DPITexture" id="DPITexture_switch_unchecked_mirrored"]
+_source = "<svg xmlns='http://www.w3.org/2000/svg' width='44' height='24'><rect x='3' y='3' width='38' height='18' rx='9' fill='none' stroke='#fff' stroke-width='2'/><circle cx='32' cy='12' r='5' fill='#fff'/></svg>"
+
+[sub_resource type="DPITexture" id="DPITexture_switch_unchecked_disabled_mirrored"]
+_source = "<svg xmlns='http://www.w3.org/2000/svg' width='44' height='24'><g opacity='0.4'><rect x='3' y='3' width='38' height='18' rx='9' fill='none' stroke='#fff' stroke-width='2'/><circle cx='32' cy='12' r='5' fill='#fff'/></g></svg>"
+
+[sub_resource type="DPITexture" id="DPITexture_grabber"]
+_source = "<svg xmlns='http://www.w3.org/2000/svg' width='22' height='22'><circle cx='11' cy='11' r='11' fill='#daf3ee'/></svg>"
+
+[sub_resource type="DPITexture" id="DPITexture_grabber_highlight"]
+_source = "<svg xmlns='http://www.w3.org/2000/svg' width='22' height='22'><circle cx='11' cy='11' r='11' fill='#7dffd4'/><circle cx='11' cy='11' r='7.5' fill='none' stroke='#091614' stroke-width='3'/></svg>"
+
+[sub_resource type="DPITexture" id="DPITexture_grabber_disabled"]
+_source = "<svg xmlns='http://www.w3.org/2000/svg' width='22' height='22'><circle cx='11' cy='11' r='11' fill='#708580'/></svg>"
+
+[sub_resource type="DPITexture" id="DPITexture_tick_h"]
+_source = "<svg xmlns='http://www.w3.org/2000/svg' width='4' height='8'><rect x='1' width='2' height='8' fill='#51766f'/></svg>"
+
+[sub_resource type="DPITexture" id="DPITexture_tick_v"]
+_source = "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='4'><rect y='1' width='8' height='2' fill='#51766f'/></svg>"
+
+[resource]
+CheckBox/colors/checkbox_checked_color = Color(0.239, 0.863, 0.592, 1)
+CheckBox/colors/checkbox_unchecked_color = Color(0.404, 0.639, 0.588, 1)
+CheckBox/colors/font_color = Color(0.855, 0.953, 0.933, 1)
+CheckBox/colors/font_disabled_color = Color(0.44, 0.52, 0.5, 1)
+CheckBox/colors/font_focus_color = Color(0.961, 1.0, 0.988, 1)
+CheckBox/colors/font_hover_color = Color(0.588, 1.0, 0.859, 1)
+CheckBox/colors/font_hover_pressed_color = Color(0.490, 1.0, 0.831, 1)
+CheckBox/colors/font_pressed_color = Color(0.490, 1.0, 0.831, 1)
+CheckBox/constants/h_separation = 10
+CheckBox/font_sizes/font_size = 20
+CheckBox/icons/checked = SubResource("DPITexture_checked")
+CheckBox/icons/checked_disabled = SubResource("DPITexture_checked_disabled")
+CheckBox/icons/radio_checked = SubResource("DPITexture_radio_checked")
+CheckBox/icons/radio_checked_disabled = SubResource("DPITexture_radio_checked_disabled")
+CheckBox/icons/radio_unchecked = SubResource("DPITexture_radio_unchecked")
+CheckBox/icons/radio_unchecked_disabled = SubResource("DPITexture_radio_unchecked_disabled")
+CheckBox/icons/unchecked = SubResource("DPITexture_unchecked")
+CheckBox/icons/unchecked_disabled = SubResource("DPITexture_unchecked_disabled")
+CheckBox/styles/disabled = SubResource("StyleBoxFlat_check_disabled")
+CheckBox/styles/focus = SubResource("StyleBoxFlat_check_focus")
+CheckBox/styles/hover = SubResource("StyleBoxFlat_check_hover")
+CheckBox/styles/hover_pressed = SubResource("StyleBoxFlat_check_pressed")
+CheckBox/styles/normal = SubResource("StyleBoxFlat_check_normal")
+CheckBox/styles/pressed = SubResource("StyleBoxFlat_check_pressed")
+CheckButton/colors/button_checked_color = Color(0.239, 0.863, 0.592, 1)
+CheckButton/colors/button_unchecked_color = Color(0.404, 0.639, 0.588, 1)
+CheckButton/colors/font_color = Color(0.855, 0.953, 0.933, 1)
+CheckButton/colors/font_disabled_color = Color(0.44, 0.52, 0.5, 1)
+CheckButton/colors/font_focus_color = Color(0.961, 1.0, 0.988, 1)
+CheckButton/colors/font_hover_color = Color(0.588, 1.0, 0.859, 1)
+CheckButton/colors/font_hover_pressed_color = Color(0.490, 1.0, 0.831, 1)
+CheckButton/colors/font_pressed_color = Color(0.490, 1.0, 0.831, 1)
+CheckButton/constants/h_separation = 10
+CheckButton/font_sizes/font_size = 20
+CheckButton/icons/checked = SubResource("DPITexture_switch_checked")
+CheckButton/icons/checked_disabled = SubResource("DPITexture_switch_checked_disabled")
+CheckButton/icons/checked_disabled_mirrored = SubResource("DPITexture_switch_checked_disabled_mirrored")
+CheckButton/icons/checked_mirrored = SubResource("DPITexture_switch_checked_mirrored")
+CheckButton/icons/unchecked = SubResource("DPITexture_switch_unchecked")
+CheckButton/icons/unchecked_disabled = SubResource("DPITexture_switch_unchecked_disabled")
+CheckButton/icons/unchecked_disabled_mirrored = SubResource("DPITexture_switch_unchecked_disabled_mirrored")
+CheckButton/icons/unchecked_mirrored = SubResource("DPITexture_switch_unchecked_mirrored")
+CheckButton/styles/disabled = SubResource("StyleBoxFlat_check_disabled")
+CheckButton/styles/focus = SubResource("StyleBoxFlat_check_focus")
+CheckButton/styles/hover = SubResource("StyleBoxFlat_check_hover")
+CheckButton/styles/hover_pressed = SubResource("StyleBoxFlat_check_pressed")
+CheckButton/styles/normal = SubResource("StyleBoxFlat_check_normal")
+CheckButton/styles/pressed = SubResource("StyleBoxFlat_check_pressed")
+HScrollBar/styles/grabber = SubResource("StyleBoxFlat_scroll_grabber")
+HScrollBar/styles/grabber_highlight = SubResource("StyleBoxFlat_scroll_grabber_highlight")
+HScrollBar/styles/grabber_pressed = SubResource("StyleBoxFlat_scroll_grabber_pressed")
+HScrollBar/styles/scroll = SubResource("StyleBoxFlat_scroll_track_h")
+HScrollBar/styles/scroll_focus = SubResource("StyleBoxFlat_scroll_focus")
+HSlider/icons/grabber = SubResource("DPITexture_grabber")
+HSlider/icons/grabber_disabled = SubResource("DPITexture_grabber_disabled")
+HSlider/icons/grabber_highlight = SubResource("DPITexture_grabber_highlight")
+HSlider/icons/tick = SubResource("DPITexture_tick_h")
+HSlider/styles/grabber_area = SubResource("StyleBoxFlat_slider_fill")
+HSlider/styles/grabber_area_highlight = SubResource("StyleBoxFlat_slider_fill_highlight")
+HSlider/styles/slider = SubResource("StyleBoxFlat_slider_track")
+LineEdit/colors/caret_color = Color(0.490, 1.0, 0.831, 1)
+LineEdit/colors/clear_button_color = Color(0.604, 0.776, 0.741, 1)
+LineEdit/colors/clear_button_color_pressed = Color(0.588, 1.0, 0.859, 1)
+LineEdit/colors/font_color = Color(0.855, 0.953, 0.933, 1)
+LineEdit/colors/font_placeholder_color = Color(0.404, 0.639, 0.588, 1)
+LineEdit/colors/font_selected_color = Color(0.961, 1.0, 0.988, 1)
+LineEdit/colors/font_uneditable_color = Color(0.44, 0.52, 0.5, 1)
+LineEdit/colors/selection_color = Color(0.239, 0.863, 0.592, 0.35)
+LineEdit/constants/caret_width = 2
+LineEdit/font_sizes/font_size = 18
+LineEdit/styles/focus = SubResource("StyleBoxFlat_field_focus")
+LineEdit/styles/normal = SubResource("StyleBoxFlat_field_normal")
+LineEdit/styles/read_only = SubResource("StyleBoxFlat_field_read_only")
+VScrollBar/styles/grabber = SubResource("StyleBoxFlat_scroll_grabber")
+VScrollBar/styles/grabber_highlight = SubResource("StyleBoxFlat_scroll_grabber_highlight")
+VScrollBar/styles/grabber_pressed = SubResource("StyleBoxFlat_scroll_grabber_pressed")
+VScrollBar/styles/scroll = SubResource("StyleBoxFlat_scroll_track_v")
+VScrollBar/styles/scroll_focus = SubResource("StyleBoxFlat_scroll_focus")
+VSlider/icons/grabber = SubResource("DPITexture_grabber")
+VSlider/icons/grabber_disabled = SubResource("DPITexture_grabber_disabled")
+VSlider/icons/grabber_highlight = SubResource("DPITexture_grabber_highlight")
+VSlider/icons/tick = SubResource("DPITexture_tick_v")
+VSlider/styles/grabber_area = SubResource("StyleBoxFlat_slider_fill")
+VSlider/styles/grabber_area_highlight = SubResource("StyleBoxFlat_slider_fill_highlight")
+VSlider/styles/slider = SubResource("StyleBoxFlat_slider_track")

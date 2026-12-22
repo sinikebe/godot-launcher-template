@@ -34,8 +34,8 @@ A game's own screen (`res://launcher_screen.tscn`, docs/SCREEN.md) is driven
 through named parts. Renaming or removing a part, narrowing its class, or
 changing when a hook is called or with what, breaks every such screen. So does
 moving or renaming `addons/launcher/screen/default_screen.tscn`,
-`default_dialog.tscn` or `addons/launcher/theme/launcher_theme.tres`, which a
-copied or inherited screen references by path. For any of these, check that it moves `SCREEN_VERSION` in `launcher.gd` and
+`default_dialog.tscn`, or `launcher_theme.tres` or `launcher_controls.tres` in
+`addons/launcher/theme/`, which a game's screens and scenes reference by path. For any of these, check that it moves `SCREEN_VERSION` in `launcher.gd` and
 that docs/SCREEN.md records it. That is the one way the template may ask a game to
 adapt, and it must say so rather than break silently.
 

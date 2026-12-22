@@ -84,6 +84,7 @@ func _initialize() -> void:
 	await process_frame
 	_test_screen()
 	await _test_default_look()
+	_test_controls_look()
 	await _test_game_screen()
 	await _test_builds_dialog()
 	await _test_install_latest()
@@ -4289,6 +4290,206 @@ func _test_dialog_input() -> void:
 	launcher.free()
 	config.check_on_launch = saved[0]
 	config.update_repo = saved[1]
+
+
+## launcher_controls.tres (#41): the launcher's look for the controls its own theme does
+## not style, for a game to use on its own.
+const CONTROLS_THEME := "res://addons/launcher/theme/launcher_controls.tres"
+const CONTROL_TYPES: Array[String] = ["CheckBox", "CheckButton", "HScrollBar", "HSlider", "LineEdit", "VScrollBar", "VSlider"]
+
+
+func _test_controls_look() -> void:
+	var own := load("res://addons/launcher/theme/launcher_theme.tres") as Theme
+	var extra := load(CONTROLS_THEME) as Theme
+	var types := Array(extra.get_type_list())
+	types.sort()
+	eq(types, CONTROL_TYPES, "controls: it styles these types and no other")
+
+	# A game gets it by asking. In the launcher's own theme, the same entries would
+	# restyle the sliders and fields of every game that never did.
+	for type in CONTROL_TYPES:
+		check(not type in own.get_type_list(), "controls: %s is not in the launcher's own theme" % type)
+	for path in ["launcher.tscn", "screen/default_screen.tscn", "screen/default_dialog.tscn"]:
+		check(not CONTROLS_THEME in ResourceLoader.get_dependencies("res://addons/launcher/" + path),
+			"controls: %s does not use it" % path)
+
+	# Inside a panel in the launcher's theme, as a game would use it: nothing drawn is left
+	# to Godot's own look. The scroll bars' arrows are empty there, and stay so; a field's
+	# clear cross is Godot's shape in the launcher's colour (clear_button_color).
+	var panel := PanelContainer.new()
+	panel.theme = own
+	var box := VBoxContainer.new()
+	box.theme = extra
+	panel.add_child(box)
+	root.add_child(panel)
+	var stock := ThemeDB.get_default_theme()
+	for type in CONTROL_TYPES:
+		var control := ClassDB.instantiate(type) as Control
+		box.add_child(control)
+		var left: Array[String] = []
+		for item in stock.get_stylebox_list(type):
+			if control.get_theme_stylebox(item) == stock.get_stylebox(item, type):
+				left.append(item)
+		for item in stock.get_icon_list(type):
+			if stock.get_icon(item, type).get_size() != Vector2.ZERO and item != "clear" \
+					and control.get_theme_icon(item) == stock.get_icon(item, type):
+				left.append(item)
+		for item in stock.get_color_list(type):
+			if item != "font_outline_color" and not extra.has_color(item, type):
+				left.append(item)
+		eq(left, [] as Array[String], "controls: %s takes nothing from Godot's look" % type)
+
+	# A track with no size of its own is not drawn: only the knob would be.
+	for type in ["HSlider", "VSlider"]:
+		for item in ["slider", "grabber_area", "grabber_area_highlight"]:
+			var least := extra.get_stylebox(item, type).get_minimum_size()
+			check(least.x > 0 and least.y > 0, "controls: %s's %s has a thickness" % [type, item])
+
+	# An icon whose drawing Godot cannot read is blank, not an error.
+	for type in CONTROL_TYPES:
+		for item in extra.get_icon_list(type):
+			check(extra.get_icon(item, type).get_image().get_used_rect().has_area(), "controls: %s's %s icon draws something" % [type, item])
+	# Godot fills a slider up to the middle of its knob's icon, so a knob smaller than its
+	# icon leaves a sliver of the fill showing at 0.
+	for type in ["HSlider", "VSlider"]:
+		for item in ["grabber", "grabber_highlight", "grabber_disabled"]:
+			var knob := extra.get_icon(item, type)
+			eq(Vector2(knob.get_image().get_used_rect().size), knob.get_size(), "controls: %s's %s reaches its icon's edges" % [type, item])
+		# At 0 there is no fill to brighten: the knob alone says that the slider has the focus.
+		var share := _drawn_apart(extra.get_icon("grabber", type), extra.get_icon("grabber_highlight", type))
+		check(share >= 0.25, "controls: %s's knob shows the focus, on %.0f%% of it" % [type, share * 100])
+	# On and off are told apart by their drawing: what is on is the fuller one.
+	for pair: Array in [["CheckBox", "checked", "unchecked"], ["CheckBox", "radio_checked", "radio_unchecked"],
+			["CheckButton", "checked", "unchecked"], ["CheckButton", "checked_mirrored", "unchecked_mirrored"]]:
+		check(_ink(extra.get_icon(pair[1], pair[0])) > _ink(extra.get_icon(pair[2], pair[0])),
+			"controls: %s's %s icon is fuller than %s" % pair)
+	var selected := extra.get_color("selection_color", "LineEdit").a
+	check(selected > 0.1 and selected < 0.9, "controls: a field's selection shows, and so does its text")
+
+	# The palette is written out twice, so a change to the launcher's has to reach both.
+	for type in ["CheckBox", "CheckButton"]:
+		for item in ["normal", "hover", "pressed", "disabled", "focus"]:
+			eq(_flat_look(extra.get_stylebox(item, type)), _flat_look(own.get_stylebox(item, "Button")),
+				"controls: %s's %s box is the launcher's Button's" % [type, item])
+		eq(extra.get_stylebox("hover_pressed", type), extra.get_stylebox("pressed", type),
+			"controls: %s keeps its box when on and pointed at" % type)
+		for item in own.get_color_list("Button"):
+			eq(extra.get_color(item, type), own.get_color(item, "Button"), "controls: %s's %s is the Button's" % [type, item])
+		eq(extra.get_color("font_hover_pressed_color", type), own.get_color("font_pressed_color", "Button"),
+			"controls: and %s's text keeps its colour too" % type)
+		eq(extra.get_font_size("font_size", type), own.get_font_size("font_size", "Button"), "controls: %s's text is the Button's size" % type)
+	var pairs := {
+		"HSlider/grabber_area": "ProgressBar/fill", "HSlider/grabber_area_highlight": "Button/font_pressed_color",
+		"HSlider/slider": "Button/normal:border", "HSlider/grabber": "Label/font_color",
+		"HSlider/grabber_highlight": "Button/font_pressed_color", "HSlider/grabber_disabled": "Button/font_disabled_color",
+		"HSlider/tick": "LauncherVersion/font_color",
+		"CheckBox/checkbox_checked_color": "ProgressBar/fill", "CheckBox/checkbox_unchecked_color": "LauncherTagline/font_color",
+		"CheckButton/button_checked_color": "ProgressBar/fill", "CheckButton/button_unchecked_color": "LauncherTagline/font_color",
+		"LineEdit/normal": "ProgressBar/background", "LineEdit/normal:border": "LauncherVersion/font_color",
+		"LineEdit/read_only": "Button/disabled", "LineEdit/read_only:border": "Button/disabled:border",
+		"LineEdit/focus:border": "Button/focus:border",
+		"LineEdit/font_color": "Label/font_color", "LineEdit/font_selected_color": "Button/font_focus_color",
+		"LineEdit/font_uneditable_color": "Button/font_disabled_color", "LineEdit/font_placeholder_color": "LauncherTagline/font_color",
+		"LineEdit/caret_color": "Button/font_pressed_color", "LineEdit/selection_color": "ProgressBar/fill",
+		"LineEdit/clear_button_color": "LauncherStatus/font_color", "LineEdit/clear_button_color_pressed": "Button/font_hover_color",
+		"VScrollBar/scroll": "ProgressBar/background", "VScrollBar/scroll_focus:border": "Button/focus:border",
+		"VScrollBar/grabber": "LauncherVersion/font_color", "VScrollBar/grabber_highlight": "LauncherTagline/font_color",
+		"VScrollBar/grabber_pressed": "ProgressBar/fill",
+	}
+	for item: String in pairs.keys():
+		for twin in [["HSlider", "VSlider"], ["VScrollBar", "HScrollBar"]]:
+			if item.begins_with(twin[0]):
+				pairs[item.replace(twin[0], twin[1])] = pairs[item]
+	for item: String in pairs:
+		var got := _look_color(extra, item)
+		var want := _look_color(own, pairs[item])
+		# The selection is the accent let through; an icon's colours are whole 255ths.
+		if item == "LineEdit/selection_color":
+			want.a = got.a
+		check(absf(got.r - want.r) < 0.005 and absf(got.g - want.g) < 0.005 and absf(got.b - want.b) < 0.005
+			and absf(got.a - want.a) < 0.005, "controls: %s is the launcher's %s: %s, %s" % [item, pairs[item], got, want])
+	eq((extra.get_stylebox("focus", "LineEdit") as StyleBoxFlat).border_width_left,
+		(own.get_stylebox("focus", "Button") as StyleBoxFlat).border_width_left, "controls: a field's focus ring is as wide as the Button's")
+
+	# What tells a control apart from what it is on: 3:1, WCAG's floor for that.
+	var on_panel := (own.get_stylebox("panel", "PanelContainer") as StyleBoxFlat).bg_color
+	var on_button := on_panel.blend((own.get_stylebox("normal", "Button") as StyleBoxFlat).bg_color)
+	for pair: Array in [
+		["a field's edge", (extra.get_stylebox("normal", "LineEdit") as StyleBoxFlat).border_color, on_panel],
+		["an empty tick box", extra.get_color("checkbox_unchecked_color", "CheckBox"), on_button],
+		["a switch that is off", extra.get_color("button_unchecked_color", "CheckButton"), on_button],
+		["a vertical scroll bar", (extra.get_stylebox("grabber", "VScrollBar") as StyleBoxFlat).bg_color, on_panel],
+		["a horizontal scroll bar", (extra.get_stylebox("grabber", "HScrollBar") as StyleBoxFlat).bg_color, on_panel],
+	]:
+		var ratio := _contrast(pair[1], pair[2])
+		check(ratio >= 3.0, "controls: %s stands out (%.2f:1)" % [pair[0], ratio])
+
+	# A game's own theme inside it wins, item by item.
+	var game := Theme.new()
+	game.set_stylebox("slider", "HSlider", StyleBoxFlat.new())
+	var inner := VBoxContainer.new()
+	inner.theme = game
+	box.add_child(inner)
+	var slider := HSlider.new()
+	inner.add_child(slider)
+	eq([slider.get_theme_stylebox("slider"), slider.get_theme_stylebox("grabber_area")],
+		[game.get_stylebox("slider", "HSlider"), extra.get_stylebox("grabber_area", "HSlider")],
+		"controls: a game's own theme inside it styles what it sets, and leaves the rest")
+	root.remove_child(panel)
+	panel.free()
+
+
+## How a flat box looks, to compare one with another.
+func _flat_look(box: StyleBox) -> Array:
+	var flat := box as StyleBoxFlat
+	return [flat.bg_color, flat.draw_center, flat.border_color, flat.border_width_left, flat.border_width_top,
+		flat.border_width_right, flat.border_width_bottom, flat.corner_radius_top_left, flat.corner_radius_top_right,
+		flat.corner_radius_bottom_right, flat.corner_radius_bottom_left, flat.get_minimum_size()]
+
+
+## The colour of a theme's "Type/item": a colour, a flat box's fill, its edge for
+## "Type/item:border", or the middle of an icon.
+func _look_color(theme: Theme, path: String) -> Color:
+	var type := path.get_slice("/", 0)
+	var item := path.get_slice("/", 1).get_slice(":", 0)
+	if theme.has_stylebox(item, type):
+		var flat := theme.get_stylebox(item, type) as StyleBoxFlat
+		return flat.border_color if path.ends_with(":border") else flat.bg_color
+	if theme.has_icon(item, type):
+		var image := theme.get_icon(item, type).get_image()
+		return image.get_pixelv(image.get_size() / 2)
+	check(theme.has_color(item, type), "(premise) the theme has %s" % path)
+	return theme.get_color(item, type)
+
+
+## How much of an icon is drawn, in pixels.
+func _ink(icon: Texture2D) -> float:
+	var image := icon.get_image()
+	var total := 0.0
+	for x in image.get_width():
+		for y in image.get_height():
+			total += image.get_pixel(x, y).a
+	return total
+
+
+## The share of an icon's drawing that another shows at 3:1 or more against it.
+func _drawn_apart(icon: Texture2D, other: Texture2D) -> float:
+	var a := icon.get_image()
+	var b := other.get_image()
+	var apart := 0
+	var drawn := 0
+	for x in a.get_width():
+		for y in a.get_height():
+			if a.get_pixel(x, y).a > 0.9:
+				drawn += 1
+				if b.get_pixel(x, y).a > 0.9 and _contrast(a.get_pixel(x, y), b.get_pixel(x, y)) >= 3.0:
+					apart += 1
+	return float(apart) / maxi(drawn, 1)
+
+
+func _contrast(a: Color, b: Color) -> float:
+	var lights: Array[float] = [a.srgb_to_linear().get_luminance(), b.srgb_to_linear().get_luminance()]
+	return (lights.max() + 0.05) / (lights.min() + 0.05)
 
 
 ## The default screen's text is styled by theme type variations, which a game's own

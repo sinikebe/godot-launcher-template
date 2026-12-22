@@ -16,6 +16,7 @@ The surface is small and worth knowing by heart:
 | `addons/launcher/screen/default_screen.tscn` | the screen: structure, anchoring, and which type variation each text uses |
 | `addons/launcher/screen/default_dialog.tscn` | the dialog the screen instances: the same, for every dialog |
 | `addons/launcher/theme/launcher_theme.tres` | buttons, panels, the shared palette, and every text colour and size (the type variations) |
+| `addons/launcher/theme/launcher_controls.tres` | the same look for sliders, tick boxes, fields and scroll bars, used only where a game sets it. It repeats the palette, so a colour changes in both; `_test_controls_look()` compares them |
 | `addons/launcher/shaders/organic_background.gdshader` | the default backdrop |
 | `addons/launcher/launcher_config.gd` | the 32 knobs a game reskins through |
 | `addons/launcher/screen/default_screen.gd` `_apply_layout()` | where anchors are actually set at runtime |

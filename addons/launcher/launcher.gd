@@ -49,8 +49,9 @@ const DEFAULT_DIALOG := "res://addons/launcher/screen/default_dialog.tscn"
 ##
 ## Move it when a part is renamed or removed, a part's class narrows, or a hook
 ## changes what it is called with or when: a screen made for the old version can
-## then go wrong without saying so. Moving or renaming the default screen, its dialog
-## or launcher_theme.tres moves it too: a copied screen names them by path. Adding a part or a hook does not move it -- a
+## then go wrong without saying so. Moving or renaming the default screen, its dialog,
+## launcher_theme.tres or launcher_controls.tres moves it too: a game's scenes name
+## them by path. Adding a part or a hook does not move it -- a
 ## screen without the new part just does not show what it is for -- and
 ## docs/SCREEN.md records both kinds of change.
 const SCREEN_VERSION := 1

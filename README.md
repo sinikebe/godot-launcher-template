@@ -629,6 +629,49 @@ Page Up and Page Down, Home and End scroll its text when it is longer than its
 box. A press of a dialog's button that another page replaces before the release
 does nothing.
 
+#### Sliders, tick boxes and fields of your own
+
+The bundled theme styles what the launcher shows: buttons, text, panels and the
+progress bar. For the other controls a game adds, there is a second theme in the
+same look, `addons/launcher/theme/launcher_controls.tres`. It styles `HSlider`,
+`VSlider`, `CheckBox`, `CheckButton`, `LineEdit` and the scroll bars. Nothing
+uses it until you do:
+
+- **In one place**, such as a settings panel or a pause menu: set it as the
+  **Theme** of the container that holds the controls. For the buttons and text
+  around them, set `launcher_theme.tres` on a container outside that one.
+- **In the whole project**: set it as **GUI > Theme > Custom** in the Project
+  Settings. That styles these controls alone: a panel whose buttons, text and
+  background should match still needs both themes, set as above. The scroll bar
+  of the launcher's dialogs takes it too. Set this way, Godot loads the file from
+  the installed app before any content update, so players get it, and any later
+  change to it, with an app build.
+
+A slider is only as tall as its knob. For a touch screen, raise the `y` of its
+`custom_minimum_size`, or the `x` for a `VSlider`, to 56 for the height of the
+launcher's buttons: the track stays as thin, and more of the slider can be touched.
+
+To change part of this look, put a theme of your own on a container inside. It
+styles what it sets, and the rest still comes from the launcher's. Both files belong to
+the launcher and a sync replaces them, so edit neither.
+
+For anything else you draw, read the colours from the bundled theme instead of
+copying them, and they follow it through a sync:
+
+```gdscript
+var look: Theme = load("res://addons/launcher/theme/launcher_theme.tres")
+var accent: Color = (look.get_stylebox("fill", "ProgressBar") as StyleBoxFlat).bg_color
+```
+
+| Colour | Where it is |
+|---|---|
+| Text | `Label`, `font_color` |
+| Text of a control pointed at, pressed or disabled | `Button`, `font_hover_color`, `font_pressed_color`, `font_disabled_color` |
+| Accent: what is filled, on or pressed | `ProgressBar`, `fill`, its `bg_color` |
+| Focus ring | `Button`, `focus`, its `border_color` |
+| A button and its edge | `Button`, `normal`, its `bg_color` and `border_color` |
+| A panel and its edge | `PanelContainer`, `panel`, its `bg_color` and `border_color` |
+
 ### Your own screen
 
 For anything the fields above cannot do, such as buttons placed by hand, your own art and
