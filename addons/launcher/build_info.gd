@@ -25,6 +25,8 @@ const CONTENT_DIR := "user://content"
 ## launch that has something to hide. In CONTENT_DIR, where every launch removes all but the
 ## mounted pack, so one an earlier launch wrote is never used again.
 const CONTENT_MASK_PATH := CONTENT_DIR + "/mask.pck"
+## Whether the app started with the files an update deletes hidden (_may_hide()).
+const HIDING_PATH := "user://launcher_hidden_files.json"
 const STAGING_DIR := "user://staging"
 ## How long a file this launcher left in staging may sit untouched before a launch removes it.
 const STAGING_MAX_AGE_SECONDS := 86400
@@ -85,6 +87,12 @@ var selection_error: String = ""
 ## active_build_has().
 var _shipped_files: Dictionary = {}
 
+## What the engine starts this app from (_engine_start_paths()).
+var _start_paths := PackedStringArray()
+## The update whose deleted files this launch is the first to hide, until the app has
+## started, or "" (_may_hide()).
+var _hiding_tried := ""
+
 ## This game's launcher configuration. Never null -- falls back to defaults so a
 ## missing or broken config file degrades to a plain launcher instead of a crash.
 var config: LauncherConfig = null
@@ -107,6 +115,7 @@ func _init() -> void:
 	release_branch = str(stamp.get_script_constant_map().get("RELEASE_BRANCH", ""))
 	own_changes = BuildVersion.CHANGES.duplicate()
 
+	_start_paths = _engine_start_paths()
 	# A build chosen in the launcher replaces the staged update for this launch. With no
 	# choice, or one that cannot be used, the app does exactly what it always did.
 	if not _mount_selected_build():
@@ -118,6 +127,18 @@ func _init() -> void:
 	# After the config, which says whether to. Never before: an update that ships no config
 	# runs on the app's, and with that hidden the updater would be off for good.
 	_hide_files_update_deleted()
+
+
+## Once the tree runs, the main scene is loaded and every autoload that could be is in it. So
+## an app that gets here with all of them starts without the files hidden for the first time.
+func _ready() -> void:
+	if _hiding_tried.is_empty():
+		return
+	for autoload in _autoloads():
+		if not has_node("/root/" + autoload):
+			return
+	_write_hiding(_hiding_tried, true)
+	_hiding_tried = ""
 
 
 func _load_config() -> void:
@@ -338,31 +359,50 @@ static func _is_build_dir_name(name: String) -> bool:
 	return name.length() == 16 and name.lstrip("0123456789abcdef").is_empty()
 
 
-## The first file [param files] (relative to res://, as a set) lacks of those this app cannot
-## do without, or "" when it ships them all: the main scene, every autoload's script, and the
-## TLS certificates the app has of its own. Those are what the engine still loads by the
-## app's project settings after this script runs, and so by the settings of its platform:
-## without the certificates no request is answered, the updater's included.
+## The first of _start_paths that [param files] (relative to res://, as a set) lacks, or ""
+## when it ships them all.
 func _first_missing_start_file(files: Dictionary) -> String:
-	var needed := PackedStringArray([str(ProjectSettings.get_setting_with_override("application/run/main_scene"))])
-	var certificates := str(ProjectSettings.get_setting_with_override("network/tls/certificate_bundle_override"))
-	# One the app does not have either, nothing here can take away.
-	if FileAccess.file_exists(certificates):
-		needed.append(certificates)
-	for property: Dictionary in ProjectSettings.get_property_list():
-		var key: String = property["name"]
-		if key.begins_with("autoload/"):
-			needed.append(str(ProjectSettings.get_setting(key)).trim_prefix("*"))
-	for entry: String in needed:
-		var path := entry
-		if path.begins_with("uid://") and ResourceUID.has_id(ResourceUID.text_to_id(path)):
-			path = ResourceUID.get_id_path(ResourceUID.text_to_id(path))
-		if path.is_empty():
-			continue
-		var file := path.simplify_path().trim_prefix("res://")
-		if not (files.has(file) or files.has(file + ".remap") or files.has(file + ".import")):
+	for path in _start_paths:
+		if not _ships(files, path):
 			return path
 	return ""
+
+
+## What this app cannot do without: its main scene, every autoload's script, and the TLS
+## certificates it has of its own. The engine loads them by the app's project settings, as
+## its platform has them, after this script runs: without the certificates no request is
+## answered, the updater's included. It has turned a uid:// into a path by then, so this is
+## read before any pack is mounted: a pack with the file moved has another path for it.
+func _engine_start_paths() -> PackedStringArray:
+	var needed := PackedStringArray([str(ProjectSettings.get_setting_with_override("application/run/main_scene"))])
+	for autoload in _autoloads():
+		needed.append(str(ProjectSettings.get_setting("autoload/" + autoload)).trim_prefix("*"))
+	var certificates := str(ProjectSettings.get_setting_with_override("network/tls/certificate_bundle_override"))
+	# One outside the app no pack can ship, and one it does not have no pack can take away.
+	if certificates.begins_with("res://") and FileAccess.file_exists(certificates):
+		needed.append(certificates)
+	var paths := PackedStringArray()
+	for path in needed:
+		if path.begins_with("uid://") and ResourceUID.has_id(ResourceUID.text_to_id(path)):
+			path = ResourceUID.get_id_path(ResourceUID.text_to_id(path))
+		if not path.is_empty():
+			paths.append(path)
+	return paths
+
+
+func _autoloads() -> PackedStringArray:
+	var names := PackedStringArray()
+	for property: Dictionary in ProjectSettings.get_property_list():
+		if (property["name"] as String).begins_with("autoload/"):
+			names.append((property["name"] as String).trim_prefix("autoload/"))
+	return names
+
+
+## Whether [param files] (relative to res://, as a set) has [param path], an exported script
+## or scene being listed under its .remap and an imported asset under its .import.
+static func _ships(files: Dictionary, path: String) -> bool:
+	var file := path.simplify_path().trim_prefix("res://")
+	return files.has(file) or files.has(file + ".remap") or files.has(file + ".import")
 
 
 ## A fingerprint of update_state.json as it stands, or "" when there is none. Recorded
@@ -378,10 +418,10 @@ func _default_state_digest() -> String:
 ## unmasked before launcher 2.25.0 and still does, with a warning, when its file table cannot
 ## be read (an encrypted one), when it lacks project.binary, which every whole export has and
 ## a pack of only the files that changed does not, or when it lacks what this app starts from,
-## as one from a project whose autoloads changed without a new binary_version. This is the
-## app's own code, so no update can repair an app it breaks: when in doubt, hide nothing. A
-## game whose packs leave files out on purpose turns this off with
-## LauncherConfig.hide_deleted_files.
+## as one from a project that moved its main scene, or whose autoloads changed without a new
+## binary_version. This is the app's own code, so no update can repair an app it breaks: when
+## in doubt, hide nothing, and see _may_hide() for what nobody doubted. A game whose packs
+## leave files out on purpose turns this off with LauncherConfig.hide_deleted_files.
 func _hide_files_update_deleted() -> void:
 	if active_pack_path.is_empty() or not selected_tag.is_empty() \
 			or not config.hide_deleted_files or not _can_hide_built_in_files():
@@ -391,17 +431,63 @@ func _hide_files_update_deleted() -> void:
 		push_warning("[BuildInfo] The content update's file table could not be read; files it does not ship stay visible.")
 		return
 	var shipped := _as_set(listed)
-	if not shipped.has("project.binary"):
+	if not _is_whole_export(shipped):
 		push_warning("[BuildInfo] The content update holds only part of the game; files it does not ship stay visible.")
 		return
 	var missing := _first_missing_start_file(shipped)
 	if not missing.is_empty():
 		push_warning("[BuildInfo] The content update does not ship %s, which this app starts from; files it does not ship stay visible." % missing)
 		return
+	if not _may_hide():
+		push_warning("[BuildInfo] The app was not seen to start with the files this content update does not ship hidden; they stay visible.")
+		return
 	_shipped_files = shipped
 	# Listed with the update mounted, unlike a chosen build's: what is listed and not the
 	# update's is the app's, all the same.
 	_hide_files_not_shipped(_list_res_files("res://"), CONTENT_MASK_PATH, "the content update")
+
+
+## Whether [param files] (relative to res://, as a set) are a whole export's, and not only
+## those that changed. Every whole export has project.binary, but so has a pack of the
+## changes when a setting is one of them. Every whole export has the script of each
+## class_name it lists, too.
+func _is_whole_export(files: Dictionary) -> bool:
+	if not files.has("project.binary"):
+		return false
+	for named: Dictionary in ProjectSettings.get_global_class_list():
+		if not _ships(files, named["path"]) and ResourceLoader.exists(named["path"]):
+			return false
+	return true
+
+
+## Whether the files the mounted update deletes may be hidden at this launch.
+##
+## Only a launch shows for sure that the app starts without them, so the first one under an
+## update is a trial, written down before anything is hidden and settled by _ready(). When it
+## never got there, the files stay in sight for as long as that update is the one staged. An
+## app that does not start can download no update, so it has to find its own way back. One
+## closed while it was starting loses nothing but the hiding.
+func _may_hide() -> bool:
+	var update := "%d %s" % [base_content_version, _default_state_digest()]
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(HIDING_PATH)) if FileAccess.file_exists(HIDING_PATH) else null
+	if parsed is Dictionary and str(parsed.get("update", "")) == update:
+		return str(parsed.get("started", "")) == "true"
+	if not _write_hiding(update, false):
+		return false
+	_hiding_tried = update
+	return true
+
+
+## Records whether the app started with the files [param update] deletes hidden. False when
+## that did not reach the disk, as on a full one.
+func _write_hiding(update: String, started: bool) -> bool:
+	var text := JSON.stringify({"update": update, "started": started}, "\t")
+	var file := FileAccess.open(HIDING_PATH, FileAccess.WRITE)
+	if file == null:
+		return false
+	file.store_string(text)
+	file.close()
+	return FileAccess.get_file_as_string(HIDING_PATH) == text
 
 
 static func _as_set(files: PackedStringArray) -> Dictionary:
@@ -490,8 +576,7 @@ func _write_removal_pack(paths: PackedStringArray, out_path: String) -> bool:
 func active_build_has(path: String) -> bool:
 	if _shipped_files.is_empty():
 		return FileAccess.file_exists(path) or ResourceLoader.exists(path)
-	var file := path.simplify_path().trim_prefix("res://")
-	return _shipped_files.has(file) or _shipped_files.has(file + ".remap") or _shipped_files.has(file + ".import")
+	return _ships(_shipped_files, path)
 
 
 ## The files a Godot .pck says it holds, relative to res://, read from its directory

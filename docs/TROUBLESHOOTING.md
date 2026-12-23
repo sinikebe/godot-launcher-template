@@ -50,8 +50,8 @@ The installed app hides its own copy of every file the mounted update does not
 ship, from launcher 2.25.0 on.
 
 - **Still there:** the app was built with an older launcher, so ship a
-  `binary_version` bump, or hiding was not possible, and a `[BuildInfo]` warning in
-  the game's log says why. On Android a hidden file can still be opened by its path.
+  `binary_version` bump, or hiding was not possible or not safe, and a `[BuildInfo]`
+  warning in the game's log says why. On Android a hidden file can still be opened by its path.
 - **Gone, from a pack of your own that leaves files out on purpose:** set
   `hide_deleted_files = false` in the launcher config that pack ships.
 

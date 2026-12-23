@@ -354,13 +354,18 @@ The app's files stay in sight, with a warning in the log, and the update runs as
 did before launcher 2.25.0, when:
 
 - the pack's file table cannot be read, because it is encrypted;
-- the pack has no `project.binary`, so it holds only the files that changed, as one
-  from Godot's `--export-patch` does;
-- the pack lacks something the installed app's own project settings name, and the
-  engine still loads: the main scene, an autoload's script or the
-  `network/tls/certificate_bundle_override` file. One of them was then removed, or
-  moved, without a `binary_version` bump;
-- the second pack cannot be written, on a full disk for one.
+- the pack has no `project.binary`, or lacks the script of a `class_name`, so it holds
+  only the files that changed, as one from Godot's `--export-patch` does;
+- the pack lacks something the engine still loads by the installed app's own project
+  settings: the main scene, an autoload's script or the
+  `network/tls/certificate_bundle_override` file. You then moved it, which the app
+  learns with its next app build, or removed it without a `binary_version` bump;
+- the second pack cannot be written, on a full disk for one;
+- the app did not start the last time. The first launch under each update is a trial:
+  `user://launcher_hidden_files.json` records it, and that the main scene and every
+  autoload loaded. When they did not, or the app was closed before that, the files stay
+  in sight until the next update, so that an app that cannot start finds its way back
+  by itself.
 
 Otherwise what the update deleted is gone, and an update that still uses such a file
 fails, as a fresh install of the same release does.
