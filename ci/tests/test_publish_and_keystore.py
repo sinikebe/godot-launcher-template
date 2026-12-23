@@ -347,6 +347,80 @@ class PublishRelease(PublishBase):
         text = self.notes_text()
         self.assertIn("### What's new\n\n- Fixed a thing\n- Added é — another\n", text)
 
+    # -- the lines past the cap (#113) --------------------------------------
+    def write_notes(self, changes, full=None):
+        notes = self.root / "build" / "notes"
+        notes.mkdir(parents=True, exist_ok=True)
+        (notes / "changes.json").write_text(json.dumps(changes), encoding="utf-8")
+        if full is not None:
+            (notes / "changes_full.json").write_text(json.dumps(full), encoding="utf-8")
+
+    def whats_new(self, **env):
+        result = self.publish(**env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        text = self.notes_text()
+        self.assertEqual((text.count("### What's new\n"), text.count("### Download\n")), (1, 1))
+        return text.split("### What's new\n\n", 1)[1].split("\n### Download\n", 1)[0]
+
+    def test_the_line_that_counts_the_rest_opens_to_list_them(self):
+        full = ["change %d" % n for n in range(24, 0, -1)]
+        self.write_notes(full[:19] + ["…and 5 more changes."], full)
+        for env in ({}, {"FAKE_GH_EXISTS": "1"}, {"TAG": "branch-dev", "RELEASE_BRANCH": "dev"}):
+            with self.subTest(env=env):
+                self.assertEqual(self.whats_new(**env), "".join("- %s\n" % line for line in full[:19])
+                                 + "\n<details><summary>…and 5 more changes.</summary>\n\n"
+                                 + "- change 5\n- change 4\n- change 3\n- change 2\n- change 1\n\n</details>\n")
+
+    def test_without_the_full_list_the_capped_one_is_published(self):
+        # A workflow that carries only changes.json this far, or a full list cut short.
+        full = ["change %d" % n for n in range(24, 0, -1)]
+        capped = full[:19] + ["…and 5 more changes."]
+        want = "".join("- %s\n" % line for line in capped)
+        self.write_notes(capped)
+        self.assertEqual(self.whats_new(), want)
+        for broken in ("", "{not json", "null", "7", "{}", '"text"', "[]", json.dumps(capped), json.dumps(full[:-1])):
+            with self.subTest(full=broken[:20]):
+                (self.root / "build/notes/changes_full.json").write_text(broken, encoding="utf-8")
+                self.assertEqual(self.whats_new(), want)
+
+    def test_notes_the_game_wrote_itself_are_not_replaced_by_the_commits(self):
+        full = ["change %d" % n for n in range(24, 0, -1)]
+        for own in (["Our own words"], ["Our own words", "…and 5 more changes."], full[:19] + ["And our thanks"], []):
+            with self.subTest(own=own[-1:]):
+                self.write_notes(own, full)
+                self.assertEqual(self.whats_new(), "".join("- %s\n" % line for line in own))
+
+    def test_a_list_too_long_for_a_release_is_cut_and_counted(self):
+        # GitHub refuses a release body over 125,000 characters.
+        for subject in ("Fix the thing numbered %05d, and say so at some length for the sake of the size",
+                        "Corrige l'écran numéro %05d — 修正しました、とても長い説明をここに書いておきます"):
+            with self.subTest(subject=subject):
+                full = [subject % n for n in range(9000, 0, -1)]
+                self.write_notes(full[:19] + ["…and 8981 more changes."], full)
+                section = self.whats_new()
+                self.assertLess(len(self.notes_text().encode("utf-8")), 125000)
+                self.assertGreater(len(section.encode("utf-8")), 90000)
+                self.assertIn("<summary>…and 8981 more changes.</summary>", section)
+                self.assertTrue(section.endswith("\n\n</details>\n"), section[-60:])
+                bullets = [line[2:] for line in section.splitlines() if line.startswith("- ")]
+                self.assertEqual(bullets[:-1], full[:len(bullets) - 1])
+                self.assertEqual(bullets[-1], "…and %d more changes." % (9000 - (len(bullets) - 1)))
+
+    def test_a_single_subject_too_long_for_a_release_is_counted_too(self):
+        self.write_notes(["x" * 200000])
+        self.assertEqual(self.whats_new(), "- …and 1 more change.\n")
+        full = ["change %d" % n for n in range(24, 2, -1)] + ["x" * 200000, "change 1"]
+        self.write_notes(full[:19] + ["…and 5 more changes."], full)
+        self.assertTrue(self.whats_new().endswith("- change 3\n- …and 2 more changes.\n\n</details>\n"))
+
+    def test_a_subject_is_text_wherever_it_is_listed(self):
+        nasty = ['$(touch pwned) `touch pwned` "; touch pwned; #', "$HOME ${TAG} %s \\n \\", "PY", "Added é — another"]
+        full = nasty + ["change %d" % n for n in range(20)] + nasty
+        self.write_notes(full[:19] + ["…and 9 more changes."], full)
+        section = self.whats_new(LANG="C", LC_ALL="C")
+        self.assertEqual([line[2:] for line in section.splitlines() if line.startswith("- ")], full)
+        self.assertFalse((self.root / "pwned").exists())
+
     def test_no_notes_means_no_whats_new_section(self):
         self.publish()
         self.assertNotIn("What's new", self.notes_text())

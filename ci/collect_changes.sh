@@ -5,6 +5,8 @@
 #   build/notes/changes.json    - this release's changes, as a JSON string array
 #   build/notes/previous.json   - the latest release's manifest, if there is
 #                                 one, so its changelog can be carried forward
+# and one for the release page, which publish_release.sh reads when it is there:
+#   build/notes/changes_full.json - the same changes without the cap on their number
 #
 # Carrying the history forward matters: a player who is several releases behind
 # should see everything that happened since their build, not only the newest
@@ -94,7 +96,8 @@ if [[ -n "$PREV_COMMIT" ]]; then
 	fi
 fi
 
-if [[ "$RERUN" == false && -z "$RANGE" ]]; then
+LIST_ALL=true
+if [[ -z "$RANGE" ]]; then
 	# Release tags are "v<name>+<content_version>", and content_version is the commit
 	# count, so sorting numerically on the suffix gives the true previous release.
 	# The current release's own tag, there when this is a re-run, is left out with
@@ -110,51 +113,70 @@ if [[ "$RERUN" == false && -z "$RANGE" ]]; then
 		echo "Previous release: ${PREV_TAG}"
 		RANGE="${PREV_TAG}..HEAD"
 	else
-		echo "No previous release found; describing the whole history."
+		if [[ "$RERUN" == false ]]; then
+			echo "No previous release found; describing the whole history."
+		fi
 		RANGE="HEAD"
+		# Not every commit there has ever been on a separate repository's release page: it is
+		# public when this code may not be, and with no tags here, a manifest that failed to
+		# download is enough to get to this point.
+		if [[ -n "${GITHUB_REPOSITORY:-}" && "${RELEASE_REPO,,}" != "${GITHUB_REPOSITORY,,}" ]]; then
+			LIST_ALL=false
+		fi
 	fi
 fi
 
-: > "$OUT_DIR/changes.txt"
-if [[ "$RERUN" == false ]]; then
-	# Subject lines only, newest first, merges dropped.
-	git log --no-merges --pretty=format:%s "$RANGE" > "$OUT_DIR/changes.txt" || true
-fi
+# Subject lines only, newest first, merges dropped.
+git log --no-merges --pretty=format:%s "$RANGE" > "$OUT_DIR/changes.txt" || true
 
-python3 -I - "$OUT_DIR/changes.txt" "$OUT_DIR/changes.json" "$RERUN" "$OUT_DIR/previous.json" <<'PY'
+python3 -I - "$OUT_DIR" "$RERUN" "$LIST_ALL" <<'PY'
 import json, sys
 
-src, dest, rerun, previous = sys.argv[1], sys.argv[2], sys.argv[3] == "true", sys.argv[4]
+out_dir, rerun, list_all = sys.argv[1], sys.argv[2] == "true", sys.argv[3] == "true"
 
-# The one cap on a release's notes. The manifest, the notes baked into the build and
-# the GitHub release body all read this file, so they all show the same lines. The
-# manifest is fetched on every launch, and a first release on top of a long history
-# would otherwise list every commit it has ever had.
+# The cap on the notes players are shown in the game. The manifest and the notes baked
+# into the build both read changes.json, so they show the same lines: the manifest is
+# fetched on every launch and the baked notes ship in every build, and a first release on
+# top of a long history would otherwise put every commit it has ever had in both. The
+# lines past it are for the GitHub release page alone, in changes_full.json (#113).
 MAX_LINES = 20
 
-if rerun:
-    changes = []
-    try:
-        with open(previous, encoding="utf-8") as fh:
-            entry = json.load(fh)["changelog"][0]
-        if isinstance(entry["changes"], list):
-            changes = [str(c) for c in entry["changes"]]
-    except (ValueError, OSError, KeyError, IndexError, TypeError):
-        pass
-else:
-    with open(src, encoding="utf-8") as fh:
-        lines = [line.strip() for line in fh if line.strip()]
-    # Drop the housekeeping commits nobody wants in a player-facing patch note.
-    NOISE = ("bump ", "chore", "ci:", "wip", "merge ", "revert ")
-    changes = [l for l in lines if not l.lower().startswith(NOISE)]
 
-if len(changes) > MAX_LINES:
+def capped(changes):
+    if len(changes) <= MAX_LINES:
+        return changes
     # Newest first, so the oldest are the ones left out -- and the reader is told.
     # Always two or more: one line over the cap is still two lines left out.
+    # publish_release.sh looks for this line, to put the ones it counts under it.
     more = len(changes) - (MAX_LINES - 1)
-    changes = changes[: MAX_LINES - 1] + ["…and %d more changes." % more]
+    return changes[: MAX_LINES - 1] + ["…and %d more changes." % more]
 
-with open(dest, "w", encoding="utf-8") as fh:
-    json.dump(changes, fh, indent=2)
+
+with open(out_dir + "/changes.txt", encoding="utf-8") as fh:
+    lines = [line.strip() for line in fh if line.strip()]
+# Drop the housekeeping commits nobody wants in a player-facing patch note.
+NOISE = ("bump ", "chore", "ci:", "wip", "merge ", "revert ")
+full = [l for l in lines if not l.lower().startswith(NOISE)]
+changes = capped(full)
+
+if rerun:
+    # What that release's manifest says of it, which stops at the cap too. The commits
+    # since the release before it have the rest, if they are the ones it was made from.
+    changes = []
+    try:
+        with open(out_dir + "/previous.json", encoding="utf-8") as fh:
+            entry = json.load(fh)["changelog"][0]
+        if isinstance(entry["changes"], list):
+            changes = capped([str(c) for c in entry["changes"]])
+    except (ValueError, OSError, KeyError, IndexError, TypeError):
+        pass
+    if capped(full) != changes:
+        full = changes
+if not list_all:
+    full = changes
+
+for name, notes in (("changes.json", changes), ("changes_full.json", full)):
+    with open(out_dir + "/" + name, "w", encoding="utf-8") as fh:
+        json.dump(notes, fh, indent=2)
 print(f"{len(changes)} change(s) collected")
 PY

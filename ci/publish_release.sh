@@ -138,12 +138,56 @@ trap 'rm -f "$NOTES"' EXIT
 	if [[ -s "build/notes/changes.json" ]]; then
 		echo "### What's new"
 		echo ""
-		python3 -I -c "
-import json, sys
-with open('build/notes/changes.json', encoding='utf-8') as fh:
-    for line in json.load(fh):
-        print(f'- {line}')
-" || true
+		# The lines the app shows, the last of which only counts the ones past its cap. Here
+		# that line opens to list them (#113), folded so that the downloads stay in reach.
+		python3 -I - build/notes/changes.json build/notes/changes_full.json <<'PY' || true
+import json
+import sys
+
+# GitHub refuses a release whose notes are over 125,000 characters, and a first release
+# can have thousands of changes. Counted in bytes, which are never fewer, and leaving
+# the difference to what goes around the list.
+room = 100000
+
+
+def load(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return []
+    return [str(line) for line in data] if isinstance(data, list) else []
+
+
+def bullets(lines):
+    """The lines as a list, ending in a count of those there is no room for."""
+    global room
+    text = ""
+    for done, line in enumerate(lines):
+        item = f"- {line}\n"
+        size = len(item.encode("utf-8", "replace"))
+        if size > room:
+            room = 0
+            left = len(lines) - done
+            return text + f"- …and {left} more change{'' if left == 1 else 's'}.\n"
+        room -= size
+        text += item
+    return text
+
+
+shown, full = load(sys.argv[1]), load(sys.argv[2])
+# Only the list the app's was cut from. There is none from a workflow that does not carry
+# the file this far, and a game's own step may have written other notes since.
+kept = len(shown) - 1
+rest = full[max(kept, 0):]
+if kept > 0 and full[:kept] == shown[:kept] and shown[kept] == f"…and {len(rest)} more changes.":
+    text = bullets(shown[:kept])
+    text += f"\n<details><summary>{shown[kept]}</summary>\n\n{bullets(rest)}\n</details>\n"
+else:
+    text = bullets(shown)
+# In one write, whatever the runner's locale: half a list would leave the fold open.
+sys.stdout.buffer.write(text.encode("utf-8", "replace"))
+PY
 		echo ""
 	fi
 	echo "### Download"

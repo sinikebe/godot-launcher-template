@@ -246,9 +246,9 @@ same way through `ci.yml` and publish nothing, so open one: a push straight to
   `-` only, starts with a letter or digit, and has no `..`.
 - **Patch notes** are your commit subjects since the last release, minus merge
   commits and subjects starting, in any case, `chore`, `ci:`, `bump `, `wip`,
-  `merge ` or `revert ` (so *Wipe old saves* is dropped too), at most 20 lines.
-  Write subjects on `main` for players; see [Patch
-  notes](docs/UPDATES.md#patch-notes).
+  `merge ` or `revert ` (so *Wipe old saves* is dropped too). The game shows at
+  most 20 lines of them, and the GitHub release page the rest. Write subjects on
+  `main` for players; see [Patch notes](docs/UPDATES.md#patch-notes).
 - **Branches.** Releases come from pushes to the branches listed at the top of
   `.github/workflows/release.yml`. A push to any branch there other than the
   default one (`dev`, as shipped) publishes a separate [prerelease

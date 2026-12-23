@@ -450,6 +450,74 @@ class CollectChanges(Sandbox):
         self.assertEqual(changes[18], "change 03")
         self.assertEqual(changes[19], "…and 3 more changes.")
 
+    # -- the lines past the cap, for the release page (#113) ------------------
+    def full(self):
+        return json.loads(self.read("build/notes/changes_full.json"))
+
+    def commit_many(self, count):
+        """Newest first, the subjects of `count` commits just made."""
+        for n in range(count):
+            self.commit("change %02d" % n)
+        return ["change %02d" % n for n in reversed(range(count))]
+
+    def test_every_line_is_kept_beside_the_capped_list(self):
+        self.commit("old")
+        self.git("tag", "v0.1.0+1")
+        subjects = self.commit_many(24)
+        self.commit("chore: tidy")
+        self.run_script("collect_changes.sh")
+        self.assertEqual(self.full(), subjects)
+        self.assertEqual(self.changes(), subjects[:19] + ["…and 5 more changes."])
+
+    def test_under_the_cap_both_lists_are_the_same(self):
+        self.commit_many(3)
+        notes = self.root / "build" / "notes"
+        notes.mkdir(parents=True)
+        (notes / "changes_full.json").write_text('["left by an earlier run"]', encoding="utf-8")
+        self.run_script("collect_changes.sh")
+        self.assertEqual(self.full(), self.changes())
+        self.assertEqual(len(self.full()), 3)
+
+    def test_a_rerun_has_the_lines_its_manifest_only_counts(self):
+        self.commit("old")
+        self.git("tag", "v0.1.0+1")
+        subjects = self.commit_many(24)
+        self.git("tag", "v0.1.0+25")
+        capped = subjects[:19] + ["…and 5 more changes."]
+        head = self.git("rev-parse", "--short=8", "HEAD")
+        result = self.run_script("collect_changes.sh", GH_TOKEN="x", FAKE_GH_MODE="ok",
+                                 FAKE_GH_MANIFEST=self.manifest(head, capped))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.changes(), self.full()), (capped, subjects))
+        # Not when the commits found are not the ones it described: another start, here.
+        self.git("tag", "-d", "v0.1.0+1")
+        self.run_script("collect_changes.sh", GH_TOKEN="x", FAKE_GH_MODE="ok",
+                        FAKE_GH_MANIFEST=self.manifest(head, capped))
+        self.assertEqual((self.changes(), self.full()), (capped, capped))
+
+    def test_a_separate_public_repo_never_gets_the_whole_history(self):
+        # The code may be private, and with no tag here one failed download is enough.
+        subjects = self.commit_many(24)
+        capped = subjects[:19] + ["…and 5 more changes."]
+        for repo, full in (("me/game-releases", capped), ("Me/GAME", subjects), ("", subjects)):
+            with self.subTest(release_repo=repo):
+                result = self.run_script("collect_changes.sh", GH_TOKEN="x", FAKE_GH_MODE="fail",
+                                         GITHUB_REPOSITORY="me/game", RELEASE_REPO=repo)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((self.changes(), self.full()), (capped, full))
+        # A re-run of that first release does not either.
+        self.run_script("collect_changes.sh", GH_TOKEN="x", FAKE_GH_MODE="ok", FAKE_GH_LATEST="found",
+                        FAKE_GH_MANIFEST=self.manifest(self.git("rev-parse", "HEAD"), capped),
+                        GITHUB_REPOSITORY="me/game", RELEASE_REPO="me/game-releases")
+        self.assertEqual((self.changes(), self.full()), (capped, capped))
+        # The next one lists its own commits, whose start is known.
+        start = self.git("rev-parse", "HEAD")
+        since = self.commit_many(21)
+        self.run_script("collect_changes.sh", GH_TOKEN="x", FAKE_GH_MODE="ok", FAKE_GH_LATEST="found",
+                        FAKE_GH_MANIFEST=self.manifest(start, capped),
+                        GITHUB_REPOSITORY="me/game", RELEASE_REPO="me/game-releases")
+        self.assertEqual(self.full(), since)
+
     def test_the_cap_fits_the_manifest_so_the_count_is_never_cut_off(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location("make_manifest", CI_DIR / "make_manifest.py")

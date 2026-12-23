@@ -169,10 +169,18 @@ back to the tags, never to one on the commit being built. With `RELEASE_REPO` th
 tags are created in the releases repository, so the only tags here are from before
 a move to it, if any.
 
-A release's notes are at most 20 lines. Past that, the 19 newest are kept and the
-last line says how many were left out, as in `…and 6 more changes.` That one list
-is what the manifest carries, what the build has baked in and what the GitHub
-release body shows, so the game and the release page always agree.
+The game shows at most 20 lines of a release's notes. Past that, the 19 newest are
+kept and the last line says how many were left out, as in `…and 6 more changes.`
+That list is what the manifest carries, which every launch downloads, and what the
+build has baked in. The GitHub release page shows the same 20 lines, and there the
+last one opens to list the changes it counts.
+
+GitHub refuses a release page over 125,000 characters, so past 100 KB the list stops,
+ending in a count of its own. That takes a first release on top of a long history, or
+well over a thousand commits since the last one. With `RELEASE_REPO`, two pages show
+the 20 lines alone: that of a release with no earlier one to start from, since its
+list would be every commit of a repository that may be private, and that of a release
+run again when the one before it has no tag here.
 
 **Write commit subjects on `main` as if a player will read them, because one
 will.** Squash-merging a PR with a tidy subject is the easiest way to get this
@@ -571,7 +579,8 @@ a token given the wrong repository fails at the publish step. Pull-request
 checks read `RELEASE_REPO` too, and need no token for a public repository.
 
 What becomes public is what a release carries: the version numbers; the patch
-notes, which are the commit subjects of the branch the release ran on; the
+notes, which are the commit subjects of the branch the release ran on, all of
+them on the release page and not only the 20 lines the game shows; the
 subject of the commit each release was built from, shown in the release notes
 even when it is a `chore` or `wip` one the patch notes leave out; that branch's
 name for a branch build; and the short commit hash each build came from. The
