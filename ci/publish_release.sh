@@ -190,7 +190,7 @@ def text_only(line):
     tag = r"<(?=[!/?]|[A-Za-z][A-Za-z0-9-]*(?:[\s/>]|$))"
     # Code in backticks stays as it is: GitHub shows it as written. But not every backtick
     # opens or ends one: not an escaped one, nor one taken into a link before it.
-    if re.search(r"\\`|://|www\.|\]\(|<\S*[:@]", line):
+    if re.search(r"\\`|://|www\.|\]\(|<[^\s<]*[:@]", line):
         return re.sub(tag, "&lt;", line)
     parts = re.split(r"((?<!`)(`+)(?!`).*?(?<!`)\2(?!`))", line)
     # Every third part is code, and the one after it the backticks that open it.
