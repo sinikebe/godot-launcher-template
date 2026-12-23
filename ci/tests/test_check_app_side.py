@@ -14,6 +14,7 @@ import pathlib
 import shutil
 import subprocess
 import sys
+import time
 import unittest
 
 from test_release_scripts import CI_DIR, Sandbox
@@ -82,10 +83,10 @@ class CheckAppSide(AppSideBase):
     def test_releases_are_ordered_by_number_not_by_name(self):
         self.release(9, "0.9.0")
         self.commit("New app build", {"version.json": version(2), BUILD_INFO: CODE + "var b := 2\n"})
-        self.release(10, "0.10.0")
+        self.release(99, "0.10.0")
         self.commit("Sync launcher", {BUILD_INFO: CODE + "var b := 3\n"})
         self.release(100, "0.1.0")
-        self.assertIn("since v0.10.0+10,", self.check("--note"))
+        self.assertIn("since v0.10.0+99,", self.check("--note"))
 
     def test_comments_and_blank_lines_are_not_a_reason_to_reinstall(self):
         self.release(1)
@@ -196,17 +197,57 @@ class CheckAppSide(AppSideBase):
         self.commit("Sync launcher", {BUILD_INFO: CODE + "var b := 2\n"})
         self.assertIn("since v0.1.0+1,", self.check("--note", **self.release_elsewhere()))
 
-    def test_a_releases_repository_that_cannot_be_read_stops_nothing(self):
+    UNREAD = "::warning::Could not tell for certain whether launcher files built into the app have changed"
+
+    def run_unread(self, *args, script="ci/check_app_side.py", **env):
+        run = subprocess.run([sys.executable, "-I", script, *args], cwd=self.root,
+                             env=self.env(GITHUB_REPOSITORY="me/game", GITHUB_STEP_SUMMARY=str(self.summary), **env),
+                             capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return run.stdout, run.stderr
+
+    def test_a_releases_repository_that_cannot_be_read_is_said_and_stops_nothing(self):
         env = self.releases_repo()
         (self.home / "gitconfig").write_text('[url "file:///nowhere"]\n\tinsteadOf = https://github.com/\n', encoding="utf-8")
         self.commit("Sync launcher", {BUILD_INFO: CODE + "var b := 2\n"})
-        run = subprocess.run([sys.executable, "-I", "ci/check_app_side.py", "--note"], cwd=self.root,
-                             env=self.env(GITHUB_REPOSITORY="me/game", **env), capture_output=True, text=True)
-        self.assertEqual((run.returncode, run.stdout), (0, ""))
-        self.assertIn("Could not read the releases of me/releases", run.stderr)
-        # A name that is not one is not asked for, and this repository under another case is not elsewhere.
-        for repo in ("--upload-pack=x", "me/../../x", "me", "Me/Game"):
-            self.assertEqual(self.check("--note", **{**env, "RELEASE_REPO": repo}), "", repo)
+        # Not that nothing has changed, which it cannot know. A name that is not one is not
+        # asked for.
+        for repo in ("me/releases", "--upload-pack=x", "me/../../x", "me"):
+            with self.subTest(repo=repo):
+                env["RELEASE_REPO"] = repo
+                out, err = self.run_unread(**env)
+                self.assertTrue(out.startswith(self.UNREAD), out)
+                self.assertEqual((out.count("\n"), err), (1, ""))
+                # The pull request's text is what --note prints, so there it goes to the log.
+                out, err = self.run_unread("--note", **env)
+                self.assertEqual(out, "")
+                self.assertTrue(err.startswith(self.UNREAD), err)
+        # This repository's own releases still count, and it under another case is not elsewhere.
+        self.git("tag", "v0.1.0+1", "HEAD~1")
+        env["RELEASE_REPO"] = "me/releases"
+        self.assertIn("since v0.1.0+1,", self.run_unread("--note", **env)[0])
+        env["RELEASE_REPO"] = "Me/Game"
+        self.assertIn("since v0.1.0+1,", self.check("--note", **env))
+
+    def test_the_jobs_own_git_configuration_is_not_used_for_it(self):
+        # actions/checkout leaves the job's token in it, for every request to github.com.
+        env = self.release_elsewhere()
+        self.git("config", "url.file:///nowhere.insteadOf", "https://github.com/me/releases")
+        self.commit("Sync launcher", {BUILD_INFO: CODE + "var b := 2\n"})
+        self.assertIn("since v0.1.0+1,", self.check("--note", **env))
+
+    def test_a_server_that_never_answers_is_not_waited_for(self):
+        text = (self.root / "ci/check_app_side.py").read_text(encoding="utf-8")
+        self.assertEqual(text.count("timeout=15"), 1)
+        quick = self.root / "ci/quick.py"
+        quick.write_text(text.replace("timeout=15", "timeout=0.5"), encoding="utf-8")
+        real = shutil.which("git")
+        (self.bin / "git").write_text('#!/bin/sh\n[ "$1" = ls-remote ] && exec sleep 30\nexec "%s" "$@"\n' % real, encoding="utf-8")
+        (self.bin / "git").chmod(0o755)
+        started = time.monotonic()
+        out, _ = self.run_unread(script="ci/quick.py", RELEASE_REPO="me/releases")
+        self.assertTrue(out.startswith(self.UNREAD), out)
+        self.assertLess(time.monotonic() - started, 20)
 
     def test_a_clone_without_history_compares_what_is_not_committed_yet(self):
         self.release(1)

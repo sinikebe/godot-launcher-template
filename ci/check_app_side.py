@@ -55,6 +55,9 @@ VERSION_FILE = "version.json"
 # label holds no character the job log or the summary would act on.
 RELEASE_TAG = re.compile(r"v[A-Za-z0-9][A-Za-z0-9._-]*\+([0-9]+)")
 
+# Why the answer may be incomplete, or "".
+unread = ""
+
 
 def git(*args: "str", stdin: "str | None" = None) -> "str | None":
     """What git prints, or None when it fails: a path or a commit that is not there."""
@@ -87,26 +90,30 @@ def numbered(tags: "str") -> "dict[int, str]":
     return {int(found.group(1)): tag for tag in tags.splitlines() if (found := RELEASE_TAG.fullmatch(tag))}
 
 
-def tags_in(repo: "str") -> "str":
-    """The tags of a releases repository. It is public, as the app reads it too."""
+def tags_in(repo: "str") -> "str | None":
+    """The tags of a releases repository, or None when it cannot be read. It is public, as
+    the app reads it too."""
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9._-]+", repo):
-        return ""
+        return None
     try:
         # From outside this repository, whose configuration can hold this job's token.
         run = subprocess.run(["git", "ls-remote", "--tags", "--refs", f"https://github.com/{repo}.git"],
                              cwd=os.path.abspath(os.sep), env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
-                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
     except (OSError, subprocess.TimeoutExpired):
         run = None
     if run is None or run.returncode != 0:
-        print(f"Could not read the releases of {repo}; only this repository's own were compared.", file=sys.stderr)
-        return ""
+        return None
     return "\n".join(line.partition("\trefs/tags/")[2] for line in run.stdout.splitlines())
 
 
 def commits_by_count() -> "dict[int, str]":
     """The commits a release was built from, by content version: how many commits each has
-    behind it, itself included, as prepare_build.sh counts them (git rev-list --count)."""
+    behind it, itself included, as prepare_build.sh counts them (git rev-list --count).
+
+    Those on the branch's own line, the first parents. A release made while someone had
+    commits of their own to push leaves that line when they merge and push: it is then not
+    found, or taken for the one of theirs with its number, until the next app build."""
     parents = {}
     for line in (git("rev-list", "--parents", "HEAD") or "").splitlines():
         commit, *behind = line.split()
@@ -148,6 +155,7 @@ def version_files(commits: "list[str]") -> "list[str | None]":
 
 def app_players_have(current: "int") -> "tuple[str, str] | None":
     """The commit of the oldest app that is not offered a new one, and words for it."""
+    global unread
     if (git("rev-parse", "--is-shallow-repository") or "").strip() == "true":
         # No history to look in, as in a sync run whose workflow is an older copy: all
         # that can be compared is what this run changed.
@@ -158,7 +166,10 @@ def app_players_have(current: "int") -> "tuple[str, str] | None":
     # commits of that repository. Their number says which commit here each was built from.
     here, there = os.environ.get("GITHUB_REPOSITORY", ""), os.environ.get("RELEASE_REPO", "")
     if there and there.lower() != here.lower():
-        elsewhere = numbered(tags_in(there))
+        tags = tags_in(there)
+        if tags is None:
+            unread = "the releases in RELEASE_REPO could not be read"
+        elsewhere = numbered(tags or "")
         commits = commits_by_count() if elsewhere else {}
         for number, tag in elsewhere.items():
             if number in commits:
@@ -219,12 +230,17 @@ def main() -> "int":
     parser.add_argument("--note", action="store_true", help="print only the note, or nothing when they have not changed")
     args = parser.parse_args()
     changed, words = changed_files()
+    if unread:
+        # The rest of --note's output is the pull request's text.
+        print(f"::warning::Could not tell for certain whether launcher files built into the app have changed since "
+              f"the app players have: {unread}.", file=sys.stderr if args.note else sys.stdout)
     if args.note:
         if changed:
             print(note(changed, words))
         return 0
     if not changed:
-        print("No launcher file built into the app has changed since the app players have.")
+        if not unread:
+            print("No launcher file built into the app has changed since the app players have.")
         return 0
     print(f"::warning::{' and '.join(changed)} changed {words}. A content update cannot replace what is built into "
           f"the app, so players who have it keep the old code until {VERSION_FILE} raises binary_version.")

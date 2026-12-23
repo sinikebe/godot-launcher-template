@@ -56,7 +56,9 @@ that finds the template has moved replaces its branch, an edit of yours included
 so make that edit last.
 
 Changes to comments alone do not count, and a game that has not released yet is
-told nothing. Several changes can wait for one app build: a fix in the launcher
+told nothing. With `RELEASE_REPO`, releases made in this repository before you set
+it count too; if no player has one of those, delete their `v<name>+<n>` tags here.
+Several changes can wait for one app build: a fix in the launcher
 you need players to have is a reason to raise the number now, and an engine
 upgrade you have planned is a reason to wait for that.
 
