@@ -530,10 +530,10 @@ class CollectChanges(Sandbox):
     def test_a_subject_that_is_not_utf8_does_not_stop_the_release(self):
         self.commit("fine")
         subprocess.run(["git", "-c", "i18n.commitEncoding=latin1", "commit", "-q", "--allow-empty", "-F", "-"], cwd=self.root,
-                       input="Corrigé".encode("latin-1"), check=True)
+                       env=self.env(), input="Corrigé".encode("latin-1"), check=True)
         # Declared, git turns it into UTF-8 itself; an unknown name leaves the bytes as they are.
         subprocess.run(["git", "-c", "i18n.commitEncoding=nonsense", "commit", "-q", "--allow-empty", "-F", "-"], cwd=self.root,
-                       input="Corrigé".encode("latin-1"), check=True)
+                       env=self.env(), input="Corrigé".encode("latin-1"), check=True)
         result = self.run_script("collect_changes.sh")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.changes(), ["Corrig\ufffd", "Corrigé", "fine"])
