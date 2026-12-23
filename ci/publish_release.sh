@@ -213,3 +213,11 @@ else
 fi
 
 echo "Published ${TAG}: https://github.com/${RELEASE_REPO}/releases/tag/${TAG}"
+
+# The release is out: say whether it holds launcher files that reach nobody who
+# already has the app (#53). Here rather than in release.yml so that a game's
+# releases say it after its next launcher sync, without copying a workflow by hand.
+# Not for a branch build, which is not the players' app. Never fails the release.
+if [[ -z "$RELEASE_BRANCH" && -f ci/check_app_side.py ]]; then
+	python3 -I ci/check_app_side.py || echo "::warning::Could not tell whether this release changes launcher files that only a new app build can replace."
+fi
