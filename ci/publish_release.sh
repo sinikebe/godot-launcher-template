@@ -186,10 +186,15 @@ def strings(data):
 
 def text_only(line):
     """The line with no HTML tag or comment left in it, which could end the fold or hide
-    what comes after it. Code in backticks stays as it is: GitHub shows it as written."""
+    what comes after it. A link in angle brackets is neither."""
+    tag = r"<(?=[!/?]|[A-Za-z][A-Za-z0-9-]*(?:[\s/>]|$))"
+    # Code in backticks stays as it is: GitHub shows it as written. But not every backtick
+    # opens or ends one: not an escaped one, nor one taken into a link before it.
+    if "\\`" in line or "://" in line or "www." in line:
+        return re.sub(tag, "&lt;", line)
     parts = re.split(r"((?<!`)(`+)(?!`).*?(?<!`)\2(?!`))", line)
     # Every third part is code, and the one after it the backticks that open it.
-    parts[::3] = [re.sub(r"<(?=[!/?A-Za-z])", "&lt;", part) for part in parts[::3]]
+    parts[::3] = [re.sub(tag, "&lt;", part) for part in parts[::3]]
     del parts[2::3]
     return "".join(parts)
 

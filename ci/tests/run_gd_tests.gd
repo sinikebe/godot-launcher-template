@@ -362,9 +362,10 @@ func _test_more_changelog() -> void:
 
 
 ## What a check leaves: [what this session shows, what the next one reads], each as
-## {content_version: changes} for the releases with notes.
-func _after_check(entries: Array) -> Array:
-	_us.manifest = {"schema": 1, "changelog": entries}
+## {content_version: changes} for the releases with notes. The manifest is of build
+## [param build], the first of its entries unless given.
+func _after_check(entries: Array, build := -1) -> Array:
+	_us.manifest = {"schema": 1, "changelog": entries, "content_version": build if build > 0 else int(entries[0]["content_version"])}
 	_us._interpret_manifest()
 	var shown := _noted(_us.full_changelog())
 	_us.manifest = {}
@@ -472,10 +473,28 @@ func _test_changelog_on_a_branch() -> void:
 
 	# A branch with fewer commits than the default one's oldest release listed.
 	_reset_build(55)
-	_after_check([_entry(60, ["released"]), _entry(55, ["b", "a"])])
+	_after_check([_entry(60, ["released"]), _entry(55, ["b", "a"])], 55)
 	after = {60: ["released"], 56: ["c", "b", "a"]}
-	eq(_after_check([_entry(60, ["released"]), _entry(56, ["c", "b", "a"])]), [after, after],
+	eq(_after_check([_entry(60, ["released"]), _entry(56, ["c", "b", "a"])], 56), [after, after],
 		"on a branch behind the releases: nor there")
+
+	# The releases before one that lost its history stay, as on the default branch.
+	_reset_build(61)
+	_after_check([_entry(61, ["b", "a"]), _entry(60, ["sixty"]), _entry(58, ["fifty-eight"])])
+	after = {61: ["b", "a"], 60: ["sixty"], 58: ["fifty-eight"]}
+	eq(_after_check([_entry(63, []), _entry(62, [])]), [after, after], "on a branch: a release that lost its history, and nothing since")
+	after = {64: ["d"], 60: ["sixty"], 58: ["fifty-eight"]}
+	eq(_after_check([_entry(64, ["d"]), _entry(62, [])]), [after, after], "on a branch: the older releases stay, its earlier builds do not")
+	# An earlier launcher's cache does not say which are which.
+	_reset_build(61)
+	_us._write_json(_us.CHANGELOG_CACHE_PATH, {"changelog": [_entry(61, ["b", "a"]), _entry(60, ["sixty"])]})
+	eq(_noted(_us.full_changelog()), {61: ["b", "a"], 60: ["sixty"]}, "on a branch: an earlier launcher's cache is read")
+	after = {62: ["c", "b", "a"]}
+	eq(_after_check([_entry(62, ["c", "b", "a"])]), [after, after], "on a branch: and not added to")
+
+	# The build running has its own notes when the manifest does not list it.
+	_reset_build(30, ["mine"])
+	eq(_after_check([_entry(40, ["new", "mine"])])[0], {40: ["new", "mine"], 30: ["mine"]}, "on a branch: the running build's own notes")
 	_reset_build(2)
 	_bi.release_branch = ""
 

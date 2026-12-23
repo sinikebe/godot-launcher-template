@@ -519,6 +519,14 @@ class CollectChanges(Sandbox):
         self.git("tag", "v0.1.0+24", start)
         self.run_script("collect_changes.sh")
         self.assertEqual(self.full_file(), {"changes": since, "whole_history": False})
+        # A start that is in none of this history, after a rewrite of it, is no start.
+        self.git("checkout", "-q", "--orphan", "rewritten")
+        self.commit("All of it, again")
+        self.run_script("collect_changes.sh")
+        self.assertEqual(self.full_file(), {"changes": ["All of it, again"], "whole_history": True})
+        self.run_script("collect_changes.sh", GH_TOKEN="x", FAKE_GH_MODE="ok", FAKE_GH_LATEST="found",
+                        FAKE_GH_MANIFEST=self.manifest(start, capped), **separate)
+        self.assertEqual(self.full_file(), {"changes": ["All of it, again"], "whole_history": True})
 
     def test_a_rerun_caps_a_manifest_that_lists_more(self):
         self.commit("the one")

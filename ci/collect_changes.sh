@@ -8,8 +8,8 @@
 # and one for the release page, which publish_release.sh reads when it is there, and
 # decides whether to list:
 #   build/notes/changes_full.json - {"changes": the same changes without the cap on their
-#                                 number, "whole_history": whether they start at the
-#                                 first commit, for want of an earlier release}
+#                                 number, "whole_history": whether they are every
+#                                 commit there is, no earlier release being among them}
 #
 # Carrying the history forward matters: a player who is several releases behind
 # should see everything that happened since their build, not only the newest
@@ -122,6 +122,11 @@ if [[ -z "$RANGE" ]]; then
 		RANGE="HEAD"
 		WHOLE_HISTORY=true
 	fi
+fi
+
+# After a rewrite of the history, a start that shares none of it leaves every commit in.
+if [[ "$RANGE" != "HEAD" ]] && ! git merge-base "${RANGE%..HEAD}" HEAD >/dev/null; then
+	WHOLE_HISTORY=true
 fi
 
 # Subject lines only, newest first, merges dropped.

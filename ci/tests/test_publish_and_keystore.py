@@ -433,6 +433,15 @@ class PublishRelease(PublishBase):
         self.write_notes(full[:19] + ["…and 5 more changes."], full)
         section = self.whats_new()
         self.assertEqual([line[2:] for line in section.splitlines() if line.startswith("- ")], [shown] + full[1:-1] + [shown])
+        # A backtick that opens no code, escaped or taken into a link, protects nothing. A
+        # link in angle brackets still is one.
+        cases = {"Escape \\`</details>\\` too": "Escape \\`&lt;/details>\\` too",
+                 "See https://a.b`</details>`": "See https://a.b`&lt;/details>`",
+                 "See www.a.b`<b>`": "See www.a.b`&lt;b>`",
+                 "Read <https://example.com/a?b=1> or <me@example.com>": "Read <https://example.com/a?b=1> or <me@example.com>",
+                 "An open <details": "An open &lt;details", "A <br/> and <img src=x>": "A &lt;br/> and &lt;img src=x>"}
+        self.write_notes(list(cases))
+        self.assertEqual(self.whats_new(), "".join("- %s\n" % line for line in cases.values()))
 
     def test_a_list_too_long_for_a_release_is_cut_and_counted(self):
         # GitHub refuses a release body over 125,000 characters.
