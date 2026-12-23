@@ -96,7 +96,28 @@ if [[ -n "$PREV_COMMIT" ]]; then
 	fi
 fi
 
+# Whether the release page lists the changes past the cap (#113). FULL_RELEASE_NOTES, a
+# repository variable, says "on" or "off". Without it: on, except on a separate releases
+# repository, which is public when this code may not be. A game that has shown its players
+# twenty commit subjects a release publishes more of them only when it says so.
+SEPARATE_REPO=false
+if [[ -n "${GITHUB_REPOSITORY:-}" && "${RELEASE_REPO,,}" != "${GITHUB_REPOSITORY,,}" ]]; then
+	SEPARATE_REPO=true
+fi
 LIST_ALL=true
+if [[ "$SEPARATE_REPO" == true ]]; then
+	LIST_ALL=false
+fi
+case "${FULL_RELEASE_NOTES:-}" in
+	"") ;;
+	on) LIST_ALL=true ;;
+	off) LIST_ALL=false ;;
+	*)
+		# The shorter page: what is published cannot be taken back.
+		LIST_ALL=false
+		echo "::warning::FULL_RELEASE_NOTES is neither \"on\" nor \"off\", so the release page lists what the game shows, as with \"off\"."
+		;;
+esac
 if [[ -z "$RANGE" ]]; then
 	# Release tags are "v<name>+<content_version>", and content_version is the commit
 	# count, so sorting numerically on the suffix gives the true previous release.
@@ -117,10 +138,10 @@ if [[ -z "$RANGE" ]]; then
 			echo "No previous release found; describing the whole history."
 		fi
 		RANGE="HEAD"
-		# Not every commit there has ever been on a separate repository's release page: it is
-		# public when this code may not be, and with no tags here, a manifest that failed to
-		# download is enough to get to this point.
-		if [[ -n "${GITHUB_REPOSITORY:-}" && "${RELEASE_REPO,,}" != "${GITHUB_REPOSITORY,,}" ]]; then
+		# Not every commit there has ever been on a separate repository's release page, even
+		# with the variable on: with no tags here, a manifest that failed to download is
+		# enough to get to this point.
+		if [[ "$SEPARATE_REPO" == true ]]; then
 			LIST_ALL=false
 		fi
 	fi

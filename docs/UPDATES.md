@@ -175,12 +175,20 @@ That list is what the manifest carries, which every launch downloads, and what t
 build has baked in. The GitHub release page shows the same 20 lines, and there the
 last one opens to list the changes it counts.
 
+The repository variable `FULL_RELEASE_NOTES` (*Settings → Secrets and variables →
+Actions → Variables*) decides that last part. `off` leaves the release page with the
+20 lines alone. A game that publishes to a [separate public
+repository](#publishing-from-a-private-repository) has to ask for it with `on`: its
+code may be private, and the page would publish more of its commit subjects. The
+variable needs this version of `release.yml`; without it the page goes by where the
+game publishes.
+
 GitHub refuses a release page over 125,000 characters, so past 100 KB the list stops,
 ending in a count of its own. That takes a first release on top of a long history, or
 well over a thousand commits since the last one. With `RELEASE_REPO`, two pages show
-the 20 lines alone: that of a release with no earlier one to start from, since its
-list would be every commit of a repository that may be private, and that of a release
-run again when the one before it has no tag here.
+the 20 lines alone even with `on`: that of a release with no earlier one to start
+from, since its list would be every commit there has been, and that of a release run
+again when the one before it has no tag here.
 
 **Write commit subjects on `main` as if a player will read them, because one
 will.** Squash-merging a PR with a tidy subject is the easiest way to get this
@@ -579,8 +587,8 @@ a token given the wrong repository fails at the publish step. Pull-request
 checks read `RELEASE_REPO` too, and need no token for a public repository.
 
 What becomes public is what a release carries: the version numbers; the patch
-notes, which are the commit subjects of the branch the release ran on, all of
-them on the release page and not only the 20 lines the game shows; the
+notes, which are the commit subjects of the branch the release ran on, at most
+20 lines a release unless you set [`FULL_RELEASE_NOTES`](#patch-notes) to `on`; the
 subject of the commit each release was built from, shown in the release notes
 even when it is a `chore` or `wip` one the patch notes leave out; that branch's
 name for a branch build; and the short commit hash each build came from. The
