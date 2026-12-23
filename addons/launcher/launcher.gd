@@ -516,9 +516,12 @@ func _run_opening_hook() -> void:
 	if not ResourceLoader.exists(HOOKS_PATH):
 		return
 	# A build chosen in the launcher (#118, #119) that has no hooks file must not run the
-	# app's own copy. BuildInfo hides that copy, but on Android a path looked up directly
-	# still reaches it; BuildInfo knows which files the running build ships. By name: an
-	# older binary has no such method, and nothing chosen.
+	# app's own copy, nor must a content update that deleted the file, in a game that turns
+	# LauncherConfig.hide_deleted_files on (#120). BuildInfo hides
+	# that copy, but on Android a path looked up directly still reaches it; BuildInfo knows
+	# which files the running build ships. By name: an older binary has no such method. One
+	# from before launcher 2.26.0 has, but answers for a chosen build only: after an update
+	# that deleted the file, it goes on running the app's copy.
 	if not _active_build_has(HOOKS_PATH):
 		return
 	var script := load(HOOKS_PATH) as Script
@@ -612,10 +615,10 @@ func _load_screen() -> Control:
 	return (load(DEFAULT_SCREEN) as PackedScene).instantiate()
 
 
-## Whether the build running ships [param path]. A build chosen in the launcher that
-## has no screen of its own must not show the app's: BuildInfo hides that copy, but on
-## Android a path looked up directly still reaches it. By name: an older binary has no
-## such method, and nothing chosen. See _run_opening_hook().
+## Whether the build running ships [param path]. A build chosen in the launcher, or a
+## content update, that has no screen of its own must not show the app's: BuildInfo hides
+## that copy, but on Android a path looked up directly still reaches it. By name: an older
+## binary has no such method, and hides nothing. See _run_opening_hook().
 func _active_build_has(path: String) -> bool:
 	return not BuildInfo.has_method("active_build_has") or BuildInfo.call("active_build_has", path)
 

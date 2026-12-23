@@ -81,7 +81,10 @@ released. The sync lists the workflow as changed upstream; copy it across.
    downloaded) are checked again; a pack that no longer matches is discarded, not
    mounted. Hashing costs about 2 ms per MB on a desktop, so it is cheap next to
    starting the engine. State written before `sha256` was recorded has nothing to
-   compare and mounts as before. A build a tester chose in the launcher's
+   compare and mounts as before. The files the app ships and the pack does not stay in
+   sight, unless you turn `hide_deleted_files` on: see [Files a content update
+   deletes](#files-a-content-update-deletes).
+   A build a tester chose in the launcher's
    **Builds** dialog comes before all of this, and mounts instead: see
    [Choosing a build](#choosing-a-build).
 3. The main scene loads, already seeing the pack's content. Before the
@@ -393,6 +396,60 @@ if OS.has_feature("web"):
     BuildInfo.config.check_on_launch = false
     BuildInfo.config.show_update_bar = false
 ```
+
+### Files a content update deletes
+
+A pack carries all of your game's files, and Godot mounts it over the app's own,
+which it cannot unmount. So the installed app's copy of a file you deleted stays in
+sight until its next app build: a deleted `launcher_hooks.gd` goes on running, and a
+removed level or translation is still listed in its folder. To retire a script without
+more, ship one that does nothing.
+
+**To make deleted files disappear, set `hide_deleted_files = true`** in your launcher
+config. `BuildInfo` then compares the pack's file table with what `res://` holds, at
+each launch, and mounts a second, small pack that removes the app's own copy of every
+file the update does not ship. That pack is `user://content/mask.pck`, written afresh
+at each launch, and only when there is something to hide. All of it takes about 50 ms
+for 8,000 files on a desktop.
+
+- **You can turn it on in the update that deletes the file.** `BuildInfo` reads the
+  config with the pack mounted: the pack's own, or the app's when the pack has none.
+- **It needs an app built with launcher 2.26.0 or later.** Hiding is the installed
+  app's job, and an older one ignores the field. After syncing the launcher, ship a
+  `binary_version` bump.
+- **Try the update on an installed app before you publish it**, not only as a fresh
+  install. This is the one part of an update that a later update cannot repair: an
+  update that still uses a file it deleted runs on the app's copy with the field off,
+  and fails with it on.
+- **Not with packs that leave files out on purpose.** The pipeline here never makes
+  one, but a pipeline of your own may, for large assets the app already has. Those
+  files would be hidden too.
+
+The limits are those of [a chosen build](#following-and-pinning): on Android a
+hidden file can still be opened by its path, so ask
+`BuildInfo.active_build_has(path)`, and a folder whose every file was hidden is
+still listed, empty. What Godot loads before `BuildInfo` runs, such as a
+translation listed in Project Settings, is the app's own whatever the update holds.
+A build chosen in **Builds** hides the app's other files whatever the field says.
+
+When in doubt, nothing is hidden. The app's files stay in sight, with a warning in the
+log, when:
+
+- the pack's file table cannot be read, because it is encrypted;
+- the pack has no `project.binary`, or lacks the script of a `class_name`, so it holds
+  only the files that changed, as one from Godot's `--export-patch` does;
+- the pack lacks something the engine still loads by the installed app's own project
+  settings: the main scene, an autoload's script or the
+  `network/tls/certificate_bundle_override` file. You then moved it, which the app
+  learns with its next app build, or removed it without a `binary_version` bump;
+- the second pack cannot be written, on a full disk for one;
+- the app did not start the last time. The first launch under each update is a trial,
+  recorded in `user://launcher_hidden_files.json`. It passes once every autoload is in
+  the tree under its own name, and the main scene and the launcher's have all their
+  parts, scripts that compile included. When it does not pass, or the app is closed
+  before that, the files stay in sight until the next update. So most apps that a
+  hidden file keeps from starting are back at the second launch. What breaks later,
+  in a scene of the game's own for one, is not noticed.
 
 ### What a binary update cannot do on macOS
 
@@ -1118,10 +1175,12 @@ not are hidden, with three limits:
 So code of your own that looks for an optional file by its path should ask
 `BuildInfo.active_build_has(path)`, which answers from the chosen build's own
 file table, as the launcher does for `launcher_hooks.gd` and
-`launcher_screen.tscn`. With nothing chosen it
-answers whether `res://` has the file.
+`launcher_screen.tscn`. With nothing chosen it answers from the [content
+update's](#files-a-content-update-deletes), or, when there is none or it hides
+nothing, whether `res://` has the file.
 
-A chosen build must ship the main scene and every autoload script, and its pack
+A chosen build must ship the main scene, every autoload script and the game's own TLS
+certificates (`network/tls/certificate_bundle_override`), if it has any, and its pack
 must still match the size and checksum it was downloaded with. When it cannot be
 started, the app's own build runs instead and the launcher says why, once.
 
@@ -1263,7 +1322,9 @@ this session, says it is checked rather than downloaded.
   mounted nor listed, and listed ones made for another `binary_version`, which no
   switch can go back to: an app update frees them.
 - **Never removed while in use:** the build running, and a build chosen and
-  waiting for a restart, which the next launch mounts. Saves are not kept in
+  waiting for a restart, which the next launch mounts. The one the next launch
+  mounts is not among those kept: it counts neither toward the limit nor in the
+  number and size the dialog shows. Saves are not kept in
   these directories, and are never touched.
 - **Nothing else depends on it:** the branch a build follows, or whether it is
   pinned, is the choice's, not the list's. A kept build of a branch the catalog

@@ -43,6 +43,20 @@ Or what you changed belongs to the installed app even with a pack mounted:
 build's; on that line only `content` moves), or a `LauncherConfig` field newer
 than that app build. See [Version stamp](../README.md#version-stamp).
 
+### After a content update, a file it deleted is still there, or one it left out is gone
+
+The installed app keeps its own copy of every file, and hides those the mounted update
+does not ship only when `hide_deleted_files` is on.
+
+- **Still there:** the field is off, which is the default, or the app was built with a
+  launcher older than 2.26.0, so ship a `binary_version` bump. Or hiding was not
+  possible or not safe, and a `[BuildInfo]` warning in the game's log says why. On
+  Android a hidden file can still be opened by its path.
+- **Gone, from a pack of your own that leaves files out on purpose:** turn the field
+  off in the launcher config that pack ships.
+
+See [Files a content update deletes](UPDATES.md#files-a-content-update-deletes).
+
 ### The app never notices an update
 
 Check, in order:

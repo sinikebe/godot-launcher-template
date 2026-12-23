@@ -410,6 +410,7 @@ stop with the pause, sets
 | `update_repo` | `owner/name` whose releases the app checks: your game's repository, or the public one a private game [publishes to](docs/UPDATES.md#publishing-from-a-private-repository). `ci/new_game.sh` sets it. Empty turns the updater off and hides the bar |
 | `check_on_launch` | Check each time the launcher opens, including each time your game returns to it, unless an update is already downloaded or waiting on the installer |
 | `show_update_bar` | The status line and its buttons along the bottom. Off hides them, not the version stamp, and a check on launch still runs, so turn `check_on_launch` off with it, unless your own screens read `UpdateService` |
+| `hide_deleted_files` | Off, the default: the installed app's copy of a file your content update no longer ships stays in sight until the next app build. On: it is gone once the update runs. Read from the content update's own config, so the update that deletes a file can turn it on. Needs an app built with launcher 2.26.0 or later; an older one hides nothing. Read [Files a content update deletes](docs/UPDATES.md#files-a-content-update-deletes) first |
 | `build_catalog_url` | Where your game publishes its build catalog: a JSON list of builds by branch. Set, the bar gets a **Builds** button, where testers switch the app to another branch's build or an older one, on an app built with launcher 2.11.0 or later. Empty, the default, means no button. The button sits on the update bar, so `show_update_bar` must be on. See [Choosing a build](docs/UPDATES.md#choosing-a-build) before you turn it on: it lets a release app run unreleased builds |
 | `build_catalog_default_branch` | The branch **Builds** calls default and **Return to default build** follows, `main` by default, on a [branch build](docs/UPDATES.md#trying-a-change-on-a-device-before-it-ships) too. A release app's own builds are filed under it |
 | `kept_builds` | How many builds chosen in **Builds** stay on the device once the game switches away from them, so switching back needs no download: 1 by default, 0 to 10, across all branches. Players can change it in the dialog, and their choice wins. Needs an app built with launcher 2.17.0 or later. See [Keeping builds on the device](docs/UPDATES.md#keeping-builds-on-the-device) |
@@ -758,10 +759,10 @@ Things to watch:
   update can repair it. The CI boot check (`ci/check_boot.sh`) fails on the
   parse error, if your `ci.yml` has the step that runs it. An error while the
   function runs stops the rest of the function, and nothing else.
-- **Once an app build has shipped the file, keep it.** A content update can
-  replace the file but never remove it. Delete it from the project and devices
-  carry on running the copy their app build shipped. To retire it, ship one
-  that does nothing.
+- **To retire the file, ship one that does nothing.** Delete it from the project
+  and devices carry on running the copy their app build shipped, unless you turn
+  `hide_deleted_files` on: see [Files a content update
+  deletes](docs/UPDATES.md#files-a-content-update-deletes).
 - **It lives as long as the launcher.** The script is created each time the
   launcher opens and kept until it closes. If it `extends Node`, it is added as
   the launcher's child before `_launcher_opening()` runs, so `_ready()`,
@@ -827,13 +828,12 @@ ships a template of its strings at
    catalogs there before gets content updates to them too.
 
    **Keep each catalog's path and file name the same from release to
-   release.** A content update can replace a file but never remove one, so a
-   catalog that is moved, renamed or converted to another format leaves its
-   old copy in the installed app. That copy is still registered, from Project
-   Settings or because you passed its folder, and its old strings can win over
-   the new ones. If you must rename a catalog, pass the files by name instead
-   of the folder, and drop the old path from Project Settings in your next app
-   build.
+   release.** A catalog that is moved, renamed or converted to another format
+   leaves its old copy in the installed app. That copy is still registered, from
+   Project Settings or because you passed its folder, and its old strings can win
+   over the new ones. (`hide_deleted_files` helps with the folder alone.) If you must
+   rename a catalog, pass the files by name instead of the folder, and drop the
+   old path from Project Settings in your next app build.
 
 Godot picks the language from the device. To let players choose their own,
 call `TranslationServer.set_locale()` from `_launcher_opening()` as well, with

@@ -102,8 +102,9 @@ func _initialize() -> void:
 	await _test_first_dialog_fits()
 	await _test_paused_return()
 	await _test_launcher_version()
-	# Last: it hides files from this process's res://, which nothing after it may need.
+	# Last: they hide files from this process's res://, which nothing after them may need.
 	_test_removal_pack()
+	await _test_deleted_files()
 	_cleanup()
 
 	print("%d checks, %d failed" % [_checks, _fails])
@@ -600,6 +601,7 @@ func _wipe() -> void:
 	if dir != null:
 		for file in dir.get_files():
 			dir.remove(file)
+	DirAccess.remove_absolute(_bi.HIDING_PATH)
 
 
 func _test_mount_staged_content() -> void:
@@ -1208,7 +1210,7 @@ func _mount_chosen_from_clean(installed: int) -> bool:
 	_bi.selected_branch = ""
 	_bi.selected_tag = ""
 	_bi.selection_follows_latest = false
-	_bi._chosen_files = {}
+	_bi._shipped_files = {}
 	return _bi._mount_selected_build()
 
 
@@ -1361,7 +1363,7 @@ func _test_chosen_build() -> void:
 	eq(_bi.selection_error, "", "update staged after the choice: the way back, not an error")
 	_bi._mount_staged_content()
 	eq(_bi.content_version, 10, "update staged after the choice: it mounts as it always did")
-	_bi._chosen_files = {}
+	_bi._shipped_files = {}
 	check(_bi.active_build_has("res://version.json"), "active_build_has with nothing chosen: whether res:// has it")
 	# In an exported game a script is only its .remap: FileAccess cannot see it, ResourceLoader can.
 	check(not FileAccess.file_exists("res://alias.gd") and ResourceLoader.exists("res://alias.gd"), "(setup) res://alias.gd is only a .remap")
@@ -1491,12 +1493,23 @@ func _test_start_files() -> void:
 	var uid := ResourceUID.id_to_text(ResourceLoader.get_resource_uid("res://addons/launcher/launcher.gd"))
 	check(uid.begins_with("uid://"), "(setup) launcher.gd has a uid")
 	ProjectSettings.set_setting("application/run/main_scene", uid)
+	eq(_bi._first_missing_start_file(all), "res://addons/launcher/update_service.gd", "start files: as they were before any pack was mounted")
+	_bi._start_paths = _bi._engine_start_paths()
 	var with_uid := {"addons/launcher/launcher.gd.remap": true, "addons/launcher/build_info.gd.remap": true,
 			"addons/launcher/update_service.gd.remap": true}
 	eq(_bi._first_missing_start_file(with_uid), "", "start files: a main scene given as uid:// is the file it names")
 	with_uid.erase("addons/launcher/launcher.gd.remap")
 	eq(_bi._first_missing_start_file(with_uid), "res://addons/launcher/launcher.gd", "start files: one without the uid:// main scene")
 	ProjectSettings.set_setting("application/run/main_scene", main_scene)
+	# Certificates outside the app are in no pack, and stay where they are.
+	var outside := OS.get_user_data_dir().path_join("ca.crt")
+	FileAccess.open(outside, FileAccess.WRITE).store_string("certificates")
+	for path: String in [outside, "user://ca.crt"]:
+		ProjectSettings.set_setting("network/tls/certificate_bundle_override", path)
+		check(FileAccess.file_exists(path) and not path in _bi._engine_start_paths(), "start files: not certificates at %s" % path.get_base_dir())
+	ProjectSettings.set_setting("network/tls/certificate_bundle_override", "")
+	DirAccess.remove_absolute(outside)
+	_bi._start_paths = _bi._engine_start_paths()
 
 
 # ---------------------------------------------------------------------------
@@ -2241,6 +2254,42 @@ func _test_kept_builds() -> void:
 	_bi._sweep_builds_dir()
 	eq([DirAccess.dir_exists_absolute(_build_dir("x")), DirAccess.dir_exists_absolute(_build_dir("y"))], [true, false],
 		"a game's lower limit: and the next launch frees the rest")
+
+	# An updater from before launcher 2.17.0 knows no list (#136). Running from a build switched
+	# to, it chooses a kept one again: only the choice is recorded, and the list still has it.
+	_wipe_chosen()
+	config.kept_builds = 1
+	a = _make_chosen("a")
+	_bi.write_selection(a)
+	launch.call()
+	b = _make_chosen("b")
+	choose.call("b", 4, b)
+	launch.call()
+	_bi.write_selection(a)
+	check(str(FileAccess.get_file_as_string(_bi.KEPT_BUILDS_PATH)).contains("tag-a"), "(setup) an older updater chose A, and left it listed")
+	launch.call()
+	eq([_bi.selected_tag, _us.kept_builds(), _us.kept_builds_size()], ["tag-a", [], 0], "an older updater's switch back: the running build is not its own spare")
+	eq(JSON.parse_string(FileAccess.get_file_as_string(_bi.KEPT_BUILDS_PATH))["builds"], [], "an older updater's switch back: and the list says so")
+	launch.call()
+	eq([_bi.selected_tag, FileAccess.file_exists(a["pack_path"])], ["tag-a", true], "an older updater's switch back: its pack stays, as the running build's")
+	# A real spare beside it still counts, and the limit is the spares'.
+	_us.set_kept_builds_limit(2)
+	c = _make_chosen("c")
+	_write_text(_bi.KEPT_BUILDS_PATH, JSON.stringify({"limit": 2, "builds": [
+		{"dir": _build_dir("a").get_file(), "tag": "tag-a", "binary_version": _bi.binary_version, "size": a["size"]},
+		{"dir": _build_dir("c").get_file(), "tag": "tag-c", "binary_version": _bi.binary_version, "size": c["size"]}]}))
+	launch.call()
+	eq([tags_now.call(), _us.kept_builds_size()], [["tag-c"], int(c["size"])], "an older updater's switch back: a real spare counts, alone")
+	_us.set_kept_builds_limit(1)
+	launch.call()
+	eq([tags_now.call(), FileAccess.file_exists(a["pack_path"]), FileAccess.file_exists(c["pack_path"])], [["tag-c"], true, true],
+		"an older updater's switch back: a limit of one keeps the spare, not the running build in its place")
+	b = _make_chosen("b")
+	choose.call("b", 4, b)
+	eq(_kept_tags(), ["tag-a"], "an older updater's switch back: left for another, the build is kept, and the limit holds")
+	launch.call()
+	eq([_bi.selected_tag, FileAccess.file_exists(a["pack_path"]), DirAccess.dir_exists_absolute(_build_dir("c"))], ["tag-b", true, false],
+		"an older updater's switch back: and the one past the limit goes")
 
 	# Limit 0: nothing is kept, as before #133.
 	_wipe_chosen()
@@ -3544,11 +3593,11 @@ func _test_game_screen() -> void:
 		_close_launcher(launcher)
 
 	# A build chosen in the launcher that does not ship the file does not get the app's.
-	_bi._chosen_files = {"addons/launcher/launcher.tscn": true}
+	_bi._shipped_files = {"addons/launcher/launcher.tscn": true}
 	launcher = _open_screen("user://ci_screen_full.tscn")
 	eq(launcher._screen.scene_file_path, launcher.DEFAULT_SCREEN, "game screen: not the app's, under a chosen build without one")
 	_close_launcher(launcher)
-	_bi._chosen_files = {}
+	_bi._shipped_files = {}
 
 	config.check_on_launch = saved[0]
 	config.play_scene = saved[1]
@@ -5703,14 +5752,314 @@ func _test_removal_pack() -> void:
 	check(_mount_chosen_from_clean(5), "(setup) chosen build c mounted")
 	check(FileAccess.file_exists(MARKER) and FileAccess.file_exists("res://kept.txt"), "(setup) its files are visible")
 	# As if the binary shipped MARKER and kept.txt, and the chosen build only kept.txt.
-	_bi._chosen_files = {"kept.txt": true}
-	_bi._hide_files_not_in_chosen_build(PackedStringArray(["ci_gd_test_marker.txt", "kept.txt"]),
-			_build_dir("c").path_join("mask.pck"))
+	_bi._shipped_files = {"kept.txt": true}
+	_bi._hide_files_not_shipped(PackedStringArray(["ci_gd_test_marker.txt", "kept.txt"]),
+			_build_dir("c").path_join("mask.pck"), "the chosen build")
 	check(not FileAccess.file_exists(MARKER), "removal pack: a file the chosen build lacks is gone from FileAccess")
 	check(not ResourceLoader.exists(MARKER), "removal pack: and from ResourceLoader")
 	check(not ("ci_gd_test_marker.txt" in DirAccess.get_files_at("res://")), "removal pack: and from folder listings")
 	eq(FileAccess.get_file_as_string("res://kept.txt"), "kept", "removal pack: a file the chosen build ships stays")
 	_wipe_chosen()
+
+
+## BuildInfo as an exported game has it, where a mounted pack can hide the app's own files.
+## new() is a launch: _init() mounts what is staged. Its app ships only what is under APP_RES,
+## which a mounted pack provides, so that nothing hides the project's own files.
+class ExportedBuildInfo extends "res://addons/launcher/build_info.gd":
+	func _can_hide_built_in_files() -> bool:
+		return true
+
+	func _list_res_files(dir: String) -> PackedStringArray:
+		return super(dir if dir != "res://" else APP_RES)
+
+
+const APP_RES := "res://ci_gd_test_app"
+const APP_PACK := "user://ci_gd_test_app.pck"
+const CONFIG_TEXT := """[gd_resource type="Resource" script_class="LauncherConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://addons/launcher/launcher_config.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+game_title = "%s"
+%s
+"""
+
+
+## Writes a pack at [param path] of [param files] (path under APP_RES -> text) and, with
+## [param start_files], of what every whole export has and the app starts from. [param key],
+## when given, encrypts its directory. [param without] is what a pack of only the files that
+## changed lacks, those among them.
+func _write_pack(path: String, files: Dictionary, start_files := false, key := "", without: Array = []) -> void:
+	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+	var packer := PCKPacker.new()
+	if key.is_empty():
+		packer.pck_start(path)
+	else:
+		packer.pck_start(path, 32, key, true)
+	for file: String in files:
+		packer.add_file_from_buffer(APP_RES.path_join(file), str(files[file]).to_utf8_buffer())
+	if start_files:
+		var needed := {"res://project.binary": true}
+		for file: String in ["launcher.tscn", "build_info.gd", "update_service.gd"]:
+			needed["res://addons/launcher/" + file] = true
+		for named: Dictionary in ProjectSettings.get_global_class_list():
+			needed[named["path"]] = true
+		for target: String in needed:
+			if target in without:
+				continue
+			# From the disk: res:// may still have it from an earlier update's pack, swept since.
+			var disk := ProjectSettings.globalize_path(target)
+			packer.add_file_from_buffer(target, FileAccess.get_file_as_bytes(disk) if FileAccess.file_exists(disk) else "never read".to_utf8_buffer())
+	packer.flush()
+
+
+## The content version [param releases] after the app's own. Counted from the build stamp, as
+## CI stamps the checkout before it runs these: an update at or below it is stale, not mounted.
+func _ahead(releases: int) -> int:
+	return int(_bi.BuildVersion.CONTENT_VERSION) + releases
+
+
+## Launches the app with an update staged, [param releases] after its own, a pack of
+## [param files] as _write_pack() takes them. The app is made whole again first: what an
+## earlier launch hid from this process comes back.
+func _launch_update(releases: int, files: Dictionary, start_files := true, key := "", without: Array = []) -> Node:
+	ProjectSettings.load_resource_pack(APP_PACK, true)
+	var version := _ahead(releases)
+	var path: String = _bi.CONTENT_DIR.path_join("content-%d.pck" % version)
+	_write_pack(path, files, start_files, key, without)
+	# The stamp's branch: _bi.release_branch is what an earlier test left there.
+	_bi.write_state({"content_version": version, "pack_path": path, "branch": _bi.BuildVersion.RELEASE_BRANCH,
+			"size": FileAccess.get_file_as_bytes(path).size(), "sha256": FileAccess.get_sha256(path)})
+	return ExportedBuildInfo.new()
+
+
+## The app [param launch] is of gets as far as its first frame.
+func _start_up(launch: Node) -> void:
+	root.add_child(launch)
+	await process_frame
+	root.remove_child(launch)
+
+
+## The files of the app's levels folder, as a game that lists it sees them.
+func _levels() -> Array:
+	var levels := Array(DirAccess.get_files_at(APP_RES.path_join("levels")))
+	levels.sort()
+	return levels
+
+
+## A file a content update deletes is gone once the update runs, though the app still has its
+## own copy (#120). And whatever is wrong with the hiding, the update still runs.
+func _test_deleted_files() -> void:
+	_wipe()
+	_wipe_chosen()
+	var hooks := APP_RES.path_join("hooks.gd")
+	var hide := "hide_deleted_files = true"
+	var both := {"levels/one.txt": "update", "config.tres": CONFIG_TEXT % ["the update", hide]}
+	_write_pack(APP_PACK, {"hooks.gd": "app", "levels/one.txt": "app", "levels/two.txt": "app",
+			"config.tres": CONFIG_TEXT % ["the app", hide]})
+	ProjectSettings.set_setting("launcher/config_path", APP_RES.path_join("config.tres"))
+	ProjectSettings.load_resource_pack(APP_PACK, true)
+	eq([FileAccess.file_exists(hooks), _levels()], [true, ["one.txt", "two.txt"]], "(setup) the app ships a hooks file and two levels")
+
+	var launch := _launch_update(1, both)
+	eq([launch.content_version, launch.pack_error, launch.config.game_title], [_ahead(1), "", "the update"], "deleted files: the update runs")
+	eq([FileAccess.file_exists(hooks), ResourceLoader.exists(hooks)], [false, false], "deleted files: one the update deleted cannot be opened")
+	eq(_levels(), ["one.txt"], "deleted files: nor is one listed in its folder")
+	eq(FileAccess.get_file_as_string(APP_RES.path_join("levels/one.txt")), "update", "deleted files: what the update ships stays, its own copy")
+	eq([launch.active_build_has(hooks), launch.active_build_has(APP_RES.path_join("levels/one.txt"))], [false, true],
+			"deleted files: active_build_has answers from the update's own files")
+	# In the editor the project's files can still be opened by path once hidden, as on Android
+	# an app's can: asking the update's own list is what tells there.
+	check(FileAccess.file_exists("res://version.json") and not launch.active_build_has("res://version.json"),
+			"deleted files: also for a file that can still be opened by its path")
+	await _start_up(launch)
+	launch.free()
+
+	# The next launch does it again, and never with what an earlier one, or anything else, left.
+	_write_pack(_bi.CONTENT_MASK_PATH, {"levels/one.txt": "planted", "levels/three.txt": "planted"})
+	launch = _launch_update(1, both)
+	eq([_levels(), FileAccess.get_file_as_string(APP_RES.path_join("levels/one.txt"))], [["one.txt"], "update"],
+			"next launch: hidden again, and a mask left in place is not used")
+	launch.free()
+
+	# An app that does not start with them hidden could not download an update that puts it
+	# right. So the first launch under an update that never gets there is the last to hide.
+	var more := both.merged({"levels/one.txt": "more"}, true)
+	launch = _launch_update(1, more)
+	eq(_levels(), ["one.txt"], "another update: its first launch hides")
+	launch.free()
+	launch = _launch_update(1, more)
+	eq([launch.content_version, _levels(), launch.active_build_has(hooks)], [_ahead(1), ["one.txt", "two.txt"], true],
+			"an app that did not start with them hidden: the update runs, and hides nothing")
+	await _start_up(launch)
+	launch.free()
+	launch = _launch_update(1, more)
+	eq(_levels(), ["one.txt", "two.txt"], "an app that did not start with them hidden: nor at the launch after, though it starts now")
+	launch.free()
+	ProjectSettings.set_setting("autoload/Absent", "*" + hooks)
+	launch = _launch_update(1, more.merged({"hooks.gd": "update"}))
+	eq(_levels(), ["one.txt"], "(setup) the next update: hides again")
+	await _start_up(launch)
+	launch.free()
+	launch = _launch_update(1, more.merged({"hooks.gd": "update"}))
+	eq(_levels(), ["one.txt", "two.txt"], "an app that started without one of its autoloads: hides nothing")
+	launch.free()
+	ProjectSettings.set_setting("autoload/Absent", null)
+	# Nor is one whose main scene lacks a part: a scene still loads without it, and without a
+	# script that does not compile.
+	var parts := {"scene.tscn": "[gd_scene load_steps=2 format=3]\n[ext_resource type=\"Texture2D\" path=\"%s\" id=\"1\"]\n[node name=\"A\" type=\"Node\"]\n"
+			% APP_RES.path_join("gone.png")}
+	launch = _launch_update(1, more.merged(parts))
+	eq(_levels(), ["one.txt"], "(setup) an update with a scene that lacks a part: hides")
+	launch._start_paths.append(APP_RES.path_join("scene.tscn"))
+	await _start_up(launch)
+	launch.free()
+	launch = _launch_update(1, more.merged(parts))
+	eq(_levels(), ["one.txt", "two.txt"], "an app that started without a part of its main scene: hides nothing")
+	launch.free()
+	eq([_bi._loads_whole(_bi.LAUNCHER_SCENE), _bi._loads_whole(APP_RES.path_join("scene.tscn"))], [true, false], "the launcher's scene has all its parts")
+	_write_text("user://marker-moved.tscn", "[gd_scene load_steps=2 format=3]\n[ext_resource type=\"Script\" uid=\"%s\" path=\"res://gone.gd\" id=\"1\"]\n[node name=\"A\" type=\"Node\"]\n"
+			% ResourceUID.id_to_text(ResourceLoader.get_resource_uid("res://addons/launcher/launcher.gd")))
+	check(_bi._loads_whole("user://marker-moved.tscn"), "a part that moved since its scene was saved is found by its uid")
+	eq([_bi._is_usable(_bi.get_script()), _bi._is_usable(GDScript.new()), _bi._is_usable(null)], [true, false, false],
+			"a script that did not compile is not a part that loaded")
+	# What a launch showed is of that app and that update: another app build ships other files.
+	launch = _launch_update(1, both)
+	root.add_child(launch)
+	eq(JSON.parse_string(FileAccess.get_file_as_string(_bi.HIDING_PATH))["started"], false, "still on trial while the rest of the app gets ready")
+	await process_frame
+	root.remove_child(launch)
+	launch.free()
+	launch = _launch_update(1, both)
+	eq([launch._hiding_tried, _levels()], ["", ["one.txt"]], "an update the app started under: hidden, and no longer on trial")
+	launch.base_content_version += 1
+	check(launch._may_hide() and not launch._hiding_tried.is_empty(), "the same update under another app build: on trial again")
+	launch.free()
+	DirAccess.remove_absolute(_bi.HIDING_PATH)
+	DirAccess.make_dir_recursive_absolute(_bi.HIDING_PATH)
+	launch = _launch_update(1, both)
+	eq([launch.content_version, _levels()], [_ahead(1), ["one.txt", "two.txt"]], "a first launch that cannot be recorded: hides nothing")
+	launch.free()
+	DirAccess.remove_absolute(_bi.HIDING_PATH)
+
+	# An update that deletes nothing hides nothing, and writes nothing.
+	var all := both.merged({"hooks.gd": "update", "levels/two.txt": "update"})
+	launch = _launch_update(2, all)
+	eq([_levels(), FileAccess.file_exists(hooks)], [["one.txt", "two.txt"], true], "nothing deleted: nothing hidden")
+	check(not FileAccess.file_exists(_bi.CONTENT_MASK_PATH), "nothing deleted: no mask written")
+	launch.free()
+
+	# Off unless the game asks for it: the update's own config says so, whatever the app's says.
+	eq(LauncherConfig.new().hide_deleted_files, false, "hide_deleted_files: off by default")
+	DirAccess.remove_absolute(_bi.HIDING_PATH)
+	launch = _launch_update(3, both.merged({"config.tres": CONFIG_TEXT % ["the update", ""]}, true))
+	eq([launch.content_version, launch.config.game_title], [_ahead(3), "the update"], "hide_deleted_files off: the update runs")
+	eq([_levels(), FileAccess.get_file_as_string(hooks)], [["one.txt", "two.txt"], "app"], "hide_deleted_files off: the app's files stay in sight")
+	check(launch.active_build_has(hooks), "hide_deleted_files off: and active_build_has finds them")
+	check(not FileAccess.file_exists(_bi.HIDING_PATH), "hide_deleted_files off: and nothing is on trial")
+	launch.free()
+
+	# An update without a config runs on the app's: with that hidden first, the launcher would
+	# have no update_repo, and no update could ever put it right.
+	launch = _launch_update(4, {"levels/one.txt": "update"})
+	eq([launch.config.game_title, _levels()], ["the app", ["one.txt"]], "an update without a config: the app's is read before it is hidden")
+	launch.free()
+
+	# What cannot be hidden safely stays in sight, and the update runs as it always has.
+	launch = _launch_update(5, both, false)
+	eq([launch.content_version, launch.pack_error], [_ahead(5), ""], "an update without what the app starts from: still runs")
+	eq([_levels(), launch.active_build_has(hooks)], [["one.txt", "two.txt"], true], "an update without what the app starts from: hides nothing")
+	launch.free()
+	# One of only the files that changed can hold every one of those, after a launcher sync.
+	# With a setting changed, project.binary too.
+	for lacks: String in ["res://project.binary", "res://addons/launcher/launcher_config.gd"]:
+		launch = _launch_update(5, both, true, "", [lacks])
+		eq([launch.content_version, _levels(), launch.active_build_has(hooks)], [_ahead(5), ["one.txt", "two.txt"], true],
+				"an update of only the files that changed, without %s: runs, and hides nothing" % lacks.get_file())
+		launch.free()
+	# Not for the script of a class_name that an export filter keeps out of the app as well.
+	var nowhere: Array[Dictionary] = [{"class": &"Nowhere", "path": "res://nowhere.gd"}]
+	check(_bi._is_whole_export({"project.binary": true}, nowhere), "an update without a class the app does not have either: a whole one")
+	# What the engine loads by the app's settings once the update runs, as its platform has
+	# them: without the certificates no update could be downloaded to put it right.
+	for case: Array in [["network/tls/certificate_bundle_override", "", "the app's certificates", hooks],
+			["network/tls/certificate_bundle_override", "", "the app's certificates, named without res://", hooks.trim_prefix("res://")],
+			["application/run/main_scene.editor", null, "the main scene of the app's platform", hooks]]:
+		ProjectSettings.set_setting(case[0], case[3])
+		launch = _launch_update(5, both)
+		eq([launch.content_version, _levels(), FileAccess.file_exists(hooks)], [_ahead(5), ["one.txt", "two.txt"], true],
+				"an update without %s: runs, and hides nothing" % case[2])
+		launch.free()
+		launch = _launch_update(5, both.merged({"hooks.gd": "update"}))
+		eq(_levels(), ["one.txt"], "an update with %s: hides what it deletes" % case[2])
+		await _start_up(launch)
+		launch.free()
+		ProjectSettings.set_setting(case[0], case[1])
+	ProjectSettings.set_setting("network/tls/certificate_bundle_override", APP_RES.path_join("none.crt"))
+	launch = _launch_update(5, both)
+	eq(_levels(), ["one.txt"], "certificates the app does not have either: no reason not to hide")
+	launch.free()
+	ProjectSettings.set_setting("network/tls/certificate_bundle_override", "")
+	launch = _launch_update(6, both, true, "0".repeat(64))
+	eq([launch.content_version, launch.pack_error], [_ahead(6), ""], "an update whose file table cannot be read: still runs")
+	eq([_levels(), launch.active_build_has(hooks)], [["one.txt", "two.txt"], true], "an update whose file table cannot be read: hides nothing")
+	launch.free()
+	DirAccess.make_dir_recursive_absolute(_bi.CONTENT_MASK_PATH)
+	launch = _launch_update(7, both)
+	eq([launch.content_version, launch.pack_error, launch.config.game_title], [_ahead(7), "", "the update"], "a mask that cannot be written: the update still runs")
+	eq(_levels(), ["one.txt", "two.txt"], "a mask that cannot be written: the files stay in sight")
+	check(not launch.active_build_has(hooks), "a mask that cannot be written: active_build_has still tells they are not the update's")
+	check(not FileAccess.file_exists(_bi.HIDING_PATH), "a mask that cannot be written: shows nothing about an app with them hidden")
+	await _start_up(launch)
+	check(not FileAccess.file_exists(_bi.HIDING_PATH), "a mask that cannot be written: nor once the app has started")
+	launch.free()
+	DirAccess.remove_absolute(_bi.CONTENT_MASK_PATH)
+
+	# Run from the editor, res:// is the project folder: nothing is hidden, and nothing written.
+	_launch_update(7, both).free()
+	ProjectSettings.load_resource_pack(APP_PACK, true)
+	DirAccess.remove_absolute(_bi.CONTENT_MASK_PATH)
+	launch = (load("res://addons/launcher/build_info.gd") as Script).new()
+	eq([launch.content_version, _levels(), FileAccess.file_exists(_bi.CONTENT_MASK_PATH)], [_ahead(7), ["one.txt", "two.txt"], false],
+			"in the editor: the update runs, and hides nothing")
+	launch.free()
+
+	# A build chosen in the launcher hides them whatever its config says, as it did before the
+	# field, and once: the update's mask is not written for it.
+	ProjectSettings.load_resource_pack(APP_PACK, true)
+	var pack := _build_dir("exported").path_join("content.pck")
+	_write_pack(pack, both.merged({"config.tres": CONFIG_TEXT % ["the chosen build", ""]}, true), true)
+	_bi.write_selection({"branch": "x", "tag": "tag-exported", "follow": "latest", "binary_version": _bi.binary_version,
+			"content_version": 4, "pack_path": pack, "size": FileAccess.get_file_as_bytes(pack).size(), "sha256": FileAccess.get_sha256(pack)})
+	launch = ExportedBuildInfo.new()
+	eq([launch.selected_tag, launch.config.game_title, _levels(), launch.active_build_has(hooks)],
+			["tag-exported", "the chosen build", ["one.txt"], false], "a chosen build: hidden whatever hide_deleted_files says")
+	check(not FileAccess.file_exists(_bi.CONTENT_MASK_PATH), "a chosen build: with a mask of its own, not the update's")
+	launch.free()
+	_wipe_chosen()
+
+	# PCKPacker says it wrote what a full disk did not take. Entries that do not read back as
+	# they were given stand in for that here.
+	check(_bi._write_removal_pack(PackedStringArray(["a.txt", ".godot/b.txt", "é.txt"]), "user://mask-test.pck"), "mask: one that reads back whole is used")
+	check(not _bi._write_removal_pack(PackedStringArray(["a.txt", "b//c.txt"]), "user://mask-test.pck"), "mask: one that does not is not")
+	DirAccess.remove_absolute("user://mask-test.pck")
+
+	# Back on the app's own content: whole again, and the mask is gone with the update.
+	launch = _launch_update(8, both)
+	eq([_levels(), FileAccess.file_exists(_bi.CONTENT_MASK_PATH)], [["one.txt"], true], "(setup) an update that hides a level")
+	launch.free()
+	ProjectSettings.load_resource_pack(APP_PACK, true)
+	_bi.write_state({"content_version": 0, "pack_path": _bi.CONTENT_DIR.path_join("content-%d.pck" % _ahead(8)), "branch": _bi.BuildVersion.RELEASE_BRANCH})
+	launch = ExportedBuildInfo.new()
+	eq([launch.active_pack_path, launch.config.game_title, _levels(), launch.active_build_has(hooks)],
+			["", "the app", ["one.txt", "two.txt"], true], "back to the app's own content: every file of it")
+	eq(Array(DirAccess.get_files_at(_bi.CONTENT_DIR)), [], "back to the app's own content: neither pack stays behind")
+	launch.free()
+
+	ProjectSettings.set_setting("launcher/config_path", "res://launcher_config.tres")
+	DirAccess.remove_absolute(APP_PACK)
+	_wipe()
 
 
 func _cleanup() -> void:
@@ -6644,6 +6993,8 @@ func _test_abandoned_switch(base: Dictionary, offered: Dictionary) -> void:
 	_us._leave_for_app_build(false, true)
 	_bi._sweep_content_dir("")
 	_us._choice_awaits_restart = false
+	# Read again: a second may have passed since, and the choice would be that much short of a day.
+	now = int(Time.get_unix_time_from_system())
 	_us._recover_left_choice(now + _us.LEFT_MAX_AGE)
 	eq([_read_bytes(_bi.STATE_PATH) == state_bytes, FileAccess.file_exists(pack), FileAccess.file_exists(selection_path),
 		_us._choice_awaits_restart, _us._left_asides()], [true, true, false, false, []],
