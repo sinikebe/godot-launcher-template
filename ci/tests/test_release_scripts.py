@@ -210,6 +210,17 @@ class CollectChanges(Sandbox):
         self.assertIn("Previous release: v0.1.0+10", result.stdout)
         self.assertEqual(self.changes(), ["c"])
 
+    def test_a_rerun_that_cannot_read_the_latest_manifest_still_has_its_notes(self):
+        # Its own tag, on the commit being built, is not the previous release (#51).
+        self.commit("old")
+        self.git("tag", "v0.1.0+1")
+        self.commit("new")
+        self.git("tag", "v0.1.0+2")
+        result = self.run_script("collect_changes.sh", GH_TOKEN="x", FAKE_GH_MODE="fail")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Previous release: v0.1.0+1", result.stdout)
+        self.assertEqual(self.changes(), ["new"])
+
     def test_tags_that_are_not_release_tags_are_ignored(self):
         self.commit("a")
         self.git("tag", "v0.1.0+3")
@@ -246,9 +257,10 @@ class CollectChanges(Sandbox):
         self.run_script("collect_changes.sh")
         self.assertEqual(sorted(self.changes()), ["base", "from the side", "on main"])
 
-    def test_nothing_new_since_the_tag_is_an_empty_list(self):
+    def test_nothing_for_players_since_the_tag_is_an_empty_list(self):
         self.commit("a")
         self.git("tag", "v0.1.0+1")
+        self.commit("chore: tidy")
         result = self.run_script("collect_changes.sh")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.changes(), [])

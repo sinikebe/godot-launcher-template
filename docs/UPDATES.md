@@ -165,8 +165,9 @@ newest `v<name>+<n>` tag, and with neither, at the first commit.
 Running the release again on the commit the latest release was built from — a
 re-run — repeats that release's notes rather than finding nothing. If the
 recorded commit is no longer in the history, after a force-push, the notes fall
-back to the tags. With `RELEASE_REPO` the tags are created in the releases
-repository, so the only tags here are from before a move to it, if any.
+back to the tags, never to one on the commit being built. With `RELEASE_REPO` the
+tags are created in the releases repository, so the only tags here are from before
+a move to it, if any.
 
 A release's notes are at most 20 lines. Past that, the 19 newest are kept and the
 last line says how many were left out, as in `…and 6 more changes.` That one list
@@ -227,8 +228,10 @@ yet" is worse than no button, and a release of nothing but chore commits ships
 an entry with an empty `changes` list. It works with no network, from two
 sources:
 
-- the changelog from the last successful check, cached at
-  `user://changelog.json`;
+- the changelog of each successful check, cached at `user://changelog.json`. It
+  continues what is cached already: a release that could not read the previous
+  manifest publishes a changelog of its own notes only, and players keep the
+  older ones they had, up to 20 releases with notes;
 - the running build's *own* notes, baked into `build_version.gd` at
   build time, so a fresh install can describe itself before it has ever reached
   the network.

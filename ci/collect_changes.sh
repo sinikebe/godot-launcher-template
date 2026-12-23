@@ -97,8 +97,10 @@ fi
 if [[ "$RERUN" == false && -z "$RANGE" ]]; then
 	# Release tags are "v<name>+<content_version>", and content_version is the commit
 	# count, so sorting numerically on the suffix gives the true previous release.
-	# The current release's tag does not exist yet -- it is created at publish time.
-	PREV_TAG="$(git tag --list 'v*+*' \
+	# The current release's own tag, there when this is a re-run, is left out with
+	# --no-contains: starting from it found no notes at all, and published none over
+	# the ones the release had.
+	PREV_TAG="$(git tag --list 'v*+*' --no-contains HEAD \
 		| awk -F'+' 'NF==2 && $2 ~ /^[0-9]+$/ {print $2"\t"$0}' \
 		| sort -n -k1,1 \
 		| tail -1 \
