@@ -5406,14 +5406,21 @@ func _write_pack(path: String, files: Dictionary, start_files := false, key := "
 	packer.flush()
 
 
-## Launches the app with an update to [param version] staged, a pack of [param files] as
-## _write_pack() takes them. The app is made whole again first: what an earlier launch hid from
-## this process comes back.
-func _launch_update(version: int, files: Dictionary, start_files := true, key := "") -> Node:
+## The content version [param releases] after the app's own. Counted from the build stamp, as
+## CI stamps the checkout before it runs these: an update at or below it is stale, not mounted.
+func _ahead(releases: int) -> int:
+	return int(_bi.BuildVersion.CONTENT_VERSION) + releases
+
+
+## Launches the app with an update staged, [param releases] after its own, a pack of
+## [param files] as _write_pack() takes them. The app is made whole again first: what an
+## earlier launch hid from this process comes back.
+func _launch_update(releases: int, files: Dictionary, start_files := true, key := "") -> Node:
 	ProjectSettings.load_resource_pack(APP_PACK, true)
+	var version := _ahead(releases)
 	var path: String = _bi.CONTENT_DIR.path_join("content-%d.pck" % version)
 	_write_pack(path, files, start_files, key)
-	_bi.write_state({"content_version": version, "pack_path": path, "branch": "",
+	_bi.write_state({"content_version": version, "pack_path": path, "branch": _bi.release_branch,
 			"size": FileAccess.get_file_as_bytes(path).size(), "sha256": FileAccess.get_sha256(path)})
 	return ExportedBuildInfo.new()
 
@@ -5438,8 +5445,8 @@ func _test_deleted_files() -> void:
 	ProjectSettings.load_resource_pack(APP_PACK, true)
 	eq([FileAccess.file_exists(hooks), _levels()], [true, ["one.txt", "two.txt"]], "(setup) the app ships a hooks file and two levels")
 
-	var launch := _launch_update(31, both)
-	eq([launch.content_version, launch.pack_error, launch.config.game_title], [31, "", "the update"], "deleted files: the update runs")
+	var launch := _launch_update(1, both)
+	eq([launch.content_version, launch.pack_error, launch.config.game_title], [_ahead(1), "", "the update"], "deleted files: the update runs")
 	eq([FileAccess.file_exists(hooks), ResourceLoader.exists(hooks)], [false, false], "deleted files: one the update deleted cannot be opened")
 	eq(_levels(), ["one.txt"], "deleted files: nor is one listed in its folder")
 	eq(FileAccess.get_file_as_string(APP_RES.path_join("levels/one.txt")), "update", "deleted files: what the update ships stays, its own copy")
@@ -5453,44 +5460,44 @@ func _test_deleted_files() -> void:
 
 	# The next launch does it again, and never with what an earlier one, or anything else, left.
 	_write_pack(_bi.CONTENT_MASK_PATH, {"levels/one.txt": "planted", "levels/three.txt": "planted"})
-	launch = _launch_update(31, both)
+	launch = _launch_update(1, both)
 	eq([_levels(), FileAccess.get_file_as_string(APP_RES.path_join("levels/one.txt"))], [["one.txt"], "update"],
 			"next launch: hidden again, and a mask left in place is not used")
 	launch.free()
 
 	# An update that deletes nothing hides nothing, and writes nothing.
 	var all := both.merged({"hooks.gd": "update", "levels/two.txt": "update"})
-	launch = _launch_update(32, all)
+	launch = _launch_update(2, all)
 	eq([_levels(), FileAccess.file_exists(hooks)], [["one.txt", "two.txt"], true], "nothing deleted: nothing hidden")
 	check(not FileAccess.file_exists(_bi.CONTENT_MASK_PATH), "nothing deleted: no mask written")
 	launch.free()
 
 	# The game's way out, for packs that leave files out on purpose: the update's own config
 	# says so, whatever the app's says.
-	launch = _launch_update(33, both.merged({"config.tres": CONFIG_TEXT % ["the update", "hide_deleted_files = false"]}, true))
-	eq([launch.content_version, launch.config.game_title], [33, "the update"], "hide_deleted_files off: the update runs")
+	launch = _launch_update(3, both.merged({"config.tres": CONFIG_TEXT % ["the update", "hide_deleted_files = false"]}, true))
+	eq([launch.content_version, launch.config.game_title], [_ahead(3), "the update"], "hide_deleted_files off: the update runs")
 	eq([_levels(), FileAccess.get_file_as_string(hooks)], [["one.txt", "two.txt"], "app"], "hide_deleted_files off: the app's files stay in sight")
 	check(launch.active_build_has(hooks), "hide_deleted_files off: and active_build_has finds them")
 	launch.free()
 
 	# An update without a config runs on the app's: with that hidden first, the launcher would
 	# have no update_repo, and no update could ever put it right.
-	launch = _launch_update(34, {"levels/one.txt": "update"})
+	launch = _launch_update(4, {"levels/one.txt": "update"})
 	eq([launch.config.game_title, _levels()], ["the app", ["one.txt"]], "an update without a config: the app's is read before it is hidden")
 	launch.free()
 
 	# What cannot be hidden safely stays in sight, and the update runs as it always has.
-	launch = _launch_update(35, both, false)
-	eq([launch.content_version, launch.pack_error], [35, ""], "an update without what the app starts from: still runs")
+	launch = _launch_update(5, both, false)
+	eq([launch.content_version, launch.pack_error], [_ahead(5), ""], "an update without what the app starts from: still runs")
 	eq([_levels(), launch.active_build_has(hooks)], [["one.txt", "two.txt"], true], "an update without what the app starts from: hides nothing")
 	launch.free()
-	launch = _launch_update(36, both, true, "0".repeat(64))
-	eq([launch.content_version, launch.pack_error], [36, ""], "an update whose file table cannot be read: still runs")
+	launch = _launch_update(6, both, true, "0".repeat(64))
+	eq([launch.content_version, launch.pack_error], [_ahead(6), ""], "an update whose file table cannot be read: still runs")
 	eq([_levels(), launch.active_build_has(hooks)], [["one.txt", "two.txt"], true], "an update whose file table cannot be read: hides nothing")
 	launch.free()
 	DirAccess.make_dir_recursive_absolute(_bi.CONTENT_MASK_PATH)
-	launch = _launch_update(37, both)
-	eq([launch.content_version, launch.pack_error, launch.config.game_title], [37, "", "the update"], "a mask that cannot be written: the update still runs")
+	launch = _launch_update(7, both)
+	eq([launch.content_version, launch.pack_error, launch.config.game_title], [_ahead(7), "", "the update"], "a mask that cannot be written: the update still runs")
 	eq(_levels(), ["one.txt", "two.txt"], "a mask that cannot be written: the files stay in sight")
 	check(not launch.active_build_has(hooks), "a mask that cannot be written: active_build_has still tells they are not the update's")
 	launch.free()
@@ -5517,11 +5524,11 @@ func _test_deleted_files() -> void:
 	DirAccess.remove_absolute("user://mask-test.pck")
 
 	# Back on the app's own content: whole again, and the mask is gone with the update.
-	launch = _launch_update(38, both)
+	launch = _launch_update(8, both)
 	eq([_levels(), FileAccess.file_exists(_bi.CONTENT_MASK_PATH)], [["one.txt"], true], "(setup) an update that hides a level")
 	launch.free()
 	ProjectSettings.load_resource_pack(APP_PACK, true)
-	_bi.write_state({"content_version": 0, "pack_path": _bi.CONTENT_DIR.path_join("content-38.pck"), "branch": ""})
+	_bi.write_state({"content_version": 0, "pack_path": _bi.CONTENT_DIR.path_join("content-%d.pck" % _ahead(8)), "branch": _bi.release_branch})
 	launch = ExportedBuildInfo.new()
 	eq([launch.active_pack_path, launch.config.game_title, _levels(), launch.active_build_has(hooks)],
 			["", "the app", ["one.txt", "two.txt"], true], "back to the app's own content: every file of it")
