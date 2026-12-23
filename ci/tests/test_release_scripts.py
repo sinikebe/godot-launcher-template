@@ -519,14 +519,28 @@ class CollectChanges(Sandbox):
         self.git("tag", "v0.1.0+24", start)
         self.run_script("collect_changes.sh")
         self.assertEqual(self.full_file(), {"changes": since, "whole_history": False})
-        # A start that is in none of this history, after a rewrite of it, is no start.
+        # Nor is a start that a rewrite of the history left out of it, all or a part of it.
+        for name, first in (("all", ["--orphan", "all"]), ("part", ["-b", "part", start + "~1"])):
+            with self.subTest(name):
+                self.git("checkout", "-q", "-f", *first)
+                self.commit("Rewritten")
+                self.run_script("collect_changes.sh")
+                self.assertEqual(self.full_file(), {"changes": ["Rewritten"], "whole_history": True})
+                self.run_script("collect_changes.sh", GH_TOKEN="x", FAKE_GH_MODE="ok", FAKE_GH_LATEST="found",
+                                FAKE_GH_MANIFEST=self.manifest(start, capped), **separate)
+                self.assertEqual(self.full_file(), {"changes": ["Rewritten"], "whole_history": True})
+
+    def test_a_history_with_a_part_missing_does_not_stop_the_release(self):
+        self.commit("old")
+        old = self.git("rev-parse", "HEAD")
+        self.commit("released")
+        self.git("tag", "v0.1.0+2")
         self.git("checkout", "-q", "--orphan", "rewritten")
-        self.commit("All of it, again")
-        self.run_script("collect_changes.sh")
-        self.assertEqual(self.full_file(), {"changes": ["All of it, again"], "whole_history": True})
-        self.run_script("collect_changes.sh", GH_TOKEN="x", FAKE_GH_MODE="ok", FAKE_GH_LATEST="found",
-                        FAKE_GH_MANIFEST=self.manifest(start, capped), **separate)
-        self.assertEqual(self.full_file(), {"changes": ["All of it, again"], "whole_history": True})
+        self.commit("new")
+        (self.root / ".git" / "objects" / old[:2] / old[2:]).unlink()
+        done = self.run_script("collect_changes.sh")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIs(self.full_file()["whole_history"], True)
 
     def test_a_rerun_caps_a_manifest_that_lists_more(self):
         self.commit("the one")

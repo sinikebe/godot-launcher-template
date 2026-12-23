@@ -186,9 +186,10 @@ game publishes.
 GitHub refuses a release page over 125,000 characters, so past 100 KB the list stops,
 ending in a count of its own. That takes a first release on top of a long history, or
 well over a thousand commits since the last one. With `RELEASE_REPO`, two pages show
-the 20 lines alone even with `on`: that of a release with no earlier one to start
-from, since its list would be every commit there has been, and that of a release run
-again when the one before it has no tag here.
+the 20 lines alone even with `on`: that of a release with no earlier one in its
+history to start from, since its list could be every commit there has been, as for a
+first release or after you rewrite the history, and that of a release run again when
+the one before it has no tag here.
 
 **Write commit subjects on `main` as if a player will read them, because one
 will.** Squash-merging a PR with a tidy subject is the easiest way to get this

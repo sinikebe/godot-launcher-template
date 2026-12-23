@@ -8,7 +8,7 @@
 # and one for the release page, which publish_release.sh reads when it is there, and
 # decides whether to list:
 #   build/notes/changes_full.json - {"changes": the same changes without the cap on their
-#                                 number, "whole_history": whether they are every
+#                                 number, "whole_history": whether they may be every
 #                                 commit there is, no earlier release being among them}
 #
 # Carrying the history forward matters: a player who is several releases behind
@@ -105,8 +105,8 @@ if [[ -z "$RANGE" ]]; then
 	# count, so sorting numerically on the suffix gives the true previous release.
 	# The current release's own tag, there when this is a re-run, is left out with
 	# --no-contains: starting from it found no notes at all, and published none over
-	# the ones the release had.
-	PREV_TAG="$(git tag --list 'v*+*' --no-contains HEAD \
+	# the ones the release had. That reads the tags' history: without a part of it, any will do.
+	PREV_TAG="$({ git tag --list 'v*+*' --no-contains HEAD || git tag --list 'v*+*'; } \
 		| awk -F'+' 'NF==2 && $2 ~ /^[0-9]+$/ {print $2"\t"$0}' \
 		| sort -n -k1,1 \
 		| tail -1 \
@@ -124,8 +124,9 @@ if [[ -z "$RANGE" ]]; then
 	fi
 fi
 
-# After a rewrite of the history, a start that shares none of it leaves every commit in.
-if [[ "$RANGE" != "HEAD" ]] && ! git merge-base "${RANGE%..HEAD}" HEAD >/dev/null; then
+# A start that a rewrite of the history left out of it can leave in every commit since the
+# first one rewritten, long published or not.
+if [[ "$RANGE" != "HEAD" ]] && ! git merge-base --is-ancestor "${RANGE%..HEAD}" HEAD; then
 	WHOLE_HISTORY=true
 fi
 

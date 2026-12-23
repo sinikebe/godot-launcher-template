@@ -438,6 +438,9 @@ class PublishRelease(PublishBase):
         cases = {"Escape \\`</details>\\` too": "Escape \\`&lt;/details>\\` too",
                  "See https://a.b`</details>`": "See https://a.b`&lt;/details>`",
                  "See www.a.b`<b>`": "See www.a.b`&lt;b>`",
+                 "[x](a`b) </details> `c": "[x](a`b) &lt;/details> `c",
+                 "<mailto:a`b> </details> `c": "<mailto:a`b> &lt;/details> `c",
+                 "<1`b@c.d> </details> `c": "<1`b@c.d> &lt;/details> `c",
                  "Read <https://example.com/a?b=1> or <me@example.com>": "Read <https://example.com/a?b=1> or <me@example.com>",
                  "An open <details": "An open &lt;details", "A <br/> and <img src=x>": "A &lt;br/> and &lt;img src=x>"}
         self.write_notes(list(cases))
