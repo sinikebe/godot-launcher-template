@@ -5919,11 +5919,17 @@ func _test_deleted_files() -> void:
 	eq(_levels(), ["one.txt", "two.txt"], "an app that started without a part of its main scene: hides nothing")
 	launch.free()
 	eq([_bi._loads_whole(_bi.LAUNCHER_SCENE), _bi._loads_whole(APP_RES.path_join("scene.tscn"))], [true, false], "the launcher's scene has all its parts")
+	_write_text("user://marker-moved.tscn", "[gd_scene load_steps=2 format=3]\n[ext_resource type=\"Script\" uid=\"%s\" path=\"res://gone.gd\" id=\"1\"]\n[node name=\"A\" type=\"Node\"]\n"
+			% ResourceUID.id_to_text(ResourceLoader.get_resource_uid("res://addons/launcher/launcher.gd")))
+	check(_bi._loads_whole("user://marker-moved.tscn"), "a part that moved since its scene was saved is found by its uid")
 	eq([_bi._is_usable(_bi.get_script()), _bi._is_usable(GDScript.new()), _bi._is_usable(null)], [true, false, false],
 			"a script that did not compile is not a part that loaded")
 	# What a launch showed is of that app and that update: another app build ships other files.
 	launch = _launch_update(1, both)
-	await _start_up(launch)
+	root.add_child(launch)
+	eq(JSON.parse_string(FileAccess.get_file_as_string(_bi.HIDING_PATH))["started"], false, "still on trial while the rest of the app gets ready")
+	await process_frame
+	root.remove_child(launch)
 	launch.free()
 	launch = _launch_update(1, both)
 	eq([launch._hiding_tried, _levels()], ["", ["one.txt"]], "an update the app started under: hidden, and no longer on trial")

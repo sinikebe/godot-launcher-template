@@ -410,7 +410,7 @@ func _engine_start_paths() -> PackedStringArray:
 		needed.append(str(ProjectSettings.get_setting("autoload/" + autoload)).trim_prefix("*"))
 	var certificates := str(ProjectSettings.get_setting_with_override("network/tls/certificate_bundle_override"))
 	# The engine takes "certs/ca.crt" for a file of the app's too.
-	if certificates.is_relative_path():
+	if not certificates.is_empty() and certificates.is_relative_path():
 		certificates = "res://" + certificates
 	# One outside the app no pack can ship, and one it does not have no pack can take away.
 	if certificates.begins_with("res://") and FileAccess.file_exists(certificates):

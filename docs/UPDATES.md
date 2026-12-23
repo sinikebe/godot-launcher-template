@@ -82,7 +82,7 @@ released. The sync lists the workflow as changed upstream; copy it across.
    mounted. Hashing costs about 2 ms per MB on a desktop, so it is cheap next to
    starting the engine. State written before `sha256` was recorded has nothing to
    compare and mounts as before. The files the app ships and the pack does not stay in
-   sight, unless you turn that off: see [Files a content update
+   sight, unless you turn `hide_deleted_files` on: see [Files a content update
    deletes](#files-a-content-update-deletes).
    A build a tester chose in the launcher's
    **Builds** dialog comes before all of this, and mounts instead: see
@@ -1179,7 +1179,8 @@ file table, as the launcher does for `launcher_hooks.gd` and
 update's](#files-a-content-update-deletes), or, when there is none or it hides
 nothing, whether `res://` has the file.
 
-A chosen build must ship the main scene and every autoload script, and its pack
+A chosen build must ship the main scene, every autoload script and the game's own TLS
+certificates (`network/tls/certificate_bundle_override`), if it has any, and its pack
 must still match the size and checksum it was downloaded with. When it cannot be
 started, the app's own build runs instead and the launcher says why, once.
 
