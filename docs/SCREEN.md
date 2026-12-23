@@ -308,7 +308,7 @@ receives the pack sees it, whichever app build they have installed.
   `launcher_screen.tscn` an inherited scene of
   `addons/launcher/screen/default_screen.tscn` (Scene → New Inherited Scene) and
   change nothing. Deleting it is enough only on app builds made with launcher
-  2.25.0 or later, where a [file a content update
+  2.26.0 or later, where a [file a content update
   deletes](UPDATES.md#files-a-content-update-deletes) is gone. Older ones go on
   showing the copy they shipped.
 - **A copied screen names three launcher files by path**:

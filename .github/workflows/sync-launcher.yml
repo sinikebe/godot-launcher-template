@@ -7,7 +7,8 @@ name: Sync launcher
 # is safe to ship is the game developer's call. Do not add a merge step here.
 #
 # Runs nothing the template supplies: only this repository's own copy of
-# ci/sync_launcher.sh, which copies files, then git and gh. The template's
+# ci/sync_launcher.sh, which copies files and runs this repository's own copy of
+# a check that reads two of them, set aside before ci/ is replaced; then git and gh. The template's
 # ci/*.sh, its launcher and the Godot its install script fetches first run in
 # ci.yml on the pull request, which GitHub holds until someone with write access
 # approves it: code nobody has reviewed never runs where it could write the Godot
@@ -46,7 +47,7 @@ jobs:
     # LAUNCHER_TEMPLATE_REPO if you maintain your own fork of the template.
     if: github.repository != 'sinikebe/godot-launcher-template'
     # It can write, so it runs nothing the template supplies: this repository's
-    # own ci/sync_launcher.sh, which only copies files, then git and gh. Never add
+    # own ci/sync_launcher.sh, as described at the top, then git and gh. Never add
     # a step here that runs ci/*.sh after the sync, the project, or Godot. They run
     # in ci.yml, once its run on the pull request is approved.
     permissions:
@@ -56,9 +57,16 @@ jobs:
     steps:
       - name: Check out
         uses: actions/checkout@v7
+        with:
+          # The history and its tags show what the app players have was built from.
+          # Without them the sync can only compare with the last commit.
+          fetch-depth: 0
 
       - name: Sync launcher
         id: sync
+        env:
+          # A game that releases to a separate repository has its release tags there.
+          RELEASE_REPO: ${{ vars.RELEASE_REPO || github.repository }}
         # From a copy: the sync overwrites ci/sync_launcher.sh while it runs.
         run: |
           cp ci/sync_launcher.sh "${RUNNER_TEMP}/sync_launcher.sh"
@@ -125,6 +133,7 @@ jobs:
           WORKFLOW_RETIRED: ${{ steps.sync.outputs.workflow_retired }}
           WORKFLOW_UNREADABLE: ${{ steps.sync.outputs.workflow_unreadable }}
           WORKFLOW_REJECTED: ${{ steps.sync.outputs.workflow_rejected }}
+          APP_SIDE_NOTE: ${{ steps.sync.outputs.app_side_note }}
           # GitHub-controlled and not attacker-influenced, but routed the same
           # way so the rule stays one a reviewer can check by eye: no `${{ }}`
           # anywhere inside a `run:` block.
@@ -149,6 +158,17 @@ jobs:
           None of it has run yet. **Review it, then select _Approve workflows to run_** below: that starts the checks (\`ci.yml\`), which export the game as a release would. A sync run pushes here again only when the template moves, and its checks wait for approval again.
 
           **Merge once they pass** -- merging publishes a release to players."
+
+          # Launcher files no content update can replace changed, so players who
+          # have the app do not get them unless binary_version goes up (#53).
+          # The text is written by this repository's own copy of the check, from before
+          # the sync, and holds only its own words, a tag's name or a commit's hash.
+          if [[ -n "$APP_SIDE_NOTE" ]]; then
+            BODY="$BODY
+
+          ---
+          $APP_SIDE_NOTE"
+          fi
 
           # Reported separately, each as what the sync could show (#40, #52). A
           # workflow that is new upstream and absent here cannot be noticed any

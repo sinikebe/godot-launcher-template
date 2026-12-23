@@ -519,7 +519,7 @@ func _run_opening_hook() -> void:
 	# app's own copy, nor must a content update that deleted the file (#120). BuildInfo hides
 	# that copy, but on Android a path looked up directly still reaches it; BuildInfo knows
 	# which files the running build ships. By name: an older binary has no such method. One
-	# from before launcher 2.25.0 has, but answers for a chosen build only: after an update
+	# from before launcher 2.26.0 has, but answers for a chosen build only: after an update
 	# that deleted the file, it goes on running the app's copy.
 	if not _active_build_has(HOOKS_PATH):
 		return

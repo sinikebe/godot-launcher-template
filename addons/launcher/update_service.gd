@@ -14,8 +14,12 @@ extends Node
 ## allowed anywhere near the install step.
 
 const USER_AGENT := "GodotLauncher/1.0 (+https://github.com/sinikebe/godot-launcher-template)"
-## Last fetched changelog, so patch notes stay readable with no network.
+## The changelog of the app's own stream as the checks so far have built it up, so patch
+## notes stay readable with no network. See _cache_changelog().
 const CHANGELOG_CACHE_PATH := "user://changelog.json"
+## How many releases with notes a manifest's changelog is continued up to from the cache, so
+## that the cache stops growing: as many as a manifest lists (ci/make_manifest.py).
+const MAX_CACHED_RELEASES := 20
 ## HTTPRequest.timeout is total wall-clock from request(), not an idle timeout:
 ## it fires while bytes are still arriving. So the manifest and the artifacts
 ## cannot share one value -- a bound sized for a few hundred bytes of JSON
@@ -659,8 +663,8 @@ func _interpret_manifest() -> State:
 	_app_switch = {}
 	var schema := int(manifest.get("schema", 0))
 	if schema > SUPPORTED_SCHEMA:
-		# Neither cached nor shown: a feed this build cannot read must not replace the history it
-		# can, on disk or in this session (full_changelog() prefers the manifest over the cache).
+		# Neither cached nor shown: a feed this build cannot read must not add to the history it
+		# can, on disk or in this session (full_changelog() starts from the manifest's own).
 		manifest.erase("changelog")
 		return _finish(State.UNAVAILABLE,
 			tr("This build is too old to understand the update feed. Please reinstall from GitHub."))
@@ -3343,46 +3347,102 @@ func _finish(next: State, message: String) -> State:
 
 ## Every release this app knows about, newest first.
 ##
-## Prefers the manifest from the current session, falls back to the copy cached
-## at the last successful check, and always includes the running build's own
-## notes -- so the history is readable offline and on a fresh install that has
-## never reached the network. A chosen build's history is its own, kept beside
-## its pack, and the notes built into the app are not its notes.
+## The manifest from the current session, continued with the cached copy of what earlier
+## checks found (see _continued()), and always the running build's own notes -- so the
+## history is readable offline and on a fresh install that has never reached the network.
+##
+## A chosen build's history is its own, kept beside its pack, and the notes built into the
+## app are not its notes. A manifest read while it runs is another build's, so it is shown
+## in place of that history, when it has any notes, and never joined with it.
 func full_changelog() -> Array:
-	var source: Variant = manifest.get("changelog", [])
-	if not (source is Array and not source.is_empty()):
-		source = _read_cached_changelog()
+	var releases := _releases_in(manifest.get("changelog"))
+	var cached := _releases_in(_read_cached_changelog(_changelog_cache_path()))
+	if not chosen_tag().is_empty():
+		return _newest_first(releases if _any_changes(releases) else cached)
 
-	var entries: Array = []
-	var seen := {}
-	if source is Array:
-		for entry: Variant in source:
-			if entry is Dictionary and _version_readable(entry):
-				var version := int(entry.get("content_version", -1))
-				if not seen.has(version):
-					seen[version] = true
-					entries.append(entry)
-
-	if chosen_tag().is_empty() and not seen.has(BuildInfo.content_version) \
-			and not BuildInfo.own_changes.is_empty():
-		entries.append({
-			"content_version": BuildInfo.content_version,
+	releases = _continued(releases, cached)
+	# The app build's notes, so under its own version: with a content update mounted,
+	# content_version is the update's.
+	var own: int = BuildInfo.base_content_version
+	if not BuildInfo.own_changes.is_empty() and not _entry_has_changes(releases.get(own, {})) \
+			and not (own != BuildInfo.content_version and not _release_branch().is_empty() and _any_changes(releases)):
+		releases[own] = {
+			"content_version": own,
 			"version_name": BuildInfo.version_name,
 			"released_at": BuildInfo.built_at,
 			"changes": BuildInfo.own_changes,
-		})
+		}
+	return _newest_first(releases)
 
-	entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-		return int(a.get("content_version", 0)) > int(b.get("content_version", 0)))
-	return entries
+
+## The releases listed in [param changelog], a manifest's or a cache's, by content version.
+## The first of two with the same one stands, and one that _version_readable() refuses is
+## left out.
+func _releases_in(changelog: Variant) -> Dictionary:
+	var releases := {}
+	if changelog is Array:
+		for entry: Variant in changelog:
+			if entry is Dictionary and _version_readable(entry):
+				var version := int(entry.get("content_version", -1))
+				if not releases.has(version):
+					releases[version] = entry
+	return releases
+
+
+func _newest_first(releases: Dictionary) -> Array:
+	var versions := releases.keys()
+	versions.sort()
+	versions.reverse()
+	return versions.map(func(version: int) -> Dictionary: return releases[version])
+
+
+## A manifest's [param releases], continued with the [param cached] ones.
+##
+## A manifest carries the history of the one before it, unless its release could not read
+## that one. Then it starts again from its own release alone, which a chore-only one leaves
+## with no notes at all, and the ones after it carry on from there. Taking it for the whole
+## history lost everything older, on screen and in the cache (#51).
+##
+## The manifest is still the word on what it covers, so the cache adds only:
+##   - releases older than the oldest it lists, up to MAX_CACHED_RELEASES with notes. One
+##     it leaves out of its own range was withdrawn, or its history was rewritten;
+##   - the notes of a release it lists with none, as running a release again can publish.
+##
+## A branch build's notes repeat the ones of its earlier builds, everything on the branch
+## since the latest release. So with any notes in the manifest, those are left out: the
+## cached entries _cache_changelog() marked with their branch.
+func _continued(releases: Dictionary, cached: Dictionary) -> Dictionary:
+	if releases.is_empty():
+		return cached
+	var repeats := _any_changes(releases)
+	var known := releases.duplicate()
+	var with_notes := known.values().filter(_entry_has_changes).size()
+	# Real releases only, from 1 up: an entry with no version says nothing about the range.
+	var oldest: Variant = known.keys().filter(func(version: int) -> bool: return version > 0).min()
+	for entry: Dictionary in _newest_first(cached):
+		var version := int(entry.get("content_version", -1))
+		var listed := known.has(version)
+		# Below 1 is no release: always the oldest, it would never leave the cache.
+		if version < 1 or not _entry_has_changes(entry) or (listed and _entry_has_changes(known[version])):
+			continue
+		if repeats and entry.has("branch"):
+			continue
+		if listed or ((oldest == null or version < oldest) and with_notes < MAX_CACHED_RELEASES):
+			known[version] = entry
+			with_notes += 1
+	return known
+
+
+func _any_changes(releases: Dictionary) -> bool:
+	return releases.values().any(_entry_has_changes)
 
 
 ## Whether int() can read [param entry]'s content version, as it can a number, a string,
 ## a bool, or none at all. Not null, a Dictionary or an Array, from a cache written
 ## partway or a manifest edited by hand: int() of one is a script error, which ended the
 ## loop reading the history and lost all of it (#50). full_changelog() and
-## pending_changelog() leave such an entry out, so what reads their entries after them
-## -- the sort, _format_entries() -- never meets one.
+## pending_changelog() leave such an entry out, so what reads their entries after them,
+## _format_entries(), never meets one.
 static func _version_readable(entry: Dictionary) -> bool:
 	var version: Variant = entry.get("content_version", 0)
 	return version is int or version is float or version is String or version is bool
@@ -3518,32 +3578,48 @@ func _format_entries(entries: Array, max_lines: int, mark_installed: bool) -> St
 # Changelog cache
 # ---------------------------------------------------------------------------
 
-## Keeps the last fetched changelog on disk so the history stays readable with
-## no network -- on a plane, or simply before the first check of a session.
+## Keeps the changelog of the app's own stream on disk so the history stays readable with
+## no network -- on a plane, or simply before the first check of a session. The manifest's
+## continues what is there already rather than replacing it: see _continued(). One with no
+## notes to add to a cache without any is not written.
 func _cache_changelog() -> void:
-	var entries: Variant = manifest.get("changelog", [])
-	if not entries is Array or entries.is_empty():
+	# This path and not _changelog_cache_path(), which is a chosen build's while one runs.
+	var releases := _continued(_releases_in(manifest.get("changelog")),
+			_releases_in(_read_cached_changelog(CHANGELOG_CACHE_PATH)))
+	if not _any_changes(releases):
 		return
-	var file := FileAccess.open(CHANGELOG_CACHE_PATH, FileAccess.WRITE)
-	if file == null:
-		return
-	file.store_string(JSON.stringify({
+	# On a branch the manifest is one of its builds, and the rest it lists are releases.
+	var build := int(manifest.get("content_version", -1)) if _is_number(manifest.get("content_version")) else -1
+	if not _release_branch().is_empty() and releases.has(build):
+		releases[build] = (releases[build] as Dictionary).merged({"branch": _release_branch()}, true)
+	_write_json(CHANGELOG_CACHE_PATH, {
 		"cached_at": Time.get_datetime_string_from_system(true),
-		"changelog": entries,
-	}, "\t"))
+		"branch": _release_branch(),
+		"changelog": _newest_first(releases),
+	})
 
 
-func _read_cached_changelog() -> Array:
-	var path := _changelog_cache_path()
+## The changelog cached at [param path], or [] when there is none for this app to read.
+func _read_cached_changelog(path: String) -> Array:
 	if not FileAccess.file_exists(path):
 		return []
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null:
 		return []
 	var parsed: Variant = JSON.parse_string(file.get_as_text())
-	if parsed is Dictionary and parsed.get("changelog") is Array:
-		return parsed["changelog"]
-	return []
+	if not parsed is Dictionary or not parsed.get("changelog") is Array:
+		return []
+	# Builds of several branches can be one app with one user:// (LauncherConfig's
+	# app_identities), and another branch's history is not this one's. A cache that names no
+	# branch is a chosen build's own, or an earlier launcher's, taken for this stream's.
+	if parsed.has("branch") and str(parsed["branch"]) != _release_branch():
+		return []
+	if not parsed.has("branch") and not _release_branch().is_empty():
+		# Which of an earlier launcher's are builds of the branch is not known: any may be.
+		for entry: Variant in parsed["changelog"]:
+			if entry is Dictionary:
+				entry["branch"] = _release_branch()
+	return parsed["changelog"]
 
 
 ## Where the running build's changelog is cached: for a chosen build, beside its pack

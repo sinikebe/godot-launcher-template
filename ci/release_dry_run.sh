@@ -289,9 +289,10 @@ chmod +x "$STUB/gh"
 
 # Its own output ends with "Published ...", which would read as true in a CI log,
 # so every line is marked as coming from the rehearsal. pipefail keeps its exit code.
+# No run summary: what publish_release.sh writes there is about a release.
 echo "--- publish_release.sh, with a stand-in for gh: nothing below was published ---"
 DRY_RUN_GH_LOG="$STUB/calls.log" DRY_RUN_GH_NOTES="$STUB/notes.md" \
-	PATH="$STUB:$PATH" RELEASE_DIR="$RELEASE_DIR" \
+	PATH="$STUB:$PATH" RELEASE_DIR="$RELEASE_DIR" GITHUB_STEP_SUMMARY="" \
 	bash ci/publish_release.sh 2>&1 | sed 's/^/    | /'
 echo "--- end of publish_release.sh output ---"
 

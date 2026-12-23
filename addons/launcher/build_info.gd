@@ -415,7 +415,7 @@ func _default_state_digest() -> String:
 ## that a file an update deletes is gone, as it is from the project it was exported from.
 ##
 ## A chosen build that cannot be masked safely is refused. An ordinary update never is: it ran
-## unmasked before launcher 2.25.0 and still does, with a warning, when its file table cannot
+## unmasked before launcher 2.26.0 and still does, with a warning, when its file table cannot
 ## be read (an encrypted one), when it lacks project.binary, which every whole export has and
 ## a pack of only the files that changed does not, or when it lacks what this app starts from,
 ## as one from a project that moved its main scene, or whose autoloads changed without a new

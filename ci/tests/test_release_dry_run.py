@@ -167,6 +167,13 @@ class Rehearsal(Sandbox):
             "launcher-demo.apk", "manifest.json"]))
         self.assertFalse(self.gh_log.exists(), "the real gh must never be reached")
 
+    def test_what_a_release_says_in_its_run_summary_is_not_said_by_a_rehearsal(self):
+        (self.root / "ci" / "check_app_side.py").write_text(
+            "import os\nprint('CHECKED [%s]' % os.environ['GITHUB_STEP_SUMMARY'])\n", encoding="utf-8")
+        result = self.rehearse(GITHUB_STEP_SUMMARY=str(self.root / "summary.md"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("    | CHECKED []", result.stdout)
+
     # -- desktop app builds with files beside the executable (#140) ---------
     def add_desktop_files(self):
         (self.root / "build" / "windows" / "libfoo.windows.x86_64.dll").write_bytes(b"windows library")

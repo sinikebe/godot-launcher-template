@@ -16,6 +16,9 @@ Everything follows from splitting "what changed" into two questions.
 - adding a native/GDExtension plugin
 - changing the app icon, package name, or anything in `export_presets.cfg`
 - changing project settings (a pack cannot re-apply `project.godot`)
+- syncing a launcher whose `build_info.gd` or `launcher_config.gd` changed, once
+  you want players to have the new ones
+  ([below](#launcher-files-that-need-a-new-app-build))
 
 **Leave it alone** for everything else — scenes, scripts, shaders, art, audio,
 balance. Those ship as a content pack: your game's resources without the engine,
@@ -25,6 +28,44 @@ resources each time, not only what changed, so it grows with your art and audio.
 
 `content_version` is the commit count on `main` (`git rev-list --count HEAD`).
 It is monotonic, moves on every merge, and needs no bookkeeping.
+
+### Launcher files that need a new app build
+
+`addons/launcher/build_info.gd` mounts the content update, so it is running
+before there is one, and always as it was built into the app. The same goes for
+`launcher_config.gd`, which it uses. A content update carries newer copies of
+both, and the app never runs them. The rest of the launcher does update that
+way, and works with the older two; a setting new in `launcher_config.gd` does
+nothing in an app from before it.
+
+So after a sync that changes either, a content release leaves players with the
+old ones, for as long as `binary_version` stays the same. Raising it by one
+offers the next release to every player as a whole new app, which is a much
+larger download, so nothing here does it for you. You are told instead:
+
+- **The sync's pull request** says so when the two files are not those of the
+  oldest app a player can have without being offered a new one: the oldest
+  release whose `binary_version` is not below your current one. The sync's run
+  summary says it too.
+- **Every release** says it in its run summary and as a warning, until the
+  number goes up. The release itself is not affected.
+
+Raise the number in the pull request that brings the files, or after it is merged,
+not before: everyone would download an app without them, and need another. A sync
+that finds the template has moved replaces its branch, an edit of yours included,
+so make that edit last.
+
+Changes to comments alone do not count, and a game that has not released yet is
+told nothing. With `RELEASE_REPO`, releases made in this repository before you set
+it count too; if no player has one of those, delete their `v<name>+<n>` tags here.
+Several changes can wait for one app build: a fix in the launcher
+you need players to have is a reason to raise the number now, and an engine
+upgrade you have planned is a reason to wait for that.
+
+A `sync-launcher.yml` from before this keeps its pull request as it was, and
+puts the message in the sync's run summary. It checks out no history, so the
+message is about that sync's own changes only, and comes whether or not you have
+released. The sync lists the workflow as changed upstream; copy it across.
 
 ## What happens at launch
 
@@ -167,13 +208,31 @@ newest `v<name>+<n>` tag, and with neither, at the first commit.
 Running the release again on the commit the latest release was built from — a
 re-run — repeats that release's notes rather than finding nothing. If the
 recorded commit is no longer in the history, after a force-push, the notes fall
-back to the tags. With `RELEASE_REPO` the tags are created in the releases
-repository, so the only tags here are from before a move to it, if any.
+back to the tags, never to one on the commit being built. With `RELEASE_REPO` the
+tags are created in the releases repository, so the only tags here are from before
+a move to it, if any.
 
-A release's notes are at most 20 lines. Past that, the 19 newest are kept and the
-last line says how many were left out, as in `…and 6 more changes.` That one list
-is what the manifest carries, what the build has baked in and what the GitHub
-release body shows, so the game and the release page always agree.
+The game shows at most 20 lines of a release's notes. Past that, the 19 newest are
+kept and the last line says how many were left out, as in `…and 6 more changes.`
+That list is what the manifest carries, which every launch downloads, and what the
+build has baked in. The GitHub release page shows the same 20 lines, and there the
+last one opens to list the changes it counts.
+
+The repository variable `FULL_RELEASE_NOTES` (*Settings → Secrets and variables →
+Actions → Variables*) decides that last part. `off` leaves the release page with the
+20 lines alone. A game that publishes to a [separate public
+repository](#publishing-from-a-private-repository) has to ask for it with `on`: its
+code may be private, and the page would publish more of its commit subjects. The
+variable needs this version of `release.yml`; without it the page goes by where the
+game publishes.
+
+GitHub refuses a release page over 125,000 characters, so past 100 KB the list stops,
+ending in a count of its own. That takes a first release on top of a long history, or
+well over a thousand commits since the last one. With `RELEASE_REPO`, two pages show
+the 20 lines alone even with `on`: that of a release with no earlier one in its
+history to start from, since its list could be every commit there has been, as for a
+first release or after you rewrite the history, and that of a release run again when
+the one before it has no tag here.
 
 **Write commit subjects on `main` as if a player will read them, because one
 will.** Squash-merging a PR with a tidy subject is the easiest way to get this
@@ -229,8 +288,13 @@ yet" is worse than no button, and a release of nothing but chore commits ships
 an entry with an empty `changes` list. It works with no network, from two
 sources:
 
-- the changelog from the last successful check, cached at
-  `user://changelog.json`;
+- the changelog of each successful check, cached at `user://changelog.json`. It
+  continues what is cached already: a release that could not read the previous
+  manifest publishes a changelog of its own notes only, and players keep the
+  older ones they had, up to 20 releases with notes. So to take a note back,
+  publish other text for that release: an empty list, or a changelog that no longer
+  reaches back to it, reads as notes that got lost. A branch build lists none of its
+  earlier builds, whose notes its own already hold;
 - the running build's *own* notes, baked into `build_version.gd` at
   build time, so a fresh install can describe itself before it has ever reached
   the network.
@@ -351,7 +415,7 @@ still listed, empty. What Godot loads before `BuildInfo` runs, such as a
 translation listed in Project Settings, is the app's own whatever the update holds.
 
 The app's files stay in sight, with a warning in the log, and the update runs as it
-did before launcher 2.25.0, when:
+did before launcher 2.26.0, when:
 
 - the pack's file table cannot be read, because it is encrypted;
 - the pack has no `project.binary`, or lacks the script of a `class_name`, so it holds
@@ -378,7 +442,7 @@ app's when the pack has none. A build chosen in **Builds** hides them whatever t
 field says.
 
 **It needs a new app build.** Hiding is the installed app's job, so an app built
-before launcher 2.25.0 goes on seeing the files its updates delete. After syncing the
+before launcher 2.26.0 goes on seeing the files its updates delete. After syncing the
 launcher, ship a `binary_version` bump.
 
 ### What a binary update cannot do on macOS
@@ -619,7 +683,8 @@ a token given the wrong repository fails at the publish step. Pull-request
 checks read `RELEASE_REPO` too, and need no token for a public repository.
 
 What becomes public is what a release carries: the version numbers; the patch
-notes, which are the commit subjects of the branch the release ran on; the
+notes, which are the commit subjects of the branch the release ran on, at most
+20 lines a release unless you set [`FULL_RELEASE_NOTES`](#patch-notes) to `on`; the
 subject of the commit each release was built from, shown in the release notes
 even when it is a `chore` or `wip` one the patch notes leave out; that branch's
 name for a branch build; and the short commit hash each build came from. The

@@ -55,9 +55,17 @@ func _initialize() -> void:
 			return
 
 	_test_format_entries()
+	# The history of the default branch's builds, whatever build the checkout is stamped as.
+	var stamped: String = _bi.release_branch
+	_bi.release_branch = ""
 	_test_full_changelog()
 	_test_pending_and_has_notes()
 	_test_more_changelog()
+	_test_history_outlives_a_short_manifest()
+	_test_own_notes_under_an_update()
+	_test_changelog_on_a_branch()
+	_test_changelog_streams()
+	_bi.release_branch = stamped
 	_test_mount_staged_content()
 	_test_mount_edge_cases()
 	_test_checksum_at_mount()
@@ -249,14 +257,14 @@ func _test_full_changelog() -> void:
 	_reset_build(2, ["only mine"])
 	eq(_versions(_us.full_changelog()), [2], "offline and uncached: just this build's notes")
 
-	# the cache stands in for the manifest, but never overrides a non-empty one
+	# the cache stands in for the manifest, and continues one that stops short of it (#51)
 	_reset_build(2)
 	var f := FileAccess.open(_us.CHANGELOG_CACHE_PATH, FileAccess.WRITE)
 	f.store_string(JSON.stringify({"changelog": [_entry(5, ["cached"]), _entry(4, ["cached"])]}))
 	f.close()
 	eq(_versions(_us.full_changelog()), [5, 4], "empty manifest falls back to the cached history")
 	_us.manifest = {"changelog": [_entry(9, ["live"])]}
-	eq(_versions(_us.full_changelog()), [9], "a non-empty manifest ignores the cache")
+	eq(_versions(_us.full_changelog()), [9, 5, 4], "a manifest is continued with the older releases cached")
 	_us.manifest = {"changelog": []}
 	eq(_versions(_us.full_changelog()), [5, 4], "an empty manifest changelog still uses the cache")
 	_us.manifest = {"changelog": "oops"}
@@ -278,7 +286,7 @@ func _test_full_changelog() -> void:
 		g.close()
 		eq(_versions(_us.full_changelog()), [5], "a cached entry with content_version %s is dropped, the rest kept" % [bad])
 		_us.manifest = {"changelog": [_entry(6, ["live"]), broken]}
-		eq([_versions(_us.full_changelog()), _versions(_us.pending_changelog())], [[6], [6]],
+		eq([_versions(_us.full_changelog()), _versions(_us.pending_changelog())], [[6, 5], [6]],
 			"a manifest's entry with content_version %s is dropped from the history and the notes on offer" % [bad])
 		_us.manifest = {}
 	# a string is no script error to int(): it is read as it always was, not dropped
@@ -352,6 +360,196 @@ func _test_more_changelog() -> void:
 	_us._cache_changelog()
 	_us.manifest = {}
 	eq(_versions(_us.full_changelog()), [6, 5], "an empty changelog never overwrites a good cache")
+
+
+## What a check leaves: [what this session shows, what the next one reads], each as
+## {content_version: changes} for the releases with notes. The manifest is of build
+## [param build], the first of its entries unless given.
+func _after_check(entries: Array, build := -1) -> Array:
+	_us.manifest = {"schema": 1, "changelog": entries, "content_version": build if build > 0 else int(entries[0]["content_version"])}
+	_us._interpret_manifest()
+	var shown := _noted(_us.full_changelog())
+	_us.manifest = {}
+	return [shown, _noted(_us.full_changelog())]
+
+
+func _noted(entries: Array) -> Dictionary:
+	var noted := {}
+	for entry: Dictionary in entries:
+		if entry["changes"] is Array and not (entry["changes"] as Array).is_empty():
+			noted[int(entry["content_version"])] = entry["changes"]
+	return noted
+
+
+## A manifest that could not carry the history forward lists its own release alone, and a
+## chore-only one lists that with no notes (#51).
+func _test_history_outlives_a_short_manifest() -> void:
+	_reset_build(5)
+	_after_check([_entry(5, ["five"]), _entry(4, ["four"]), _entry(3, ["three"])])
+	var before := {5: ["five"], 4: ["four"], 3: ["three"]}
+	eq(_after_check([_entry(6, [])]), [before, before],
+		"a chore-only manifest alone: the history is still shown, and still on disk")
+	check(_us.has_notes(), "a chore-only manifest alone: What's new stays")
+	var after := {7: ["seven"], 5: ["five"], 4: ["four"], 3: ["three"]}
+	eq(_after_check([_entry(7, ["seven"]), _entry(6, [])]), [after, after],
+		"the release after it, which carries only that one forward, adds to the history")
+	_us.manifest = {"changelog": [_entry(7, ["seven"]), _entry(6, [])]}
+	eq(_versions(_us.full_changelog()), [7, 6, 5, 4, 3], "newest first, each release once")
+
+	# the manifest is the word on the releases it covers
+	eq(_after_check([_entry(8, ["eight"]), _entry(7, ["seven, corrected"]), _entry(4, ["four"])]),
+		[{8: ["eight"], 7: ["seven, corrected"], 4: ["four"], 3: ["three"]},
+		{8: ["eight"], 7: ["seven, corrected"], 4: ["four"], 3: ["three"]}],
+		"a release's notes are the manifest's, and one it leaves out of its own range is gone")
+	eq(_after_check([_entry(6, ["six"])])[0], {6: ["six"], 4: ["four"], 3: ["three"]},
+		"releases newer than the manifest's, withdrawn since, are gone")
+
+	# a release run again without reading its own manifest is published with no notes
+	_reset_build(6)
+	_after_check([_entry(6, ["six"]), _entry(5, ["five"])])
+	eq(_after_check([_entry(6, [])]), [{6: ["six"], 5: ["five"]}, {6: ["six"], 5: ["five"]}],
+		"a release listed again with no notes keeps the ones it had")
+	_reset_build(6, ["built in"])
+	eq(_after_check([_entry(6, [])])[0], {6: ["built in"]}, "and the running build its own")
+
+	# an entry with no version, from a manifest edited by hand, does not end the range
+	_reset_build(2)
+	_after_check([_entry(2, ["two"])])
+	eq(_after_check([_entry(3, ["three"]), {"changes": []}])[1], {3: ["three"], 2: ["two"]},
+		"an entry with no version does not cut the history off")
+
+	# nor does one below 1 stay in the cache for good
+	_us._write_json(_us.CHANGELOG_CACHE_PATH, {"changelog": [_entry(2, ["two"]), _entry(0, ["zero"]), _entry(-1, ["none"])]})
+	eq(_after_check([_entry(3, ["three"])])[1], {3: ["three"], 2: ["two"]}, "a cached entry that is no release is not carried on")
+
+	# only releases with notes count against the cap, and it holds
+	_reset_build(1)
+	_after_check(range(10, 0, -1).map(func(v: int) -> Dictionary: return _entry(v, ["n"])))
+	eq(_after_check(range(40, 20, -1).map(func(v: int) -> Dictionary: return _entry(v, [])))[1].size(), 10,
+		"a manifest full of chore-only releases does not push the notes out")
+	for v: int in range(41, 91):
+		_after_check([_entry(v, ["n"])])
+	eq(_noted(_us.full_changelog()).keys(), range(90, 90 - _us.MAX_CACHED_RELEASES, -1),
+		"fifty releases that carry nothing forward: the newest MAX_CACHED_RELEASES are kept, newest first")
+	eq((_us._read_cached_changelog(_us.CHANGELOG_CACHE_PATH) as Array).size(), _us.MAX_CACHED_RELEASES,
+		"and the file on disk holds no more than those")
+	_after_check(range(130, 100, -1).map(func(v: int) -> Dictionary: return _entry(v, ["n"])))
+	eq(_noted(_us.full_changelog()).keys(), range(130, 100, -1), "a manifest that lists more is kept whole, with nothing added")
+	_reset_build(2)
+
+
+## The notes built into the app are the app build's. A content update running on top of it
+## never shows them as its own, least of all one with no notes (#51).
+func _test_own_notes_under_an_update() -> void:
+	_reset_build(5, ["built in"])
+	_bi.content_version = 8
+	eq(_noted(_us.full_changelog()), {5: ["built in"]}, "an update runs, offline and uncached: the app build's notes, as its own")
+	eq(_after_check([_entry(8, []), _entry(7, ["seven"]), _entry(5, ["five"])]),
+		[{7: ["seven"], 5: ["five"]}, {7: ["seven"], 5: ["five"]}], "a chore-only update runs: it shows no notes of its own")
+	_reset_build(5, ["built in"])
+	_bi.content_version = 8
+	eq(_after_check([_entry(8, []), _entry(7, ["seven"])])[0], {7: ["seven"], 5: ["built in"]},
+		"a chore-only update runs, in a history that stops short of the app build: both in their place")
+	eq(_us.full_changelog().map(func(e: Dictionary) -> String: return str(e.get("version_name", ""))).back(), "own",
+		"with the app build's version name")
+	_reset_build(2)
+
+
+## A branch build's notes are everything since the latest release, so the ones of its earlier
+## builds are copies: it shows and keeps its manifest's alone, and still loses nothing (#51).
+func _test_changelog_on_a_branch() -> void:
+	_bi.release_branch = "dev"
+	# No release on the default branch yet, so each manifest lists its own build alone.
+	_reset_build(24, ["a"])
+	_after_check([_entry(25, ["b", "a"])])
+	_bi.base_content_version = 26
+	_bi.content_version = 26
+	var after := {26: ["c", "b", "a"]}
+	eq(_after_check([_entry(26, ["c", "b", "a"])]), [after, after],
+		"on a branch: an earlier build's notes are not listed again, on screen or on disk")
+	# The app is still build 24, and 26 an update of it.
+	_bi.base_content_version = 24
+	eq(_after_check([_entry(26, ["c", "b", "a"])]), [after, after], "on a branch: nor the app build's under an update of it")
+	eq(_after_check([_entry(27, [])]), [after, after], "on a branch: a manifest with no notes at all still loses nothing")
+
+	# A branch with fewer commits than the default one's oldest release listed.
+	_reset_build(55)
+	_after_check([_entry(60, ["released"]), _entry(55, ["b", "a"])], 55)
+	after = {60: ["released"], 56: ["c", "b", "a"]}
+	eq(_after_check([_entry(60, ["released"]), _entry(56, ["c", "b", "a"])], 56), [after, after],
+		"on a branch behind the releases: nor there")
+
+	# The releases before one that lost its history stay, as on the default branch.
+	_reset_build(61)
+	_after_check([_entry(61, ["b", "a"]), _entry(60, ["sixty"]), _entry(58, ["fifty-eight"])])
+	after = {61: ["b", "a"], 60: ["sixty"], 58: ["fifty-eight"]}
+	eq(_after_check([_entry(63, []), _entry(62, [])]), [after, after], "on a branch: a release that lost its history, and nothing since")
+	after = {64: ["d"], 60: ["sixty"], 58: ["fifty-eight"]}
+	eq(_after_check([_entry(64, ["d"]), _entry(62, [])]), [after, after], "on a branch: the older releases stay, its earlier builds do not")
+	# An earlier launcher's cache does not say which are which.
+	_reset_build(61)
+	_us._write_json(_us.CHANGELOG_CACHE_PATH, {"changelog": [_entry(61, ["b", "a"]), _entry(60, ["sixty"])]})
+	eq(_noted(_us.full_changelog()), {61: ["b", "a"], 60: ["sixty"]}, "on a branch: an earlier launcher's cache is read")
+	after = {62: ["c", "b", "a"]}
+	eq(_after_check([_entry(62, ["c", "b", "a"])]), [after, after], "on a branch: and not added to")
+
+	# The build running has its own notes when the manifest does not list it.
+	_reset_build(30, ["mine"])
+	eq(_after_check([_entry(40, ["new", "mine"])])[0], {40: ["new", "mine"], 30: ["mine"]}, "on a branch: the running build's own notes")
+	_reset_build(2)
+	_bi.release_branch = ""
+
+
+## The history of one stream is never continued with another's (#51).
+func _test_changelog_streams() -> void:
+	var branch: String = _bi.release_branch
+	var saved := [_bi.config.update_repo, _bi.config.build_catalog_url, _bi.selected_tag, _bi.active_pack_path]
+
+	# Two branches' app builds that are one app share this file (app_identities).
+	_reset_build(5)
+	_bi.release_branch = "dev"
+	_after_check([_entry(5, ["on dev"]), _entry(4, ["on dev"])])
+	_bi.release_branch = ""
+	eq(_us.full_changelog(), [], "another branch's cached history is not shown as this one's")
+	eq(_after_check([_entry(6, ["released"])]), [{6: ["released"]}, {6: ["released"]}],
+		"nor added to this one's, on screen or on disk")
+	_bi.release_branch = "dev"
+	eq(_us.full_changelog(), [], "and the other way round")
+	_bi.release_branch = ""
+
+	# What an earlier launcher cached names no branch.
+	_us._write_json(_us.CHANGELOG_CACHE_PATH, {"cached_at": "t", "changelog": [_entry(5, ["old cache"])]})
+	eq(_after_check([_entry(6, [])]), [{5: ["old cache"]}, {5: ["old cache"]}], "a cache from an earlier launcher is this app's own")
+
+	# A chosen build runs, with its own history beside its pack.
+	var dir := "user://ci_gd_changelog"
+	DirAccess.make_dir_recursive_absolute(dir)
+	_us._write_json(dir.path_join("changelog.json"), {"changelog": [_entry(3, ["on its branch"])]})
+	_bi.selected_tag = "tag-a"
+	_bi.active_pack_path = dir.path_join("content.pck")
+	eq(_noted(_us.full_changelog()), {3: ["on its branch"]}, "a chosen build shows its own history")
+	_us.manifest = {"changelog": [_entry(9, [])]}
+	eq(_noted(_us.full_changelog()), {3: ["on its branch"]}, "and still does when a newer build on offer has no notes")
+	_us.manifest = {"changelog": [_entry(9, ["offered"])]}
+	eq(_noted(_us.full_changelog()), {9: ["offered"]}, "a build on offer with notes shows those alone")
+
+	# With choosing builds turned off since, the check is of the app's own stream.
+	_bi.config.build_catalog_url = ""
+	eq(_after_check([_entry(8, ["own stream"])]), [{8: ["own stream"]}, {3: ["on its branch"]}],
+		"the app's own stream checked while a chosen build runs is not joined with that build's history")
+	eq(_noted(_us._read_cached_changelog(_us.CHANGELOG_CACHE_PATH)), {8: ["own stream"], 5: ["old cache"]},
+		"and continues its own cache, not that build's")
+	eq(_noted(_us._read_cached_changelog(dir.path_join("changelog.json"))), {3: ["on its branch"]}, "whose file is left as it was")
+
+	DirAccess.remove_absolute(dir.path_join("changelog.json"))
+	DirAccess.remove_absolute(dir)
+	_bi.release_branch = branch
+	_bi.config.update_repo = saved[0]
+	_bi.config.build_catalog_url = saved[1]
+	_bi.selected_tag = saved[2]
+	_bi.active_pack_path = saved[3]
+	_reset_build(2)
+
 
 # ---------------------------------------------------------------------------
 # BuildInfo._mount_staged_content
