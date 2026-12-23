@@ -1238,7 +1238,9 @@ this session, says it is checked rather than downloaded.
   mounted nor listed, and listed ones made for another `binary_version`, which no
   switch can go back to: an app update frees them.
 - **Never removed while in use:** the build running, and a build chosen and
-  waiting for a restart, which the next launch mounts. Saves are not kept in
+  waiting for a restart, which the next launch mounts. The one the next launch
+  mounts is not among those kept: it counts neither toward the limit nor in the
+  number and size the dialog shows. Saves are not kept in
   these directories, and are never touched.
 - **Nothing else depends on it:** the branch a build follows, or whether it is
   pinned, is the choice's, not the list's. A kept build of a branch the catalog

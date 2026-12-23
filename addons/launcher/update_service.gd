@@ -2488,7 +2488,8 @@ func _has_pack(build: Dictionary, size: int) -> bool:
 ## The kept builds' record: {builds} and, once the player has chosen one, {limit}. Read once,
 ## then kept up to date in memory. What can no longer be switched back to is dropped from the
 ## file as it is read, so the next launch removes it: a build whose pack is gone, one made
-## for another app build, and those beyond a limit the game has lowered since.
+## for another app build, and those beyond a limit the game has lowered since. So is the
+## chosen build running now, whose pack a launch keeps as the choice's (_read_kept_file()).
 func _kept_record() -> Dictionary:
 	if _kept == null:
 		var listed := {"count": 0}
@@ -2500,8 +2501,15 @@ func _kept_record() -> Dictionary:
 
 ## The record as the file holds it, those builds left out. [param listed]["count"] is set to
 ## how many builds the file listed.
+##
+## A build about to run is taken off the list as it is chosen (_keep_builds_left()), but not
+## by an updater from before launcher 2.17.0, which knows no list. One such, running from a
+## build the player had switched to, can choose a kept build again: that one then runs while
+## still listed, and would count as its own spare, in the number, the size and the limit
+## (#136). Not once the player has chosen another build or the default: it is kept then.
 func _read_kept_file(listed: Dictionary) -> Dictionary:
 	var record := {"builds": []}
+	var running := _build_dir_of(_mounted_record())
 	var path := _kept_builds_path()
 	if path.is_empty() or not FileAccess.file_exists(path):
 		return record
@@ -2520,7 +2528,7 @@ func _read_kept_file(listed: Dictionary) -> Dictionary:
 			continue
 		var dir: Variant = entry.get("dir")
 		var binary: Variant = entry.get("binary_version")
-		if dir is String and _is_build_dir_name(dir) and entry.get("tag") is String \
+		if dir is String and _is_build_dir_name(dir) and dir != running and entry.get("tag") is String \
 				and _is_number(binary) and int(binary) == BuildInfo.binary_version \
 				and FileAccess.file_exists(_builds_dir().path_join(dir).path_join("content.pck")):
 			record["builds"].append(entry)

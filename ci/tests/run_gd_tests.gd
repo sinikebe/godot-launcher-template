@@ -2044,6 +2044,42 @@ func _test_kept_builds() -> void:
 	eq([DirAccess.dir_exists_absolute(_build_dir("x")), DirAccess.dir_exists_absolute(_build_dir("y"))], [true, false],
 		"a game's lower limit: and the next launch frees the rest")
 
+	# An updater from before launcher 2.17.0 knows no list (#136). Running from a build switched
+	# to, it chooses a kept one again: only the choice is recorded, and the list still has it.
+	_wipe_chosen()
+	config.kept_builds = 1
+	a = _make_chosen("a")
+	_bi.write_selection(a)
+	launch.call()
+	b = _make_chosen("b")
+	choose.call("b", 4, b)
+	launch.call()
+	_bi.write_selection(a)
+	check(str(FileAccess.get_file_as_string(_bi.KEPT_BUILDS_PATH)).contains("tag-a"), "(setup) an older updater chose A, and left it listed")
+	launch.call()
+	eq([_bi.selected_tag, _us.kept_builds(), _us.kept_builds_size()], ["tag-a", [], 0], "an older updater's switch back: the running build is not its own spare")
+	eq(JSON.parse_string(FileAccess.get_file_as_string(_bi.KEPT_BUILDS_PATH))["builds"], [], "an older updater's switch back: and the list says so")
+	launch.call()
+	eq([_bi.selected_tag, FileAccess.file_exists(a["pack_path"])], ["tag-a", true], "an older updater's switch back: its pack stays, as the running build's")
+	# A real spare beside it still counts, and the limit is the spares'.
+	_us.set_kept_builds_limit(2)
+	c = _make_chosen("c")
+	_write_text(_bi.KEPT_BUILDS_PATH, JSON.stringify({"limit": 2, "builds": [
+		{"dir": _build_dir("a").get_file(), "tag": "tag-a", "binary_version": _bi.binary_version, "size": a["size"]},
+		{"dir": _build_dir("c").get_file(), "tag": "tag-c", "binary_version": _bi.binary_version, "size": c["size"]}]}))
+	launch.call()
+	eq([tags_now.call(), _us.kept_builds_size()], [["tag-c"], int(c["size"])], "an older updater's switch back: a real spare counts, alone")
+	_us.set_kept_builds_limit(1)
+	launch.call()
+	eq([tags_now.call(), FileAccess.file_exists(a["pack_path"]), FileAccess.file_exists(c["pack_path"])], [["tag-c"], true, true],
+		"an older updater's switch back: a limit of one keeps the spare, not the running build in its place")
+	b = _make_chosen("b")
+	choose.call("b", 4, b)
+	eq(_kept_tags(), ["tag-a"], "an older updater's switch back: left for another, the build is kept, and the limit holds")
+	launch.call()
+	eq([_bi.selected_tag, FileAccess.file_exists(a["pack_path"]), DirAccess.dir_exists_absolute(_build_dir("c"))], ["tag-b", true, false],
+		"an older updater's switch back: and the one past the limit goes")
+
 	# Limit 0: nothing is kept, as before #133.
 	_wipe_chosen()
 	_us.set_kept_builds_limit(0)
