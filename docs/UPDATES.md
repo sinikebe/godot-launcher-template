@@ -81,8 +81,9 @@ released. The sync lists the workflow as changed upstream; copy it across.
    downloaded) are checked again; a pack that no longer matches is discarded, not
    mounted. Hashing costs about 2 ms per MB on a desktop, so it is cheap next to
    starting the engine. State written before `sha256` was recorded has nothing to
-   compare and mounts as before. The files the app ships and the pack does not are
-   then hidden: see [Files a content update deletes](#files-a-content-update-deletes).
+   compare and mounts as before. The files the app ships and the pack does not stay in
+   sight, unless you turn that off: see [Files a content update
+   deletes](#files-a-content-update-deletes).
    A build a tester chose in the launcher's
    **Builds** dialog comes before all of this, and mounts instead: see
    [Choosing a build](#choosing-a-build).
@@ -399,23 +400,40 @@ if OS.has_feature("web"):
 ### Files a content update deletes
 
 A pack carries all of your game's files, and Godot mounts it over the app's own,
-which it cannot unmount. So that a file you deleted is gone from the installed app
-too, `BuildInfo` compares the pack's file table with what `res://` holds at each
-launch, and mounts a second, small pack that removes the app's own copy of every
-file the update does not ship: old hooks no longer run, and a removed level or
-translation is no longer listed in its folder. That pack is
-`user://content/mask.pck`, written afresh at each launch, and only when there is
-something to hide. All of it takes about 50 ms for 8,000 files on a desktop, at each
-launch with an update mounted.
+which it cannot unmount. So the installed app's copy of a file you deleted stays in
+sight until its next app build: a deleted `launcher_hooks.gd` goes on running, and a
+removed level or translation is still listed in its folder. To retire a script without
+more, ship one that does nothing.
+
+**To make deleted files disappear, set `hide_deleted_files = true`** in your launcher
+config. `BuildInfo` then compares the pack's file table with what `res://` holds, at
+each launch, and mounts a second, small pack that removes the app's own copy of every
+file the update does not ship. That pack is `user://content/mask.pck`, written afresh
+at each launch, and only when there is something to hide. All of it takes about 50 ms
+for 8,000 files on a desktop.
+
+- **You can turn it on in the update that deletes the file.** `BuildInfo` reads the
+  config with the pack mounted: the pack's own, or the app's when the pack has none.
+- **It needs an app built with launcher 2.26.0 or later.** Hiding is the installed
+  app's job, and an older one ignores the field. After syncing the launcher, ship a
+  `binary_version` bump.
+- **Try the update on an installed app before you publish it**, not only as a fresh
+  install. This is the one part of an update that a later update cannot repair: an
+  update that still uses a file it deleted runs on the app's copy with the field off,
+  and fails with it on.
+- **Not with packs that leave files out on purpose.** The pipeline here never makes
+  one, but a pipeline of your own may, for large assets the app already has. Those
+  files would be hidden too.
 
 The limits are those of [a chosen build](#following-and-pinning): on Android a
 hidden file can still be opened by its path, so ask
 `BuildInfo.active_build_has(path)`, and a folder whose every file was hidden is
 still listed, empty. What Godot loads before `BuildInfo` runs, such as a
 translation listed in Project Settings, is the app's own whatever the update holds.
+A build chosen in **Builds** hides the app's other files whatever the field says.
 
-The app's files stay in sight, with a warning in the log, and the update runs as it
-did before launcher 2.26.0, when:
+When in doubt, nothing is hidden. The app's files stay in sight, with a warning in the
+log, when:
 
 - the pack's file table cannot be read, because it is encrypted;
 - the pack has no `project.binary`, or lacks the script of a `class_name`, so it holds
@@ -425,25 +443,13 @@ did before launcher 2.26.0, when:
   `network/tls/certificate_bundle_override` file. You then moved it, which the app
   learns with its next app build, or removed it without a `binary_version` bump;
 - the second pack cannot be written, on a full disk for one;
-- the app did not start the last time. The first launch under each update is a trial:
-  `user://launcher_hidden_files.json` records it, and that the main scene and every
-  autoload loaded. When they did not, or the app was closed before that, the files stay
-  in sight until the next update, so that an app that cannot start finds its way back
-  by itself.
-
-Otherwise what the update deleted is gone, and an update that still uses such a file
-fails, as a fresh install of the same release does.
-
-**Packs that leave files out on purpose.** The pipeline here never makes one, but a
-pipeline of your own may, for large assets the app already has. Those files would be
-hidden too, so set `hide_deleted_files = false` in the launcher config the pack
-ships. `BuildInfo` reads the config with the pack mounted: the pack's own, or the
-app's when the pack has none. A build chosen in **Builds** hides them whatever the
-field says.
-
-**It needs a new app build.** Hiding is the installed app's job, so an app built
-before launcher 2.26.0 goes on seeing the files its updates delete. After syncing the
-launcher, ship a `binary_version` bump.
+- the app did not start the last time. The first launch under each update is a trial,
+  recorded in `user://launcher_hidden_files.json`. It passes once every autoload is in
+  the tree under its own name, and the main scene and the launcher's have all their
+  parts, scripts that compile included. When it does not pass, or the app is closed
+  before that, the files stay in sight until the next update. So most apps that a
+  hidden file keeps from starting are back at the second launch. What breaks later,
+  in a scene of the game's own for one, is not noticed.
 
 ### What a binary update cannot do on macOS
 

@@ -307,10 +307,9 @@ receives the pack sees it, whichever app build they have installed.
 - **To go back to the default screen, keep the file:** make
   `launcher_screen.tscn` an inherited scene of
   `addons/launcher/screen/default_screen.tscn` (Scene → New Inherited Scene) and
-  change nothing. Deleting it is enough only on app builds made with launcher
-  2.26.0 or later, where a [file a content update
-  deletes](UPDATES.md#files-a-content-update-deletes) is gone. Older ones go on
-  showing the copy they shipped.
+  change nothing. Delete it and installed apps go on showing the copy they shipped,
+  unless you turn `hide_deleted_files` on: see [Files a content update
+  deletes](UPDATES.md#files-a-content-update-deletes).
 - **A copied screen names three launcher files by path**:
   `addons/launcher/screen/default_dialog.tscn`, until you make it local;
   `addons/launcher/theme/launcher_theme.tres`; and, for an inherited screen,

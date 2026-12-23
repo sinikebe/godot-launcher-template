@@ -516,7 +516,8 @@ func _run_opening_hook() -> void:
 	if not ResourceLoader.exists(HOOKS_PATH):
 		return
 	# A build chosen in the launcher (#118, #119) that has no hooks file must not run the
-	# app's own copy, nor must a content update that deleted the file (#120). BuildInfo hides
+	# app's own copy, nor must a content update that deleted the file, in a game that turns
+	# LauncherConfig.hide_deleted_files on (#120). BuildInfo hides
 	# that copy, but on Android a path looked up directly still reaches it; BuildInfo knows
 	# which files the running build ships. By name: an older binary has no such method. One
 	# from before launcher 2.26.0 has, but answers for a chosen build only: after an update
