@@ -14,9 +14,10 @@ own (a game's title, its tagline) and placeholders overwritten at runtime, and n
 rule based on reading .tscn could separate those from real launcher text without a
 hand-maintained exception list that would quietly rot.
 
-One launcher-owned string is deliberately left out: BuildInfo.display_version()'s
-build stamp ("v%s · bin %d · content %d", "launcher %s"). It is diagnostic text
-meant to be pasted into a bug report, and is easier to read untranslated.
+One launcher-owned string is deliberately left out: the build stamp of
+BuildInfo.display_version() and UpdateService.display_version() ("v%s · bin %d ·
+content %d", "launcher %s"). It is diagnostic text meant to be pasted into a bug
+report, and is easier to read untranslated.
 
 Source is tokenised rather than scanned line by line, so a call split across
 lines is found, a tr() in a comment or inside another string is not mistaken for

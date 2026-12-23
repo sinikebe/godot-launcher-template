@@ -561,18 +561,30 @@ The corner of the launcher shows two lines. On top, the game:
 `v<version_name> · bin <binary_version> · content <content_version> · <commit>`
 ([the two version numbers](docs/UPDATES.md#the-two-version-numbers)). A
 [branch build](docs/UPDATES.md#trying-a-change-on-a-device-before-it-ships)
-starts it with `branch <name>`. Underneath, the launcher: its semver, from the
-template, and the template commit the game synced.
+starts it with `branch <name>`. Underneath, the launcher that is running: its
+semver, from the template, and the template commit the game synced.
 
 ```
 v0.2.0  ·  bin 2  ·  content 13  ·  6721df5d
 launcher 2.7.1  ·  b0f419d7
 ```
 
-Only `content` moves with a content update. The version name, the commit and
-the whole launcher line belong to the installed app build, so after a content
-update that brings a newer launcher, the second line still names the old one
-until the next app build.
+On the first line, only `content` moves with a content update: the version name
+and the commit stay the installed app build's. The second line follows the
+update, which brings a launcher of its own. When that is another version than
+the one the app was built with, the line ends with the app's:
+
+```
+v0.2.0  ·  bin 2  ·  content 14  ·  6721df5d
+launcher 2.25.0  ·  6a3796da  (app 2.7.1)
+```
+
+Both matter in a bug report. The updater, the screen and the dialogs run from
+the update; `BuildInfo`, which mounts it, and the config's script stay the
+app's until the next app build. A launcher older than 2.25.0 names only the
+app's there, whatever an update brought. `launcher unknown` means that the
+update's `launcher_version.gd` has a mistake in it, and `(app unknown)` that the app
+was built before launchers had a version.
 
 Inside the template and in a hand-vendored copy there is no synced commit, so
 the second line is only `launcher` and its version, such as `launcher 2.7.2`.
@@ -581,9 +593,9 @@ in a launcher bug report.
 
 The sync writes the hash into `addons/launcher/launcher_version.gd` from its
 record, `addons/launcher/.launcher-sync.json`, on every run. A synced game
-whose app build shows no hash on the second line was built without that
-stamp. Once the game's `ci/` includes this, the next sync run opens a pull
-request that adds it, even when there is nothing new to sync.
+that shows no hash on the second line runs a launcher built without that stamp.
+Once the game's `ci/` includes this, the next sync run opens a pull request
+that adds it, even when there is nothing new to sync.
 
 `VERSION` is hand-maintained, and `ci/check_launcher_version.sh` fails a pull
 request that changes `addons/launcher/` without moving it — label the pull
@@ -769,12 +781,16 @@ Things to watch:
   `check_completed`, `progress_changed`, `check_for_updates()`,
   `apply_pending_update()`, `retry_install()`, `is_busy()`, `cancel()`,
   `restart_app()`, `open_releases_page()`, `status_text()` and
-  `history_text()`, for a game that drives updates from its own screens.
+  `history_text()`, for a game that drives updates from its own screens, and
+  `display_version()`, the [version stamp](#version-stamp) as the launcher
+  shows it (launcher 2.25.0 or later).
 - **`BuildInfo`**, an autoload whose code stays at the installed app build's
   version, so it has only the members that build had: `version_name`,
   `binary_version`, `content_version` (the mounted content pack's),
-  `platform_key()`, `display_version()` and `config` (whose values come from
-  the content pack). Test a newer member by name before using it, as above.
+  `platform_key()`, `display_version()` (the stamp with the launcher the app was
+  built with, not the one a content update brought) and `config` (whose values
+  come from the content pack). Test a newer member by name before using it, as
+  above.
 
 A change that would stop a game's existing code compiling against any of
 these — removing or renaming one, or changing a method's arguments — moves the

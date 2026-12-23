@@ -832,8 +832,9 @@ func is_android() -> bool:
 	return OS.get_name() == "Android"
 
 
-## Human-readable stamp for the corner of the launcher: the game on the first
-## line, the launcher it is running on the second.
+## Human-readable stamp: the game on the first line, the launcher this app was built
+## with on the second. The corner of the launcher shows UpdateService.display_version(),
+## which names the launcher that is running there (#44).
 func display_version() -> String:
 	var text := "v%s  ·  bin %d  ·  content %d" % [version_name, binary_version, content_version]
 	if not commit.is_empty() and commit != "local":
@@ -861,9 +862,11 @@ func launcher_source() -> String:
 ## same sentinel display_version() suppresses one line above. Both tests are kept:
 ## a hand-edited copy can leave it empty.
 ##
-## This reports the launcher the BINARY shipped. After a content pack mounts, the
-## launcher code actually running is the pack's, which can be a different version.
-## Closing that is a bigger change than #34 asked for; it is filed separately.
+## This names the launcher the BINARY shipped, whatever is mounted: this script, the
+## config's and launcher_version.gd are loaded before the mount and stay the binary's.
+## Everything else runs from the content pack, and UpdateService.display_version() names
+## that launcher (#44). A content pack's UpdateService reads this one's version out of the
+## text returned here, so the text keeps its shape.
 func launcher_version() -> String:
 	var text := "launcher %s" % LauncherVersion.VERSION
 	if not LauncherVersion.COMMIT.is_empty() and LauncherVersion.COMMIT != "local":

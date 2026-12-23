@@ -343,7 +343,7 @@ func _ready() -> void:
 	_overlay_wanted_width = _overlay_width
 	_inspector = UpdateService.inspect_build
 	_stream_checker = UpdateService.check_for_updates
-	_version_label.text = BuildInfo.display_version()
+	_version_label.text = UpdateService.display_version()
 
 	# A part pressed while a dialog is open, or on the way into the game, does nothing:
 	# a screen's own %Dialog need not cover the screen, arrow keys can leave one
@@ -1198,7 +1198,7 @@ func _refresh_update_ui() -> void:
 func _fill_update_parts() -> void:
 	_status_label.text = UpdateService.status_text()
 	# Pinning or following the running build changes how it is described.
-	_version_label.text = BuildInfo.display_version()
+	_version_label.text = UpdateService.display_version()
 
 	_progress.visible = UpdateService.state == UpdateService.State.DOWNLOADING
 
