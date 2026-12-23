@@ -16,6 +16,9 @@ Everything follows from splitting "what changed" into two questions.
 - adding a native/GDExtension plugin
 - changing the app icon, package name, or anything in `export_presets.cfg`
 - changing project settings (a pack cannot re-apply `project.godot`)
+- syncing a launcher whose `build_info.gd` or `launcher_config.gd` changed, once
+  you want players to have the new ones
+  ([below](#launcher-files-that-need-a-new-app-build))
 
 **Leave it alone** for everything else — scenes, scripts, shaders, art, audio,
 balance. Those ship as a content pack: your game's resources without the engine,
@@ -25,6 +28,44 @@ resources each time, not only what changed, so it grows with your art and audio.
 
 `content_version` is the commit count on `main` (`git rev-list --count HEAD`).
 It is monotonic, moves on every merge, and needs no bookkeeping.
+
+### Launcher files that need a new app build
+
+`addons/launcher/build_info.gd` mounts the content update, so it is running
+before there is one, and always as it was built into the app. The same goes for
+`launcher_config.gd`, which it uses. A content update carries newer copies of
+both, and the app never runs them. The rest of the launcher does update that
+way, and works with the older two; a setting new in `launcher_config.gd` does
+nothing in an app from before it.
+
+So after a sync that changes either, a content release leaves players with the
+old ones, for as long as `binary_version` stays the same. Raising it by one
+offers the next release to every player as a whole new app, which is a much
+larger download, so nothing here does it for you. You are told instead:
+
+- **The sync's pull request** says so when the two files are not those of the
+  oldest app a player can have without being offered a new one: the oldest
+  release whose `binary_version` is not below your current one. The sync's run
+  summary says it too.
+- **Every release** says it in its run summary and as a warning, until the
+  number goes up. The release itself is not affected.
+
+Raise the number in the pull request that brings the files, or after it is merged,
+not before: everyone would download an app without them, and need another. A sync
+that finds the template has moved replaces its branch, an edit of yours included,
+so make that edit last.
+
+Changes to comments alone do not count, and a game that has not released yet is
+told nothing. With `RELEASE_REPO`, releases made in this repository before you set
+it count too; if no player has one of those, delete their `v<name>+<n>` tags here.
+Several changes can wait for one app build: a fix in the launcher
+you need players to have is a reason to raise the number now, and an engine
+upgrade you have planned is a reason to wait for that.
+
+A `sync-launcher.yml` from before this keeps its pull request as it was, and
+puts the message in the sync's run summary. It checks out no history, so the
+message is about that sync's own changes only, and comes whether or not you have
+released. The sync lists the workflow as changed upstream; copy it across.
 
 ## What happens at launch
 

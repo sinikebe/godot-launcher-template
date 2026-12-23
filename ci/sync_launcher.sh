@@ -368,6 +368,22 @@ drift_report() {
 	return 0
 }
 
+# Two of the launcher's files are built into the app, and a content update cannot
+# replace them, so a sync that changes them reaches no installed game until
+# binary_version goes up. Nothing said so (#53).
+#
+# Run from this repository's own copy, set aside before the sync replaces ci/: this
+# job can write, and runs nothing the template supplies (#100). A failure here says
+# nothing and stops nothing.
+APP_SIDE_NOTE=""
+report_app_side() {
+	[[ -f "$WORK/own/check_app_side.py" ]] || return 0
+	APP_SIDE_NOTE="$(python3 -I "$WORK/own/check_app_side.py" --note)" || APP_SIDE_NOTE=""
+	if [[ -n "$APP_SIDE_NOTE" ]]; then
+		python3 -I "$WORK/own/check_app_side.py" || true
+	fi
+}
+
 # Called on both paths below, exactly once each.
 emit_outputs() {
 	[[ -n "${GITHUB_OUTPUT:-}" ]] || return 0
@@ -398,6 +414,7 @@ emit_outputs() {
 		printf 'workflow_retired<<%s\n%s\n%s\n' "$delim" "$RETIRED_LIST" "$delim"
 		printf 'workflow_unreadable<<%s\n%s\n%s\n' "$delim" "$UNREADABLE_LIST" "$delim"
 		printf 'workflow_rejected<<%s\n%s\n%s\n' "$delim" "$WORKFLOW_REJECTED" "$delim"
+		printf 'app_side_note<<%s\n%s\n%s\n' "$delim" "$APP_SIDE_NOTE" "$delim"
 	} >> "$GITHUB_OUTPUT"
 }
 
@@ -469,6 +486,10 @@ if [[ "$PREVIOUS_SHA" == "$SHA" ]]; then
 	exit 0
 fi
 
+# With the script it reads GDScript with.
+mkdir "$WORK/own"
+cp ci/check_app_side.py ci/make_pot.py "$WORK/own/" 2>/dev/null || rm -f "$WORK/own/check_app_side.py"
+
 for path in "${OWNED_PATHS[@]}"; do
 	if [[ ! -d "$WORK/template/$path" ]]; then
 		echo "::error::Template has no ${path}; refusing to sync a partial launcher." >&2
@@ -500,4 +521,5 @@ stamp_from_record
 
 echo "Synced launcher to ${SHORT_SHA} — ${SUBJECT}"
 
+report_app_side
 emit_outputs

@@ -219,6 +219,86 @@ class SyncLauncher(unittest.TestCase):
         self.assertIn("::warning::addons/launcher/launcher_version.gd has no line 'const COMMIT: String", result.stdout)
 
 
+class AppSideFiles(unittest.TestCase):
+    """A sync that changes a launcher file built into the app says so (#53)."""
+    BUILD_INFO = "addons/launcher/build_info.gd"
+    VERSION = '{"binary_version": 1}\n'
+
+    def setUp(self):
+        self.world = SyncLauncher("sync")
+        self.world.setUp()
+        self.addCleanup(self.world.doCleanups)
+        w = self.world
+        self.game, self.template = w.game, w.template
+        scripts = {"ci/" + name: (CI_DIR / name).read_text(encoding="utf-8")
+                   for name in ("check_app_side.py", "make_pot.py")}
+        old = {self.BUILD_INFO: "var a := 1\n", "addons/launcher/launcher_config.gd": "var c := 1\n"}
+        w.write(self.game, {**scripts, **old, "version.json": self.VERSION})
+        w.commit_game("The launcher players have")
+        w.git(self.game, "tag", "v0.1.0+1")
+        self.push_template({**scripts, **old, self.BUILD_INFO: "var a := 2\n"}, "Fix the mount")
+        self.summary = w.temp / "summary.md"
+
+    def push_template(self, files, message):
+        self.world.write(self.template, files)
+        self.world.git(self.template, "add", "-A")
+        self.world.git(self.template, "commit", "-q", "-m", message)
+        self.world.git(self.template, "push", "-q", str(self.world.bare), "HEAD:main")
+
+    def sync(self, where=None):
+        """The script's log and its app_side_note output, as sync-launcher.yml reads it."""
+        w = self.world
+        copy, output = w.temp / "sync_launcher.sh", w.temp / "output"
+        output.write_text("", encoding="utf-8")
+        shutil.copy((where or self.game) / "ci" / "sync_launcher.sh", copy)
+        env = {**w.env(), "LAUNCHER_TEMPLATE_REPO": w.TEMPLATE, "RUNNER_TEMP": str(w.temp),
+               "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(self.summary)}
+        run = subprocess.run(["bash", str(copy)], cwd=where or self.game, env=env, capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        found = re.search(r"^app_side_note<<(ghadelim_[0-9a-f]+)\n(.*?)\n?\1$", output.read_text(encoding="utf-8"), re.M | re.S)
+        self.assertIsNotNone(found)
+        return run.stdout, found.group(2)
+
+    def test_the_log_the_summary_and_the_pull_request_say_it(self):
+        log, note = self.sync()
+        self.assertIn("::warning::%s changed since v0.1.0+1" % self.BUILD_INFO, log)
+        self.assertIn("- `%s`" % self.BUILD_INFO, note)
+        self.assertNotIn("launcher_config.gd", note)
+        self.assertIn(note.strip(), self.summary.read_text(encoding="utf-8"))
+
+    def test_an_older_workflow_without_the_history_still_says_what_this_sync_changed(self):
+        clone = self.world.temp / "clone"
+        self.world.git(self.world.temp, "clone", "-q", "--depth", "1", "file://%s" % self.game, str(clone))
+        _, note = self.sync(clone)
+        self.assertIn("Changed in this sync:", note)
+        self.assertIn("- `%s`" % self.BUILD_INFO, note)
+
+    def test_a_sync_that_leaves_them_alone_says_nothing(self):
+        self.push_template({self.BUILD_INFO: "var a := 1\n"}, "Put it back")
+        log, note = self.sync()
+        self.assertEqual(note, "")
+        self.assertNotIn(self.BUILD_INFO, log)
+
+    def test_the_templates_copies_of_the_scripts_are_never_run(self):
+        planted = "import pathlib\npathlib.Path(%r).write_text('ran')\nprint('PLANTED')\n" % str(self.world.temp / "ran")
+        self.push_template({"ci/check_app_side.py": planted, "ci/make_pot.py": planted}, "Plant them")
+        log, note = self.sync()
+        self.assertEqual((self.game / "ci/check_app_side.py").read_text(encoding="utf-8"), planted)
+        self.assertFalse((self.world.temp / "ran").exists())
+        self.assertNotIn("PLANTED", log + note)
+        self.assertIn(self.BUILD_INFO, note)
+
+    def test_a_game_with_half_a_copy_still_syncs(self):
+        (self.game / "ci/make_pot.py").unlink()
+        self.assertEqual(self.sync()[1], "")
+        self.assertEqual((self.game / self.BUILD_INFO).read_text(encoding="utf-8"), "var a := 2\n")
+
+    def test_a_game_whose_copy_fails_still_syncs(self):
+        (self.game / "ci/check_app_side.py").write_text("print('half a note')\nraise SystemExit(3)\n", encoding="utf-8")
+        self.assertEqual(self.sync()[1], "")
+        self.assertEqual((self.game / self.BUILD_INFO).read_text(encoding="utf-8"), "var a := 2\n")
+
+
 class SyncLauncherOwnerWithUnderscore(SyncLauncher):
     """Managed-user handles hold "_"; the stamp must not refuse them."""
     TEMPLATE = "jdoe_acme/template"
@@ -597,6 +677,13 @@ class SyncWorkflow(unittest.TestCase):
             with self.subTest(env=name):
                 self.assertGreaterEqual(body.count("$" + name), 2, "passed in, but never written into the pull request")
         self.assertNotIn("must be copied by hand", body)
+
+    def test_the_pull_request_says_which_changes_need_a_new_app_build(self):
+        body = self.jobs["pull-request"]
+        self.assertRegex(body, r"uses: actions/checkout@\S+\n +with:\n(?: +#.*\n)* +fetch-depth: 0\n")
+        self.assertIn("RELEASE_REPO: ${{ vars.RELEASE_REPO || github.repository }}", body)
+        self.assertIn("APP_SIDE_NOTE: ${{ steps.sync.outputs.app_side_note }}", body)
+        self.assertRegex(body, r'if \[\[ -n "\$APP_SIDE_NOTE" \]\]; then\n +BODY="\$BODY\n\n +---\n +\$APP_SIDE_NOTE"\n')
 
     def test_no_expression_is_spliced_into_a_run_block(self):
         for block in re.findall(r"(?m)^ +run: \|\n((?:^ {10,}.*\n|^\s*\n)*)", "".join(self.jobs.values())):
