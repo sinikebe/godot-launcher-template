@@ -41,9 +41,9 @@ own with a scheduled job.
   with no engine inside, so it is far smaller than the app (the demo's is about
   80 KB, against a 50 MB APK), and it applies on restart. Only genuine binary
   changes — engine version, permissions, plugins, the icon, any `project.godot`
-  setting — need a new APK or `.exe`. You mark those by bumping `binary_version`
-  in `version.json`; forget, and players download a content pack that cannot
-  deliver the change. See [the two version
+  setting, and two of the launcher's own files — need a new APK or `.exe`. You
+  mark those by bumping `binary_version` in `version.json`; forget, and players
+  download a content pack that cannot deliver the change. See [the two version
   numbers](docs/UPDATES.md#the-two-version-numbers).
 - **Patch notes**, generated from your commit subjects, shown before the download
   and readable at any time, including offline.
@@ -866,6 +866,13 @@ it yourself. A sync run updates the pull request only when the template has
 moved, and its checks then wait for approval again.
 
 The synced revision is recorded in `addons/launcher/.launcher-sync.json`.
+
+Two of the launcher's files, `build_info.gd` and `launcher_config.gd`, are built
+into the app, so a sync that changes them reaches players only with a new app
+build. The sync's pull request says when it does, and so does every release until
+you raise `binary_version`; when to ask players for that download is yours to
+decide. See [Launcher files that need a new app
+build](docs/UPDATES.md#launcher-files-that-need-a-new-app-build).
 
 A token scoped to `contents` is not allowed to write `.github/workflows/`, so the
 starter workflows are **not** synced. When one changes upstream, or the template

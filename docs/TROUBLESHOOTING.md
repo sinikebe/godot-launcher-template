@@ -726,6 +726,18 @@ cp /tmp/lt/.github/workflows/ci.yml .github/workflows/                          
 If the run also warns that upstream workflow filenames "are not plain names",
 copy nothing: the template repository may have been tampered with.
 
+### The sync or a release says launcher files need a new app build
+
+`addons/launcher/build_info.gd` or `launcher_config.gd` has changed since the app
+your players have was built, and a content update cannot replace either. Nothing
+is broken: the rest of the launcher works with the older ones.
+
+**Fix:** raise `binary_version` by one in `version.json` when you want players to
+have them, in the sync's pull request or after it is merged, not before. That
+release is then offered to everyone as a whole new app. Until
+you do, every release says this again. See [Launcher files that need a new app
+build](UPDATES.md#launcher-files-that-need-a-new-app-build).
+
 ### My change to the launcher disappeared
 
 `addons/launcher/` and `ci/` are replaced wholesale on every sync, so edits
