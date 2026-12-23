@@ -41,9 +41,9 @@ own with a scheduled job.
   with no engine inside, so it is far smaller than the app (the demo's is about
   80 KB, against a 50 MB APK), and it applies on restart. Only genuine binary
   changes — engine version, permissions, plugins, the icon, any `project.godot`
-  setting — need a new APK or `.exe`. You mark those by bumping `binary_version`
-  in `version.json`; forget, and players download a content pack that cannot
-  deliver the change. See [the two version
+  setting, and two of the launcher's own files — need a new APK or `.exe`. You
+  mark those by bumping `binary_version` in `version.json`; forget, and players
+  download a content pack that cannot deliver the change. See [the two version
   numbers](docs/UPDATES.md#the-two-version-numbers).
 - **Patch notes**, generated from your commit subjects, shown before the download
   and readable at any time, including offline.
@@ -246,9 +246,9 @@ same way through `ci.yml` and publish nothing, so open one: a push straight to
   `-` only, starts with a letter or digit, and has no `..`.
 - **Patch notes** are your commit subjects since the last release, minus merge
   commits and subjects starting, in any case, `chore`, `ci:`, `bump `, `wip`,
-  `merge ` or `revert ` (so *Wipe old saves* is dropped too), at most 20 lines.
-  Write subjects on `main` for players; see [Patch
-  notes](docs/UPDATES.md#patch-notes).
+  `merge ` or `revert ` (so *Wipe old saves* is dropped too). The game shows at
+  most 20 lines of them, and the GitHub release page can list the rest. Write
+  subjects on `main` for players; see [Patch notes](docs/UPDATES.md#patch-notes).
 - **Branches.** Releases come from pushes to the branches listed at the top of
   `.github/workflows/release.yml`. A push to any branch there other than the
   default one (`dev`, as shipped) publishes a separate [prerelease
@@ -271,6 +271,7 @@ workflow.
 | `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` | secrets | Your signing key ([set up](docs/GETTING-STARTED.md#android-set-up-signing-before-you-share-it)). Unset, CI uses a cached debug key |
 | `RELEASE_REPO` | variable | Publish to this public `owner/name` instead ([how](docs/UPDATES.md#publishing-from-a-private-repository)) |
 | `RELEASE_TOKEN` | secret | A fine-grained token that can write to `RELEASE_REPO` |
+| `FULL_RELEASE_NOTES` | variable | `on` or `off`: whether the release page lists the changes past the 20 lines the game shows. Unset, on, and off with `RELEASE_REPO` ([patch notes](docs/UPDATES.md#patch-notes)) |
 | `CI_RUNNER`, `RELEASE_RUNNER` | variables | Runner label for pull-request checks and for releases; private repositories only ([own machine](docs/UPDATES.md#running-the-workflows-on-your-own-machine)) |
 | `LAUNCHER_TEMPLATE_REF` | variable | The template tag or branch the launcher sync follows; unset, `main` ([what a sync trusts](#what-a-sync-trusts)) |
 
@@ -581,7 +582,7 @@ Both matter in a bug report. The updater, the screen and the dialogs run from
 the update; `BuildInfo`, which mounts it, and the config's script stay the
 app's until the next app build. A launcher older than 2.25.0 names only the
 app's there, whatever an update brought. `launcher unknown` means that the
-update's `launcher_version.gd` does not compile, and `(app unknown)` that the app
+update's `launcher_version.gd` has a mistake in it, and `(app unknown)` that the app
 was built before launchers had a version.
 
 Inside the template and in a hand-vendored copy there is no synced commit, so
@@ -882,6 +883,13 @@ it yourself. A sync run updates the pull request only when the template has
 moved, and its checks then wait for approval again.
 
 The synced revision is recorded in `addons/launcher/.launcher-sync.json`.
+
+Two of the launcher's files, `build_info.gd` and `launcher_config.gd`, are built
+into the app, so a sync that changes them reaches players only with a new app
+build. The sync's pull request says when it does, and so does every release until
+you raise `binary_version`; when to ask players for that download is yours to
+decide. See [Launcher files that need a new app
+build](docs/UPDATES.md#launcher-files-that-need-a-new-app-build).
 
 A token scoped to `contents` is not allowed to write `.github/workflows/`, so the
 starter workflows are **not** synced. When one changes upstream, or the template

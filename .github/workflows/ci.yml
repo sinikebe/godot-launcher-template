@@ -41,6 +41,9 @@ env:
   # with the previous release's (#140), for a game whose libraries are rebuilt and
   # differ on every release. A repository variable, so no synced file is edited.
   APP_BUILD_FILES_CHECK: ${{ vars.APP_BUILD_FILES_CHECK }}
+  # Whether the release page lists the changes past the 20 lines the game shows
+  # (#113): "on" or "off". Unset is on, and off with a separate RELEASE_REPO.
+  FULL_RELEASE_NOTES: ${{ vars.FULL_RELEASE_NOTES }}
 
 jobs:
   build:

@@ -434,7 +434,8 @@ Fix that, and push. A `push_error()` of your own in an autoload or in
 same lines are left out: warnings, and what Godot reports leaving behind as it
 exits. It runs with no window or display, so see the list above for code that
 needs one. A boot that never ends is stopped after two minutes (`BOOT_TIMEOUT`,
-in seconds, under `env:` on the step, changes the limit).
+in seconds, under `env:` on the step, changes the limit). The GDScript tests start the
+launcher too, and read the same variable on theirs.
 
 An error that only the CI machine has can be left out with `BOOT_IGNORE`, an
 extended regular expression set under `env:` on the step: an error line it
@@ -620,7 +621,8 @@ published as `<Game>.x86_64`, and launchers on x86_64 machines would install it.
 
 Expected on your first release: the *Collect patch notes* step found neither a
 latest release whose manifest names a commit in this history nor a
-`v<name>+<n>` tag, so the notes describe the whole history, capped at 20 lines.
+`v<name>+<n>` tag, so the notes describe the whole history, capped at 20 lines in
+the game.
 On a later release the line above it says why: `No previous manifest to carry
 forward.` (the latest release's `manifest.json` could not be downloaded) or
 `…which is not in this history` (the history was rewritten, as by a
@@ -631,9 +633,11 @@ case; with it, tags are created in the releases repository, so nothing does.
 
 Merge commits are dropped, and so are subjects starting, in any case, with
 `chore`, `ci:`, `bump `, `wip`, `merge ` or `revert ` — so *Wipe old saves* and
-*Merge the two inventory screens* go too. A release also lists at most 20 lines:
-past that, the oldest are folded into "…and N more changes." Write commit
-subjects on `main` as if a player will read them — one will.
+*Merge the two inventory screens* go too. The game also lists at most 20 lines of a
+release: past that, the oldest are folded into "…and N more changes.", which
+opens to list them on the GitHub release page if [`FULL_RELEASE_NOTES`
+allows it](UPDATES.md#patch-notes); by default it does, except with `RELEASE_REPO`.
+Write commit subjects on `main` as if a player will read them — one will.
 
 ---
 
@@ -724,6 +728,18 @@ cp /tmp/lt/.github/workflows/ci.yml .github/workflows/                          
 
 If the run also warns that upstream workflow filenames "are not plain names",
 copy nothing: the template repository may have been tampered with.
+
+### The sync or a release says launcher files need a new app build
+
+`addons/launcher/build_info.gd` or `launcher_config.gd` has changed since the app
+your players have was built, and a content update cannot replace either. Nothing
+is broken: the rest of the launcher works with the older ones.
+
+**Fix:** raise `binary_version` by one in `version.json` when you want players to
+have them, in the sync's pull request or after it is merged, not before. That
+release is then offered to everyone as a whole new app. Until
+you do, every release says this again. See [Launcher files that need a new app
+build](UPDATES.md#launcher-files-that-need-a-new-app-build).
 
 ### My change to the launcher disappeared
 
