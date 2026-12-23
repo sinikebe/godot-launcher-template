@@ -206,13 +206,31 @@ newest `v<name>+<n>` tag, and with neither, at the first commit.
 Running the release again on the commit the latest release was built from — a
 re-run — repeats that release's notes rather than finding nothing. If the
 recorded commit is no longer in the history, after a force-push, the notes fall
-back to the tags. With `RELEASE_REPO` the tags are created in the releases
-repository, so the only tags here are from before a move to it, if any.
+back to the tags, never to one on the commit being built. With `RELEASE_REPO` the
+tags are created in the releases repository, so the only tags here are from before
+a move to it, if any.
 
-A release's notes are at most 20 lines. Past that, the 19 newest are kept and the
-last line says how many were left out, as in `…and 6 more changes.` That one list
-is what the manifest carries, what the build has baked in and what the GitHub
-release body shows, so the game and the release page always agree.
+The game shows at most 20 lines of a release's notes. Past that, the 19 newest are
+kept and the last line says how many were left out, as in `…and 6 more changes.`
+That list is what the manifest carries, which every launch downloads, and what the
+build has baked in. The GitHub release page shows the same 20 lines, and there the
+last one opens to list the changes it counts.
+
+The repository variable `FULL_RELEASE_NOTES` (*Settings → Secrets and variables →
+Actions → Variables*) decides that last part. `off` leaves the release page with the
+20 lines alone. A game that publishes to a [separate public
+repository](#publishing-from-a-private-repository) has to ask for it with `on`: its
+code may be private, and the page would publish more of its commit subjects. The
+variable needs this version of `release.yml`; without it the page goes by where the
+game publishes.
+
+GitHub refuses a release page over 125,000 characters, so past 100 KB the list stops,
+ending in a count of its own. That takes a first release on top of a long history, or
+well over a thousand commits since the last one. With `RELEASE_REPO`, two pages show
+the 20 lines alone even with `on`: that of a release with no earlier one in its
+history to start from, since its list could be every commit there has been, as for a
+first release or after you rewrite the history, and that of a release run again when
+the one before it has no tag here.
 
 **Write commit subjects on `main` as if a player will read them, because one
 will.** Squash-merging a PR with a tidy subject is the easiest way to get this
@@ -268,8 +286,13 @@ yet" is worse than no button, and a release of nothing but chore commits ships
 an entry with an empty `changes` list. It works with no network, from two
 sources:
 
-- the changelog from the last successful check, cached at
-  `user://changelog.json`;
+- the changelog of each successful check, cached at `user://changelog.json`. It
+  continues what is cached already: a release that could not read the previous
+  manifest publishes a changelog of its own notes only, and players keep the
+  older ones they had, up to 20 releases with notes. So to take a note back,
+  publish other text for that release: an empty list, or a changelog that no longer
+  reaches back to it, reads as notes that got lost. A branch build lists none of its
+  earlier builds, whose notes its own already hold;
 - the running build's *own* notes, baked into `build_version.gd` at
   build time, so a fresh install can describe itself before it has ever reached
   the network.
@@ -609,7 +632,8 @@ a token given the wrong repository fails at the publish step. Pull-request
 checks read `RELEASE_REPO` too, and need no token for a public repository.
 
 What becomes public is what a release carries: the version numbers; the patch
-notes, which are the commit subjects of the branch the release ran on; the
+notes, which are the commit subjects of the branch the release ran on, at most
+20 lines a release unless you set [`FULL_RELEASE_NOTES`](#patch-notes) to `on`; the
 subject of the commit each release was built from, shown in the release notes
 even when it is a `chore` or `wip` one the patch notes leave out; that branch's
 name for a branch build; and the short commit hash each build came from. The

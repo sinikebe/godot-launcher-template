@@ -621,7 +621,8 @@ published as `<Game>.x86_64`, and launchers on x86_64 machines would install it.
 
 Expected on your first release: the *Collect patch notes* step found neither a
 latest release whose manifest names a commit in this history nor a
-`v<name>+<n>` tag, so the notes describe the whole history, capped at 20 lines.
+`v<name>+<n>` tag, so the notes describe the whole history, capped at 20 lines in
+the game.
 On a later release the line above it says why: `No previous manifest to carry
 forward.` (the latest release's `manifest.json` could not be downloaded) or
 `…which is not in this history` (the history was rewritten, as by a
@@ -632,9 +633,11 @@ case; with it, tags are created in the releases repository, so nothing does.
 
 Merge commits are dropped, and so are subjects starting, in any case, with
 `chore`, `ci:`, `bump `, `wip`, `merge ` or `revert ` — so *Wipe old saves* and
-*Merge the two inventory screens* go too. A release also lists at most 20 lines:
-past that, the oldest are folded into "…and N more changes." Write commit
-subjects on `main` as if a player will read them — one will.
+*Merge the two inventory screens* go too. The game also lists at most 20 lines of a
+release: past that, the oldest are folded into "…and N more changes.", which
+opens to list them on the GitHub release page if [`FULL_RELEASE_NOTES`
+allows it](UPDATES.md#patch-notes); by default it does, except with `RELEASE_REPO`.
+Write commit subjects on `main` as if a player will read them — one will.
 
 ---
 

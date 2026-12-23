@@ -210,6 +210,17 @@ class CollectChanges(Sandbox):
         self.assertIn("Previous release: v0.1.0+10", result.stdout)
         self.assertEqual(self.changes(), ["c"])
 
+    def test_a_rerun_that_cannot_read_the_latest_manifest_still_has_its_notes(self):
+        # Its own tag, on the commit being built, is not the previous release (#51).
+        self.commit("old")
+        self.git("tag", "v0.1.0+1")
+        self.commit("new")
+        self.git("tag", "v0.1.0+2")
+        result = self.run_script("collect_changes.sh", GH_TOKEN="x", FAKE_GH_MODE="fail")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Previous release: v0.1.0+1", result.stdout)
+        self.assertEqual(self.changes(), ["new"])
+
     def test_tags_that_are_not_release_tags_are_ignored(self):
         self.commit("a")
         self.git("tag", "v0.1.0+3")
@@ -246,9 +257,10 @@ class CollectChanges(Sandbox):
         self.run_script("collect_changes.sh")
         self.assertEqual(sorted(self.changes()), ["base", "from the side", "on main"])
 
-    def test_nothing_new_since_the_tag_is_an_empty_list(self):
+    def test_nothing_for_players_since_the_tag_is_an_empty_list(self):
         self.commit("a")
         self.git("tag", "v0.1.0+1")
+        self.commit("chore: tidy")
         result = self.run_script("collect_changes.sh")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.changes(), [])
@@ -437,6 +449,116 @@ class CollectChanges(Sandbox):
         self.assertEqual(changes[0], "change 21")
         self.assertEqual(changes[18], "change 03")
         self.assertEqual(changes[19], "…and 3 more changes.")
+
+    # -- the lines past the cap, for the release page (#113) ------------------
+    def full(self):
+        return self.full_file()["changes"]
+
+    def full_file(self):
+        return json.loads(self.read("build/notes/changes_full.json"))
+
+    def commit_many(self, count):
+        """Newest first, the subjects of `count` commits just made."""
+        for n in range(count):
+            self.commit("change %02d" % n)
+        return ["change %02d" % n for n in reversed(range(count))]
+
+    def test_every_line_is_kept_beside_the_capped_list(self):
+        self.commit("old")
+        self.git("tag", "v0.1.0+1")
+        subjects = self.commit_many(24)
+        self.commit("chore: tidy")
+        self.run_script("collect_changes.sh")
+        self.assertEqual(self.full(), subjects)
+        self.assertEqual(self.changes(), subjects[:19] + ["…and 5 more changes."])
+
+    def test_under_the_cap_both_lists_are_the_same(self):
+        self.commit_many(3)
+        notes = self.root / "build" / "notes"
+        notes.mkdir(parents=True)
+        (notes / "changes_full.json").write_text('["left by an earlier run"]', encoding="utf-8")
+        self.run_script("collect_changes.sh")
+        self.assertEqual(self.full(), self.changes())
+        self.assertEqual(len(self.full()), 3)
+
+    def test_a_rerun_has_the_lines_its_manifest_only_counts(self):
+        self.commit("old")
+        self.git("tag", "v0.1.0+1")
+        subjects = self.commit_many(24)
+        self.git("tag", "v0.1.0+25")
+        capped = subjects[:19] + ["…and 5 more changes."]
+        head = self.git("rev-parse", "--short=8", "HEAD")
+        result = self.run_script("collect_changes.sh", GH_TOKEN="x", FAKE_GH_MODE="ok",
+                                 FAKE_GH_MANIFEST=self.manifest(head, capped))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.changes(), self.full()), (capped, subjects))
+        # Not when the commits found are not the ones it described: another start, here.
+        self.git("tag", "-d", "v0.1.0+1")
+        self.run_script("collect_changes.sh", GH_TOKEN="x", FAKE_GH_MODE="ok",
+                        FAKE_GH_MANIFEST=self.manifest(head, capped))
+        self.assertEqual((self.changes(), self.full()), (capped, capped))
+
+    def test_the_full_list_says_whether_it_starts_at_the_first_commit(self):
+        # publish_release.sh never puts that one on a separate, public releases repository:
+        # the code may be private, and with no tag here one failed download gets there.
+        subjects = self.commit_many(24)
+        separate = {"GITHUB_REPOSITORY": "me/game", "RELEASE_REPO": "me/game-releases"}
+        self.run_script("collect_changes.sh", GH_TOKEN="x", FAKE_GH_MODE="fail", **separate)
+        self.assertEqual(self.full_file(), {"changes": subjects, "whole_history": True})
+        # Nor when that first release is run again.
+        capped = subjects[:19] + ["…and 5 more changes."]
+        self.run_script("collect_changes.sh", GH_TOKEN="x", FAKE_GH_MODE="ok", FAKE_GH_LATEST="found",
+                        FAKE_GH_MANIFEST=self.manifest(self.git("rev-parse", "HEAD"), capped), **separate)
+        self.assertEqual(self.full_file(), {"changes": subjects, "whole_history": True})
+        # The next one lists its own commits, whose start is known.
+        start = self.git("rev-parse", "HEAD")
+        since = self.commit_many(21)
+        self.run_script("collect_changes.sh", GH_TOKEN="x", FAKE_GH_MODE="ok", FAKE_GH_LATEST="found",
+                        FAKE_GH_MANIFEST=self.manifest(start, capped), **separate)
+        self.assertEqual(self.full_file(), {"changes": since, "whole_history": False})
+        self.git("tag", "v0.1.0+24", start)
+        self.run_script("collect_changes.sh")
+        self.assertEqual(self.full_file(), {"changes": since, "whole_history": False})
+        # Nor is a start that a rewrite of the history left out of it, all or a part of it.
+        for name, first in (("all", ["--orphan", "all"]), ("part", ["-b", "part", start + "~1"])):
+            with self.subTest(name):
+                self.git("checkout", "-q", "-f", *first)
+                self.commit("Rewritten")
+                self.run_script("collect_changes.sh")
+                self.assertEqual(self.full_file(), {"changes": ["Rewritten"], "whole_history": True})
+                self.run_script("collect_changes.sh", GH_TOKEN="x", FAKE_GH_MODE="ok", FAKE_GH_LATEST="found",
+                                FAKE_GH_MANIFEST=self.manifest(start, capped), **separate)
+                self.assertEqual(self.full_file(), {"changes": ["Rewritten"], "whole_history": True})
+
+    def test_a_history_with_a_part_missing_does_not_stop_the_release(self):
+        self.commit("old")
+        old = self.git("rev-parse", "HEAD")
+        self.commit("released")
+        self.git("tag", "v0.1.0+2")
+        self.git("checkout", "-q", "--orphan", "rewritten")
+        self.commit("new")
+        (self.root / ".git" / "objects" / old[:2] / old[2:]).unlink()
+        done = self.run_script("collect_changes.sh")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIs(self.full_file()["whole_history"], True)
+
+    def test_a_rerun_caps_a_manifest_that_lists_more(self):
+        self.commit("the one")
+        mine = ["line %d" % n for n in range(25)]
+        self.run_script("collect_changes.sh", GH_TOKEN="x", FAKE_GH_MODE="ok",
+                        FAKE_GH_MANIFEST=self.manifest(self.git("rev-parse", "HEAD"), mine))
+        self.assertEqual(self.changes(), mine[:19] + ["…and 6 more changes."])
+
+    def test_a_subject_that_is_not_utf8_does_not_stop_the_release(self):
+        self.commit("fine")
+        subprocess.run(["git", "-c", "i18n.commitEncoding=latin1", "commit", "-q", "--allow-empty", "-F", "-"], cwd=self.root,
+                       env=self.env(), input="Corrigé".encode("latin-1"), check=True)
+        # Declared, git turns it into UTF-8 itself; an unknown name leaves the bytes as they are.
+        subprocess.run(["git", "-c", "i18n.commitEncoding=nonsense", "commit", "-q", "--allow-empty", "-F", "-"], cwd=self.root,
+                       env=self.env(), input="Corrigé".encode("latin-1"), check=True)
+        result = self.run_script("collect_changes.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.changes(), ["Corrig\ufffd", "Corrigé", "fine"])
 
     def test_the_cap_fits_the_manifest_so_the_count_is_never_cut_off(self):
         import importlib.util
