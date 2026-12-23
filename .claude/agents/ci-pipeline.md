@@ -32,10 +32,6 @@ convention:
    polls, and stops a release whose desktop files changed without a
    `binary_version` bump.
 7. `ci/publish_release.sh` — creates or refreshes the GitHub release.
-   Then `ci/check_app_side.py` warns, without failing, when `build_info.gd` or
-   `launcher_config.gd` changed since the oldest release with the current
-   `binary_version` (#53). `ci/sync_launcher.sh` runs it too, from the game's own
-   copy set aside before the sync, never the template's incoming one.
 
 ## Things that will bite you
 

@@ -7,7 +7,8 @@ name: Sync launcher
 # is safe to ship is the game developer's call. Do not add a merge step here.
 #
 # Runs nothing the template supplies: only this repository's own copy of
-# ci/sync_launcher.sh, which copies files, then git and gh. The template's
+# ci/sync_launcher.sh, which copies files and runs this repository's own copy of
+# a check that reads two of them, set aside before ci/ is replaced; then git and gh. The template's
 # ci/*.sh, its launcher and the Godot its install script fetches first run in
 # ci.yml on the pull request, which GitHub holds until someone with write access
 # approves it: code nobody has reviewed never runs where it could write the Godot
@@ -46,7 +47,7 @@ jobs:
     # LAUNCHER_TEMPLATE_REPO if you maintain your own fork of the template.
     if: github.repository != 'sinikebe/godot-launcher-template'
     # It can write, so it runs nothing the template supplies: this repository's
-    # own ci/sync_launcher.sh, which only copies files, then git and gh. Never add
+    # own ci/sync_launcher.sh, as described at the top, then git and gh. Never add
     # a step here that runs ci/*.sh after the sync, the project, or Godot. They run
     # in ci.yml, once its run on the pull request is approved.
     permissions:

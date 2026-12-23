@@ -733,7 +733,8 @@ your players have was built, and a content update cannot replace either. Nothing
 is broken: the rest of the launcher works with the older ones.
 
 **Fix:** raise `binary_version` by one in `version.json` when you want players to
-have them. The next release is then offered to everyone as a whole new app. Until
+have them, in the sync's pull request or after it is merged, not before. That
+release is then offered to everyone as a whole new app. Until
 you do, every release says this again. See [Launcher files that need a new app
 build](UPDATES.md#launcher-files-that-need-a-new-app-build).
 

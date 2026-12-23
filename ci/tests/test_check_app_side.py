@@ -58,7 +58,7 @@ class CheckAppSide(AppSideBase):
         self.release(2)
         self.commit("Sync launcher", {BUILD_INFO: CODE + "var b := 2\n"})
         out = self.check()
-        self.assertIn("::warning::%s changed since v0.1.0+1, the oldest release with binary_version 1." % BUILD_INFO, out)
+        self.assertIn("::warning::%s changed since v0.1.0+1, the oldest release whose app is not offered a new one." % BUILD_INFO, out)
         self.assertNotIn(CONFIG, out)
         note = self.check("--note")
         self.assertIn("- `%s`\n" % BUILD_INFO, note)
@@ -77,7 +77,7 @@ class CheckAppSide(AppSideBase):
         self.release(3)
         self.assertSilent()
         self.commit("Sync launcher", {CONFIG: CODE + "var b := 3\n"})
-        self.assertIn("since v0.1.0+3, the oldest release with binary_version 2", self.check("--note"))
+        self.assertIn("since v0.1.0+3, the oldest release whose app is not offered a new one", self.check("--note"))
 
     def test_releases_are_ordered_by_number_not_by_name(self):
         self.release(9, "0.9.0")
@@ -116,17 +116,97 @@ class CheckAppSide(AppSideBase):
         self.commit("Take one away")
         self.assertSilent()
 
-    def test_a_game_that_releases_elsewhere_is_compared_with_the_commit_that_set_the_number(self):
-        # Tags from before it released elsewhere say nothing about its players now.
+    def test_a_number_lowered_again_does_not_hide_the_apps_from_before(self):
+        # An app is offered a new one for a higher number only, so both 1s and the 2 are stuck.
         self.release(1)
         self.commit("New app build", {"version.json": version(2)})
-        setter = self.git("rev-parse", "HEAD")
-        self.commit("Rename the game", {"version.json": version(2).replace("Game", "Name")})
-        self.assertSilent(RELEASE_REPO="me/releases")
+        self.release(2)
+        self.commit("Take it back", {"version.json": version(1), BUILD_INFO: CODE + "var b := 2\n"})
+        self.assertIn("since v0.1.0+1,", self.check("--note"))
+        # And with the number raised past the lowest, the oldest 2 is the one, not the newest.
+        self.release(3)
+        self.commit("Raise it", {"version.json": version(2)})
+        self.release(4)
+        self.assertIn("since v0.1.0+2,", self.check("--note"))
+
+    def test_an_app_with_a_higher_number_is_never_offered_a_lower_one(self):
+        self.commit("Too high", {"version.json": version(9)})
+        self.release(2)
+        self.commit("Back to one", {"version.json": version(1), BUILD_INFO: CODE + "var b := 2\n"})
+        self.assertIn("since v0.1.0+2,", self.check("--note"))
+
+    def test_a_release_that_is_not_in_this_history_does_not_count(self):
+        self.commit("New", {BUILD_INFO: CODE + "var b := 2\n"})
+        self.git("checkout", "-q", "-b", "other", "HEAD~1")
+        self.commit("Elsewhere")
+        self.release(2)
+        self.git("checkout", "-q", "-")
+        self.assertSilent()
+
+    # -- releases in a separate repository ----------------------------------
+    def releases_repo(self, *tags):
+        """A repository of releases alone: its tags are on commits of its own."""
+        where = pathlib.Path(self._dir.name) / "releases"
+        if not where.exists():
+            self.git("init", "-q", str(where))
+            self.git("-C", str(where), "commit", "-q", "--allow-empty", "-m", "README")
+            (self.home / "gitconfig").write_text(
+                '[url "file://%s"]\n\tinsteadOf = https://github.com/me/releases.git\n' % where, encoding="utf-8")
+        for tag in tags:
+            self.git("-C", str(where), "tag", "-a", "-m", tag, tag)
+        return {"RELEASE_REPO": "me/releases", "GIT_CONFIG_GLOBAL": str(self.home / "gitconfig")}
+
+    def release_elsewhere(self):
+        return self.releases_repo("v0.1.0+%s" % self.git("rev-list", "--count", "HEAD"))
+
+    def test_a_game_that_releases_elsewhere_is_compared_with_the_commit_each_was_built_from(self):
+        self.commit("One")
+        self.git("checkout", "-q", "-b", "side")
+        self.commit("Two", {"side.gd": "extends Node\n"})
+        self.git("checkout", "-q", "-")
+        self.commit("Three")
+        self.git("merge", "-q", "--no-ff", "-m", "Merge side", "side")
+        env = self.release_elsewhere()
+        self.assertSilent(**env)
         self.commit("Sync launcher", {BUILD_INFO: CODE + "var b := 2\n"})
-        self.assertIn("since %s, which set binary_version to 2" % setter[:8], self.check("--note", RELEASE_REPO="me/releases"))
-        # The same repository under another case is not elsewhere.
-        self.assertEqual(self.check("--note", RELEASE_REPO="Me/Game"), "")
+        self.assertIn("since v0.1.0+5,", self.check("--note", **env))
+        self.commit("New app build", {"version.json": version(2)})
+        self.assertEqual(self.check("--note", **env), "")
+        self.release_elsewhere()
+        self.commit("Sync launcher", {BUILD_INFO: CODE + "var b := 3\n"})
+        self.assertIn("since v0.1.0+7,", self.check("--note", **env))
+
+    def test_a_game_that_releases_elsewhere_and_has_not_yet_is_told_nothing(self):
+        # A sync merged before the first release: the only app there is has the new files.
+        env = self.releases_repo()
+        self.commit("Sync launcher", {BUILD_INFO: CODE + "var b := 2\n"})
+        self.assertSilent(**env)
+        self.release_elsewhere()
+        self.commit("More")
+        self.assertSilent(**env)
+
+    def test_a_number_raised_with_the_sync_in_one_push_is_not_reported_either(self):
+        self.release_elsewhere()
+        self.commit("New app build", {"version.json": version(2)})
+        self.commit("Sync launcher", {BUILD_INFO: CODE + "var b := 2\n"})
+        self.assertSilent(**self.release_elsewhere())
+
+    def test_releases_from_before_a_move_elsewhere_still_count(self):
+        self.release(1)
+        self.commit("Sync launcher", {BUILD_INFO: CODE + "var b := 2\n"})
+        self.assertIn("since v0.1.0+1,", self.check("--note", **self.release_elsewhere()))
+
+    def test_a_releases_repository_that_cannot_be_read_stops_nothing(self):
+        env = self.releases_repo()
+        (self.home / "gitconfig").write_text('[url "file:///nowhere"]\n\tinsteadOf = https://github.com/\n', encoding="utf-8")
+        self.commit("Sync launcher", {BUILD_INFO: CODE + "var b := 2\n"})
+        run = subprocess.run([sys.executable, "-I", "ci/check_app_side.py", "--note"], cwd=self.root,
+                             env=self.env(GITHUB_REPOSITORY="me/game", **env), capture_output=True, text=True)
+        self.assertEqual((run.returncode, run.stdout), (0, ""))
+        self.assertIn("Could not read the releases of me/releases", run.stderr)
+        # A name that is not one is not asked for, and this repository under another case is not elsewhere.
+        for repo in ("--upload-pack=x", "me/../../x", "me", "Me/Game"):
+            self.assertEqual(self.check("--note", **{**env, "RELEASE_REPO": repo}), "", repo)
 
     def test_a_clone_without_history_compares_what_is_not_committed_yet(self):
         self.release(1)
@@ -138,6 +218,18 @@ class CheckAppSide(AppSideBase):
         note = self.check("--note", cwd=clone)
         self.assertIn("Changed in this sync:", note)
         self.assertNotIn(CONFIG, note)
+
+    def test_the_advice_says_when_to_raise_the_number(self):
+        # Raised before the sync is merged, everyone downloads an app without the files.
+        self.release(1)
+        self.commit("Sync launcher", {BUILD_INFO: CODE + "var b := 2\n"})
+        self.assertIn("in the pull request that brings them or after it is merged, not before", self.check("--note"))
+
+    def test_a_launcher_file_that_is_a_link_to_a_device_is_not_read(self):
+        self.release(1)
+        (self.root / BUILD_INFO).unlink()
+        (self.root / BUILD_INFO).symlink_to("/dev/zero")
+        self.assertSilent()
 
     def test_a_tag_that_is_not_a_releases_is_neither_read_nor_printed(self):
         self.release(1)
