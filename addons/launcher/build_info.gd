@@ -338,10 +338,17 @@ static func _is_build_dir_name(name: String) -> bool:
 	return name.length() == 16 and name.lstrip("0123456789abcdef").is_empty()
 
 
-## The first file in [param files] (relative to res://, as a set) that this app cannot start
-## without, or "" when it ships them all: the main scene, and every autoload's script.
+## The first file [param files] (relative to res://, as a set) lacks of those this app cannot
+## do without, or "" when it ships them all: the main scene, every autoload's script, and the
+## TLS certificates the app has of its own. Those are what the engine still loads by the
+## app's project settings after this script runs, and so by the settings of its platform:
+## without the certificates no request is answered, the updater's included.
 func _first_missing_start_file(files: Dictionary) -> String:
-	var needed := PackedStringArray([str(ProjectSettings.get_setting("application/run/main_scene", ""))])
+	var needed := PackedStringArray([str(ProjectSettings.get_setting_with_override("application/run/main_scene"))])
+	var certificates := str(ProjectSettings.get_setting_with_override("network/tls/certificate_bundle_override"))
+	# One the app does not have either, nothing here can take away.
+	if FileAccess.file_exists(certificates):
+		needed.append(certificates)
 	for property: Dictionary in ProjectSettings.get_property_list():
 		var key: String = property["name"]
 		if key.begins_with("autoload/"):
@@ -369,9 +376,11 @@ func _default_state_digest() -> String:
 ##
 ## A chosen build that cannot be masked safely is refused. An ordinary update never is: it ran
 ## unmasked before launcher 2.25.0 and still does, with a warning, when its file table cannot
-## be read (an encrypted one), or lacks what this app starts from, as a pack holding only the
-## files that changed does, or one from a project whose autoloads changed without a new
-## binary_version. A game whose packs leave files out on purpose turns this off with
+## be read (an encrypted one), when it lacks project.binary, which every whole export has and
+## a pack of only the files that changed does not, or when it lacks what this app starts from,
+## as one from a project whose autoloads changed without a new binary_version. This is the
+## app's own code, so no update can repair an app it breaks: when in doubt, hide nothing. A
+## game whose packs leave files out on purpose turns this off with
 ## LauncherConfig.hide_deleted_files.
 func _hide_files_update_deleted() -> void:
 	if active_pack_path.is_empty() or not selected_tag.is_empty() \
@@ -382,6 +391,9 @@ func _hide_files_update_deleted() -> void:
 		push_warning("[BuildInfo] The content update's file table could not be read; files it does not ship stay visible.")
 		return
 	var shipped := _as_set(listed)
+	if not shipped.has("project.binary"):
+		push_warning("[BuildInfo] The content update holds only part of the game; files it does not ship stay visible.")
+		return
 	var missing := _first_missing_start_file(shipped)
 	if not missing.is_empty():
 		push_warning("[BuildInfo] The content update does not ship %s, which this app starts from; files it does not ship stay visible." % missing)

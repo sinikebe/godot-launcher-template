@@ -5387,9 +5387,10 @@ game_title = "%s"
 
 
 ## Writes a pack at [param path] of [param files] (path under APP_RES -> text) and, with
-## [param start_files], of what the app starts from. [param key], when given, encrypts its
-## directory.
-func _write_pack(path: String, files: Dictionary, start_files := false, key := "") -> void:
+## [param start_files], of what every whole export has and the app starts from. [param key],
+## when given, encrypts its directory. Not [param whole] is a pack of only the files that
+## changed, those among them.
+func _write_pack(path: String, files: Dictionary, start_files := false, key := "", whole := true) -> void:
 	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
 	var packer := PCKPacker.new()
 	if key.is_empty():
@@ -5399,6 +5400,8 @@ func _write_pack(path: String, files: Dictionary, start_files := false, key := "
 	for file: String in files:
 		packer.add_file_from_buffer(APP_RES.path_join(file), str(files[file]).to_utf8_buffer())
 	if start_files:
+		if whole:
+			packer.add_file_from_buffer("res://project.binary", "never read".to_utf8_buffer())
 		for file: String in ["launcher.tscn", "build_info.gd", "update_service.gd"]:
 			var target := "res://addons/launcher/" + file
 			# From the disk: res:// may still have it from an earlier update's pack, swept since.
@@ -5415,11 +5418,11 @@ func _ahead(releases: int) -> int:
 ## Launches the app with an update staged, [param releases] after its own, a pack of
 ## [param files] as _write_pack() takes them. The app is made whole again first: what an
 ## earlier launch hid from this process comes back.
-func _launch_update(releases: int, files: Dictionary, start_files := true, key := "") -> Node:
+func _launch_update(releases: int, files: Dictionary, start_files := true, key := "", whole := true) -> Node:
 	ProjectSettings.load_resource_pack(APP_PACK, true)
 	var version := _ahead(releases)
 	var path: String = _bi.CONTENT_DIR.path_join("content-%d.pck" % version)
-	_write_pack(path, files, start_files, key)
+	_write_pack(path, files, start_files, key, whole)
 	# The stamp's branch: _bi.release_branch is what an earlier test left there.
 	_bi.write_state({"content_version": version, "pack_path": path, "branch": _bi.BuildVersion.RELEASE_BRANCH,
 			"size": FileAccess.get_file_as_bytes(path).size(), "sha256": FileAccess.get_sha256(path)})
@@ -5492,6 +5495,29 @@ func _test_deleted_files() -> void:
 	eq([launch.content_version, launch.pack_error], [_ahead(5), ""], "an update without what the app starts from: still runs")
 	eq([_levels(), launch.active_build_has(hooks)], [["one.txt", "two.txt"], true], "an update without what the app starts from: hides nothing")
 	launch.free()
+	# One of only the files that changed can hold every one of those, after a launcher sync.
+	launch = _launch_update(5, both, true, "", false)
+	eq([launch.content_version, _levels(), launch.active_build_has(hooks)], [_ahead(5), ["one.txt", "two.txt"], true],
+			"an update of only the files that changed: runs, and hides nothing")
+	launch.free()
+	# What the engine loads by the app's settings once the update runs, as its platform has
+	# them: without the certificates no update could be downloaded to put it right.
+	for case: Array in [["network/tls/certificate_bundle_override", "", "the app's certificates"],
+			["application/run/main_scene.editor", null, "the main scene of the app's platform"]]:
+		ProjectSettings.set_setting(case[0], hooks)
+		launch = _launch_update(5, both)
+		eq([launch.content_version, _levels(), FileAccess.file_exists(hooks)], [_ahead(5), ["one.txt", "two.txt"], true],
+				"an update without %s: runs, and hides nothing" % case[2])
+		launch.free()
+		launch = _launch_update(5, both.merged({"hooks.gd": "update"}))
+		eq(_levels(), ["one.txt"], "an update with %s: hides what it deletes" % case[2])
+		launch.free()
+		ProjectSettings.set_setting(case[0], case[1])
+	ProjectSettings.set_setting("network/tls/certificate_bundle_override", APP_RES.path_join("none.crt"))
+	launch = _launch_update(5, both)
+	eq(_levels(), ["one.txt"], "certificates the app does not have either: no reason not to hide")
+	launch.free()
+	ProjectSettings.set_setting("network/tls/certificate_bundle_override", "")
 	launch = _launch_update(6, both, true, "0".repeat(64))
 	eq([launch.content_version, launch.pack_error], [_ahead(6), ""], "an update whose file table cannot be read: still runs")
 	eq([_levels(), launch.active_build_has(hooks)], [["one.txt", "two.txt"], true], "an update whose file table cannot be read: hides nothing")
@@ -5503,6 +5529,15 @@ func _test_deleted_files() -> void:
 	check(not launch.active_build_has(hooks), "a mask that cannot be written: active_build_has still tells they are not the update's")
 	launch.free()
 	DirAccess.remove_absolute(_bi.CONTENT_MASK_PATH)
+
+	# Run from the editor, res:// is the project folder: nothing is hidden, and nothing written.
+	_launch_update(7, both).free()
+	ProjectSettings.load_resource_pack(APP_PACK, true)
+	DirAccess.remove_absolute(_bi.CONTENT_MASK_PATH)
+	launch = (load("res://addons/launcher/build_info.gd") as Script).new()
+	eq([launch.content_version, _levels(), FileAccess.file_exists(_bi.CONTENT_MASK_PATH)], [_ahead(7), ["one.txt", "two.txt"], false],
+			"in the editor: the update runs, and hides nothing")
+	launch.free()
 
 	# A build chosen in the launcher hides them whatever its config says, as it did before the
 	# field, and once: the update's mask is not written for it.

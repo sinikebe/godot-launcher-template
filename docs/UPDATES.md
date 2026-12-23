@@ -341,7 +341,8 @@ launch, and mounts a second, small pack that removes the app's own copy of every
 file the update does not ship: old hooks no longer run, and a removed level or
 translation is no longer listed in its folder. That pack is
 `user://content/mask.pck`, written afresh at each launch, and only when there is
-something to hide. The comparison takes about 15 ms for 8,000 files on a desktop.
+something to hide. All of it takes about 50 ms for 8,000 files on a desktop, at each
+launch with an update mounted.
 
 The limits are those of [a chosen build](#following-and-pinning): on Android a
 hidden file can still be opened by its path, so ask
@@ -349,14 +350,20 @@ hidden file can still be opened by its path, so ask
 still listed, empty. What Godot loads before `BuildInfo` runs, such as a
 translation listed in Project Settings, is the app's own whatever the update holds.
 
-The update never depends on it. The app's files stay in sight, with a warning in the
-log, and the update runs all the same when:
+The app's files stay in sight, with a warning in the log, and the update runs as it
+did before launcher 2.25.0, when:
 
 - the pack's file table cannot be read, because it is encrypted;
-- the pack lacks the main scene or an autoload's script, by the installed app's
-  project settings: it holds only the files that changed, as one from Godot's
-  `--export-patch` does, or an autoload was removed without a `binary_version` bump;
+- the pack has no `project.binary`, so it holds only the files that changed, as one
+  from Godot's `--export-patch` does;
+- the pack lacks something the installed app's own project settings name, and the
+  engine still loads: the main scene, an autoload's script or the
+  `network/tls/certificate_bundle_override` file. One of them was then removed, or
+  moved, without a `binary_version` bump;
 - the second pack cannot be written, on a full disk for one.
+
+Otherwise what the update deleted is gone, and an update that still uses such a file
+fails, as a fresh install of the same release does.
 
 **Packs that leave files out on purpose.** The pipeline here never makes one, but a
 pipeline of your own may, for large assets the app already has. Those files would be
