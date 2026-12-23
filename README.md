@@ -580,7 +580,9 @@ launcher 2.25.0  ·  6a3796da  (app 2.7.1)
 Both matter in a bug report. The updater, the screen and the dialogs run from
 the update; `BuildInfo`, which mounts it, and the config's script stay the
 app's until the next app build. A launcher older than 2.25.0 names only the
-app's there, whatever an update brought.
+app's there, whatever an update brought. `launcher unknown` means that the
+update's `launcher_version.gd` does not compile, and `(app unknown)` that the app
+was built before launchers had a version.
 
 Inside the template and in a hand-vendored copy there is no synced commit, so
 the second line is only `launcher` and its version, such as `launcher 2.7.2`.

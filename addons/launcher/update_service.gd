@@ -13,19 +13,13 @@ extends Node
 ## Every download is verified against the SHA-256 in the manifest before it is
 ## allowed anywhere near the install step.
 
-## The launcher that is running: this script's own, which a content update brings, and
-## not always the one the app was built with, which BuildInfo.launcher_version() names
-## (#43, #44). As constants, because GDScript works those out as it compiles this script,
-## from the files as they are once the update is mounted. Reading the script later gives
-## the app's instead: load() returns the copy BuildInfo preloaded before the mount. And
-## CACHE_MODE_IGNORE is no way round it: it makes no second copy, but reloads that one in
-## place, under every script that holds it.
-const LauncherVersion := preload("res://addons/launcher/launcher_version.gd")
-const LAUNCHER_VERSION: String = LauncherVersion.VERSION
-const LAUNCHER_COMMIT: String = LauncherVersion.COMMIT
-const USER_AGENT_FORMAT := "GodotLauncher/%s (+https://github.com/sinikebe/godot-launcher-template)"
-## What the updater calls itself in every request; see [method _user_agent].
-const USER_AGENT := USER_AGENT_FORMAT % LAUNCHER_VERSION
+## The version and template commit of the launcher that is running (#43, #44), which
+## running_version.gd holds: "unknown" and "" when an update brought a version file that
+## does not compile.
+static var running_version := _running_launcher("VERSION", "unknown")
+static var running_commit := _running_launcher("COMMIT", "")
+## What the updater calls itself in every request.
+static var USER_AGENT := _user_agent(running_version)
 ## Last fetched changelog, so patch notes stay readable with no network.
 const CHANGELOG_CACHE_PATH := "user://changelog.json"
 ## HTTPRequest.timeout is total wall-clock from request(), not an idle timeout:
@@ -301,6 +295,24 @@ func _launcher_source() -> String:
 	return ""
 
 
+## The string constant [param name] of running_version.gd, or [param fallback] without one.
+static func _running_launcher(name: String, fallback: String) -> String:
+	var script := load("res://addons/launcher/running_version.gd") as GDScript
+	# One that does not compile is still a script, but cannot be instantiated.
+	if script == null or not script.can_instantiate():
+		return fallback
+	var value: String = script.get_script_constant_map().get(name, "")
+	return value if not value.is_empty() else fallback
+
+
+## The User-Agent for launcher [param version], with whatever cannot be in a header's
+## product token left out. The version is edited by hand, and Godot sends a header as it is
+## given: a line break in it would start a header of its own, in every request.
+static func _user_agent(version: String) -> String:
+	var token := RegEx.create_from_string("[^0-9A-Za-z.+_-]+").sub(version, "", true)
+	return "GodotLauncher/%s (+https://github.com/sinikebe/godot-launcher-template)" % (token if not token.is_empty() else "unknown")
+
+
 ## The version stamp the launcher shows: BuildInfo.display_version(), with its launcher
 ## line naming the launcher that is running. When the app was built with another version
 ## the line ends with that one, "(app 2.24.0)", since BuildInfo and the config still run
@@ -309,19 +321,19 @@ func display_version() -> String:
 	var app_line := ""
 	if BuildInfo.has_method("launcher_version"):
 		app_line = str(BuildInfo.call("launcher_version"))
-	return _stamp_running_launcher(BuildInfo.display_version(), app_line)
+	return _stamp_running_launcher(BuildInfo.display_version(), app_line, running_version, running_commit)
 
 
 ## [param stamp] with [param app_line], the launcher line an app with
 ## BuildInfo.launcher_version() ends it with, replaced by the running launcher's. An app
 ## from before that method has no such line, and gets one.
-static func _stamp_running_launcher(stamp: String, app_line: String, version := LAUNCHER_VERSION,
-		commit := LAUNCHER_COMMIT) -> String:
+static func _stamp_running_launcher(stamp: String, app_line: String, version: String, commit: String) -> String:
 	var line := "launcher %s" % version
 	if not commit.is_empty() and commit != "local":
 		line += "  ·  %s" % commit
-	# By version alone, which every launcher change moves. The commit moves with any other
-	# change to the template too, and the launcher is then the same one.
+	# By version alone, which a launcher change moves unless its pull request was exempted.
+	# The commit moves with any other change to the template too, and the launcher is then
+	# the same one.
 	var app_version := app_line.trim_prefix("launcher ").get_slice("  ·  ", 0)
 	if app_version != version:
 		line += "  (app %s)" % (app_version if not app_version.is_empty() else "unknown")
@@ -2811,7 +2823,7 @@ func _request(url: String, download_to: String, tracked := true) -> Dictionary:
 	var generation := _generation
 
 	var headers := PackedStringArray([
-		"User-Agent: " + _user_agent(),
+		"User-Agent: " + USER_AGENT,
 		"Accept: */*",
 		"Cache-Control: no-cache",
 	])
@@ -2842,14 +2854,6 @@ func _request(url: String, download_to: String, tracked := true) -> Dictionary:
 		return {"ok": false, "code": code, "body": body, "error": tr("The server answered with HTTP %d.") % code}
 
 	return {"ok": true, "code": code, "body": body, "error": ""}
-
-
-## [constant USER_AGENT], with whatever cannot be in a header's product token left out of
-## [param version]. That one is edited by hand, and Godot sends a header as it is given: a
-## line break in it would start a header of its own, in every request.
-static func _user_agent(version := LAUNCHER_VERSION) -> String:
-	var token := RegEx.create_from_string("[^0-9A-Za-z.+_-]+").sub(version, "", true)
-	return USER_AGENT_FORMAT % (token if not token.is_empty() else "unknown")
 
 
 func _teardown_request(http: HTTPRequest) -> void:

@@ -5355,8 +5355,11 @@ func _user_agents_sent(server: TCPServer, msec: int) -> Array:
 
 ## Starts the launcher as a player does, in a process of its own, with a content update
 ## staged that holds [param version_source] as its launcher_version.gd. Returns what its
-## REPORTING_HOOKS wrote, and under "sent" the User-Agent headers of the request they made.
+## REPORTING_HOOKS wrote, under "sent" the User-Agent headers of the request they made, and
+## under "errors" the script errors it logged, each as the line that says where it was.
+## A start gets as long as check_boot.sh gives one: a game's own autoloads can be slow.
 func _run_with_update(version_source: String, server: TCPServer) -> Dictionary:
+	var seconds := int(OS.get_environment("BOOT_TIMEOUT")) if OS.has_environment("BOOT_TIMEOUT") else 120
 	_wipe()
 	if FileAccess.file_exists(REPORT_PATH):
 		DirAccess.remove_absolute(REPORT_PATH)
@@ -5376,20 +5379,37 @@ func _run_with_update(version_source: String, server: TCPServer) -> Dictionary:
 	_bi.write_state({"content_version": content, "pack_path": pack, "branch": str(built.get("RELEASE_BRANCH", "")),
 			"size": FileAccess.get_file_as_bytes(pack).size(), "sha256": FileAccess.get_sha256(pack)})
 
-	var pid := OS.create_process(OS.get_executable_path(), ["--headless", "--path",
-			ProjectSettings.globalize_path("res://"), "res://addons/launcher/launcher.tscn"])
-	var sent := await _user_agents_sent(server, 30000)
-	if not await _wait_until(func() -> bool: return not OS.is_process_running(pid), 10000):
+	# Its output is read here, and not left to join this process's, where CI takes any
+	# script error for one of these tests'.
+	var process := OS.execute_with_pipe(OS.get_executable_path(), ["--headless", "--path",
+			ProjectSettings.globalize_path("res://"), "res://addons/launcher/launcher.tscn"], false)
+	var pid: int = process.get("pid", -1)
+	var output := PackedByteArray()
+	var ended := func() -> bool:
+		var running := pid > 0 and OS.is_process_running(pid)
+		for pipe: String in ["stdio", "stderr"]:
+			if process.has(pipe):
+				output.append_array((process[pipe] as FileAccess).get_buffer(65536))
+		return not running
+	await _wait_until(func() -> bool: return server.is_connection_available() or ended.call(), seconds * 1000)
+	var sent := await _user_agents_sent(server, 0)
+	if not await _wait_until(ended, 10000):
 		OS.kill(pid)
+	var log_text := output.get_string_from_utf8()
 	var report: Variant = JSON.parse_string(FileAccess.get_file_as_string(REPORT_PATH)) \
 			if FileAccess.file_exists(REPORT_PATH) else null
 	if FileAccess.file_exists(REPORT_PATH):
 		DirAccess.remove_absolute(REPORT_PATH)
 	_wipe()
+	check(report is Dictionary, "(setup) the launcher started with a content update reports within %d s (BOOT_TIMEOUT)" % seconds)
 	if not report is Dictionary:
+		print(log_text)
 		return {}
 	eq(int(report["content"]), content, "(setup) the launcher started runs the content update")
 	report["sent"] = sent
+	var lines := log_text.split("\n")
+	report["errors"] = range(lines.size() - 1).filter(func(i: int) -> bool: return lines[i].contains("SCRIPT ERROR")) \
+			.map(func(i: int) -> String: return lines[i + 1])
 	return report
 
 
@@ -5434,6 +5454,7 @@ func _test_launcher_version() -> void:
 	var same := await _run_with_update(source, server)
 	eq(same.get("stamp"), same.get("app_stamp", ""), "launcher version: an update with the same launcher leaves the stamp as it was")
 	eq(same.get("sent"), ["User-Agent: " + agent % version], "launcher version: and the User-Agent")
+	eq(same.get("errors"), [], "launcher version: with no script error")
 	var newer := RegEx.create_from_string("(?m)^const VERSION: String = .*$").sub(source, "const VERSION: String = \"99.1.2\"")
 	newer = RegEx.create_from_string("(?m)^const COMMIT: String = .*$").sub(newer, "const COMMIT: String = \"abcd1234\"")
 	var other := await _run_with_update(newer, server)
@@ -5444,6 +5465,20 @@ func _test_launcher_version() -> void:
 	eq(other.get("sent"), ["User-Agent: " + agent % "99.1.2"], "launcher version: a request says the launcher an update brought")
 	eq(other.get("constant"), agent % "99.1.2", "launcher version: and so does USER_AGENT")
 	eq(other.get("app"), version, "launcher version: the app's launcher_version.gd stays the one loaded")
+
+	# A mistake in an update's version file costs the version and nothing else: the updater
+	# still runs, and so can bring the update that puts it right.
+	for case: Array in [["does not compile", "<<<<<<< HEAD\n" + newer], ["has no COMMIT", newer.replace("const COMMIT", "const COMMIT_ID")],
+			["holds a number", newer.replace("\"99.1.2\"", "99.1").replace("const VERSION: String", "const VERSION")]]:
+		var broken := await _run_with_update(case[1], server)
+		eq(broken.get("stamp"), app_stamp.get_slice("\n", 0) + "\nlauncher unknown  (app %s)" % version,
+				"launcher version: the stamp when an update's version file %s" % case[0])
+		eq(broken.get("sent"), ["User-Agent: " + agent % "unknown"], "launcher version: and a request is still sent")
+		var errors: Array = broken.get("errors", [])
+		check(not errors.is_empty() and errors.all(func(line: String) -> bool: return line.contains("running_version.gd")),
+				"launcher version: and the log says so, with an error in running_version.gd alone")
+	var broken_line := await _run_with_update(newer.replace("\"99.1.2\"", "\"99.1.2\\r\\nX-Other: 1\""), server)
+	eq(broken_line.get("sent"), ["User-Agent: " + agent % "99.1.2X-Other1"], "launcher version: a line break in an update's starts no header of its own")
 	server.stop()
 
 
