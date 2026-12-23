@@ -348,16 +348,18 @@ class PublishRelease(PublishBase):
         self.assertIn("### What's new\n\n- Fixed a thing\n- Added é — another\n", text)
 
     # -- the lines past the cap (#113) --------------------------------------
-    def write_notes(self, changes, full=None):
+    def write_notes(self, changes, full=None, whole_history=False):
         notes = self.root / "build" / "notes"
         notes.mkdir(parents=True, exist_ok=True)
         (notes / "changes.json").write_text(json.dumps(changes), encoding="utf-8")
         if full is not None:
-            (notes / "changes_full.json").write_text(json.dumps(full), encoding="utf-8")
+            (notes / "changes_full.json").write_text(
+                json.dumps({"changes": full, "whole_history": whole_history}), encoding="utf-8")
 
     def whats_new(self, **env):
         result = self.publish(**env)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.published = result.stdout
         text = self.notes_text()
         self.assertEqual((text.count("### What's new\n"), text.count("### Download\n")), (1, 1))
         return text.split("### What's new\n\n", 1)[1].split("\n### Download\n", 1)[0]
@@ -378,17 +380,59 @@ class PublishRelease(PublishBase):
         want = "".join("- %s\n" % line for line in capped)
         self.write_notes(capped)
         self.assertEqual(self.whats_new(), want)
-        for broken in ("", "{not json", "null", "7", "{}", '"text"', "[]", json.dumps(capped), json.dumps(full[:-1])):
+        for broken in ("", "{not json", "null", "7", "{}", '"text"', "[]", '{"changes": null}', '{"changes": "text"}',
+                       json.dumps({"changes": capped}), json.dumps({"changes": full[:-1]}), json.dumps(full)):
             with self.subTest(full=broken[:20]):
                 (self.root / "build/notes/changes_full.json").write_text(broken, encoding="utf-8")
                 self.assertEqual(self.whats_new(), want)
 
     def test_notes_the_game_wrote_itself_are_not_replaced_by_the_commits(self):
         full = ["change %d" % n for n in range(24, 0, -1)]
-        for own in (["Our own words"], ["Our own words", "…and 5 more changes."], full[:19] + ["And our thanks"], []):
+        for own in (["Our own words"], ["Our own words", "…and 5 more changes."], full[:19] + ["And our thanks"],
+                    ["Ours %d" % n for n in range(19)] + ["…and 5 more changes."], []):
             with self.subTest(own=own[-1:]):
                 self.write_notes(own, full)
                 self.assertEqual(self.whats_new(), "".join("- %s\n" % line for line in own))
+
+    def test_the_variable_decides_and_a_separate_public_repo_has_to_ask(self):
+        full = ["change %d" % n for n in range(24, 0, -1)]
+        capped = full[:19] + ["…and 5 more changes."]
+        for repo, variable, whole, every_line in (
+                (None, None, True, True), ("me/game", None, False, True), ("Me/GAME", "", True, True),
+                ("me/game", "on", True, True), ("me/game", "off", False, False), (None, " OFF ", False, False),
+                # The code may be private: no more of it is published than before, unasked.
+                ("me/game-releases", None, False, False), ("me/game-releases", "", False, False),
+                ("me/game-releases", "off", False, False), ("me/game-releases", "On", False, True),
+                # And never its whole history, which one failed download can come down to.
+                ("me/game-releases", "on", True, False), ("me/game-releases", "on", None, False),
+                # Neither word: the shorter page, and it says so.
+                ("me/game", "yes", False, False), ("me/game-releases", "true", False, False)):
+            with self.subTest(release_repo=repo, variable=variable, whole_history=whole):
+                self.write_notes(capped, full, whole)
+                env = {} if repo is None else {"RELEASE_REPO": repo}
+                if variable is not None:
+                    env["FULL_RELEASE_NOTES"] = variable
+                section = self.whats_new(**env)
+                self.assertEqual("change 1\n" in section, every_line)
+                self.assertEqual("<details>" in section, every_line)
+                self.assertEqual("::warning::FULL_RELEASE_NOTES" in self.published, variable in ("yes", "true"))
+                self.assertNotIn("::warning::", section)
+
+    @unittest.skipUnless(IS_TEMPLATE, "a game's release.yml is its own; only the template's is held to this")
+    def test_the_workflows_hand_the_variable_over(self):
+        for name in ("release.yml", "ci.yml"):
+            text = (self.CI_SRC.parent / ".github" / "workflows" / name).read_text(encoding="utf-8")
+            top = text.split("\njobs:\n", 1)[0].split("\nenv:\n", 1)[1]
+            self.assertIn("\n  FULL_RELEASE_NOTES: ${{ vars.FULL_RELEASE_NOTES }}\n", top, name)
+
+    def test_html_in_a_subject_is_shown_and_not_obeyed(self):
+        # In the fold most of all: a closing tag would end it, and an open comment hide the rest.
+        subject = "Drop </details> and <!-- the <b>rest --> if 1 < 2, `<T>` and ``a ` <i>`` but not ` <u>"
+        shown = "Drop &lt;/details> and &lt;!-- the &lt;b>rest --> if 1 < 2, `<T>` and ``a ` <i>`` but not ` &lt;u>"
+        full = [subject] + ["change %d" % n for n in range(22)] + [subject]
+        self.write_notes(full[:19] + ["…and 5 more changes."], full)
+        section = self.whats_new()
+        self.assertEqual([line[2:] for line in section.splitlines() if line.startswith("- ")], [shown] + full[1:-1] + [shown])
 
     def test_a_list_too_long_for_a_release_is_cut_and_counted(self):
         # GitHub refuses a release body over 125,000 characters.

@@ -247,7 +247,10 @@ sources:
 - the changelog of each successful check, cached at `user://changelog.json`. It
   continues what is cached already: a release that could not read the previous
   manifest publishes a changelog of its own notes only, and players keep the
-  older ones they had, up to 20 releases with notes;
+  older ones they had, up to 20 releases with notes. So to take a note back,
+  publish other text for that release: an empty list, or a changelog that no longer
+  reaches back to it, reads as notes that got lost. A branch build goes by its
+  manifest alone, whose notes already hold those of its earlier builds;
 - the running build's *own* notes, baked into `build_version.gd` at
   build time, so a fresh install can describe itself before it has ever reached
   the network.

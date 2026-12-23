@@ -3353,10 +3353,13 @@ func full_changelog() -> Array:
 		return _newest_first(releases if _any_changes(releases) else cached)
 
 	releases = _continued(releases, cached)
-	if not BuildInfo.own_changes.is_empty() \
-			and not _entry_has_changes(releases.get(BuildInfo.content_version, {})):
-		releases[BuildInfo.content_version] = {
-			"content_version": BuildInfo.content_version,
+	# The app build's notes, so under its own version: with a content update mounted,
+	# content_version is the update's.
+	var own: int = BuildInfo.base_content_version
+	if not BuildInfo.own_changes.is_empty() and not _entry_has_changes(releases.get(own, {})) \
+			and not (own != BuildInfo.content_version and _notes_add_up() and _any_changes(releases)):
+		releases[own] = {
+			"content_version": own,
 			"version_name": BuildInfo.version_name,
 			"released_at": BuildInfo.built_at,
 			"changes": BuildInfo.own_changes,
@@ -3396,9 +3399,15 @@ func _newest_first(releases: Dictionary) -> Array:
 ##   - releases older than the oldest it lists, up to MAX_CACHED_RELEASES with notes. One
 ##     it leaves out of its own range was withdrawn, or its history was rewritten;
 ##   - the notes of a release it lists with none, as running a release again can publish.
+##
+## A branch build's notes make the ones of its earlier builds a copy, so with any notes in
+## its manifest nothing is added. Nor is anything lost for good: each of those manifests
+## starts from the latest release's, not from the one before it.
 func _continued(releases: Dictionary, cached: Dictionary) -> Dictionary:
 	if releases.is_empty():
 		return cached
+	if _notes_add_up() and _any_changes(releases):
+		return releases
 	var known := releases.duplicate()
 	var with_notes := known.values().filter(_entry_has_changes).size()
 	# Real releases only, from 1 up: an entry with no version says nothing about the range.
@@ -3406,12 +3415,19 @@ func _continued(releases: Dictionary, cached: Dictionary) -> Dictionary:
 	for entry: Dictionary in _newest_first(cached):
 		var version := int(entry.get("content_version", -1))
 		var listed := known.has(version)
-		if not _entry_has_changes(entry) or (listed and _entry_has_changes(known[version])):
+		# Below 1 is no release: always the oldest, it would never leave the cache.
+		if version < 1 or not _entry_has_changes(entry) or (listed and _entry_has_changes(known[version])):
 			continue
 		if listed or ((oldest == null or version < oldest) and with_notes < MAX_CACHED_RELEASES):
 			known[version] = entry
 			with_notes += 1
 	return known
+
+
+## Whether each build's notes repeat the ones of the build before it: a branch build's are
+## everything on the branch since the latest release (see ci/collect_changes.sh).
+func _notes_add_up() -> bool:
+	return not _release_branch().is_empty()
 
 
 func _any_changes(releases: Dictionary) -> bool:

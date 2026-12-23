@@ -635,9 +635,9 @@ Merge commits are dropped, and so are subjects starting, in any case, with
 `chore`, `ci:`, `bump `, `wip`, `merge ` or `revert ` — so *Wipe old saves* and
 *Merge the two inventory screens* go too. The game also lists at most 20 lines of a
 release: past that, the oldest are folded into "…and N more changes.", which
-opens to list them on the GitHub release page, unless [`FULL_RELEASE_NOTES` is
-off](UPDATES.md#patch-notes). Write commit subjects on `main` as
-if a player will read them — one will.
+opens to list them on the GitHub release page if [`FULL_RELEASE_NOTES`
+allows it](UPDATES.md#patch-notes); by default it does, except with `RELEASE_REPO`.
+Write commit subjects on `main` as if a player will read them — one will.
 
 ---
 

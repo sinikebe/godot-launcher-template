@@ -47,8 +47,10 @@ RELEASE_REPO="${RELEASE_REPO:-$GITHUB_REPOSITORY}"
 export GH_REPO="$RELEASE_REPO"
 # Extra flags for `gh release create`, which decide where its tag goes.
 CREATE_FLAGS=()
+SEPARATE_REPO=false
 # Without regard to case, as GitHub compares repository names.
 if [[ "${RELEASE_REPO,,}" != "${GITHUB_REPOSITORY,,}" ]]; then
+	SEPARATE_REPO=true
 	# A separate releases repository has none of this history, so its tag goes on
 	# that repository's own default branch. --repo as a flag, not only GH_REPO: gh
 	# otherwise refuses a tag that exists in this checkout but not over there,
@@ -61,6 +63,25 @@ elif [[ -z "$RELEASE_BRANCH" ]]; then
 	# and GitHub will not let the workflow's own token tag such a commit.
 	CREATE_FLAGS=(--target "$(git rev-parse HEAD)")
 fi
+# Whether the page lists the changes past the ones the game shows (#113).
+# FULL_RELEASE_NOTES, a repository variable, says "on" or "off". Without it: on, except on
+# a separate releases repository, which is public when this code may not be. A game that
+# has shown its players twenty commit subjects a release publishes more of them only when
+# it says so. Decided here, where they are published, so that nothing a workflow leaves
+# out of another step can publish them.
+FULL_NOTES="${FULL_RELEASE_NOTES:-}"
+FULL_NOTES="${FULL_NOTES//[[:space:]]/}"
+case "${FULL_NOTES,,}" in
+	"") if [[ "$SEPARATE_REPO" == true ]]; then FULL_NOTES=off; else FULL_NOTES=on; fi ;;
+	on) FULL_NOTES=on ;;
+	off) FULL_NOTES=off ;;
+	*)
+		# The shorter page: what is published cannot be taken back.
+		FULL_NOTES=off
+		echo "::warning::FULL_RELEASE_NOTES is neither \"on\" nor \"off\", so the release page lists what the game shows, as with \"off\"."
+		;;
+esac
+
 # The signing docs live in the launcher template, which is public. A game's own
 # copy may not exist (one that added the launcher by hand has no docs/), and a
 # private code repository's would be unreadable to anyone but its team.
@@ -140,8 +161,9 @@ trap 'rm -f "$NOTES"' EXIT
 		echo ""
 		# The lines the app shows, the last of which only counts the ones past its cap. Here
 		# that line opens to list them (#113), folded so that the downloads stay in reach.
-		python3 -I - build/notes/changes.json build/notes/changes_full.json <<'PY' || true
+		python3 -I - build/notes/changes.json build/notes/changes_full.json "$FULL_NOTES" "$SEPARATE_REPO" <<'PY' || true
 import json
+import re
 import sys
 
 # GitHub refuses a release whose notes are over 125,000 characters, and a first release
@@ -153,10 +175,23 @@ room = 100000
 def load(path):
     try:
         with open(path, encoding="utf-8") as fh:
-            data = json.load(fh)
+            return json.load(fh)
     except (OSError, ValueError):
-        return []
+        return None
+
+
+def strings(data):
     return [str(line) for line in data] if isinstance(data, list) else []
+
+
+def text_only(line):
+    """The line with no HTML tag or comment left in it, which could end the fold or hide
+    what comes after it. Code in backticks stays as it is: GitHub shows it as written."""
+    parts = re.split(r"((?<!`)(`+)(?!`).*?(?<!`)\2(?!`))", line)
+    # Every third part is code, and the one after it the backticks that open it.
+    parts[::3] = [re.sub(r"<(?=[!/?A-Za-z])", "&lt;", part) for part in parts[::3]]
+    del parts[2::3]
+    return "".join(parts)
 
 
 def bullets(lines):
@@ -164,7 +199,7 @@ def bullets(lines):
     global room
     text = ""
     for done, line in enumerate(lines):
-        item = f"- {line}\n"
+        item = f"- {text_only(line)}\n"
         size = len(item.encode("utf-8", "replace"))
         if size > room:
             room = 0
@@ -175,7 +210,14 @@ def bullets(lines):
     return text
 
 
-shown, full = load(sys.argv[1]), load(sys.argv[2])
+shown, found, wanted, separate = strings(load(sys.argv[1])), load(sys.argv[2]), sys.argv[3], sys.argv[4]
+full = []
+if wanted == "on" and isinstance(found, dict):
+    # Not every commit there has ever been on a separate repository's page, even when it
+    # asks for the rest: with no tags here, a manifest that failed to download is enough for
+    # the list to start at the first one.
+    if separate != "true" or found.get("whole_history") is False:
+        full = strings(found.get("changes"))
 # Only the list the app's was cut from. There is none from a workflow that does not carry
 # the file this far, and a game's own step may have written other notes since.
 kept = len(shown) - 1

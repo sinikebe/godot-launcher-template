@@ -55,11 +55,17 @@ func _initialize() -> void:
 			return
 
 	_test_format_entries()
+	# The history of the default branch's builds, whatever build the checkout is stamped as.
+	var stamped: String = _bi.release_branch
+	_bi.release_branch = ""
 	_test_full_changelog()
 	_test_pending_and_has_notes()
 	_test_more_changelog()
 	_test_history_outlives_a_short_manifest()
+	_test_own_notes_under_an_update()
+	_test_changelog_on_a_branch()
 	_test_changelog_streams()
+	_bi.release_branch = stamped
 	_test_mount_staged_content()
 	_test_mount_edge_cases()
 	_test_checksum_at_mount()
@@ -410,6 +416,10 @@ func _test_history_outlives_a_short_manifest() -> void:
 	eq(_after_check([_entry(3, ["three"]), {"changes": []}])[1], {3: ["three"], 2: ["two"]},
 		"an entry with no version does not cut the history off")
 
+	# nor does one below 1 stay in the cache for good
+	_us._write_json(_us.CHANGELOG_CACHE_PATH, {"changelog": [_entry(2, ["two"]), _entry(0, ["zero"]), _entry(-1, ["none"])]})
+	eq(_after_check([_entry(3, ["three"])])[1], {3: ["three"], 2: ["two"]}, "a cached entry that is no release is not carried on")
+
 	# only releases with notes count against the cap, and it holds
 	_reset_build(1)
 	_after_check(range(10, 0, -1).map(func(v: int) -> Dictionary: return _entry(v, ["n"])))
@@ -424,6 +434,50 @@ func _test_history_outlives_a_short_manifest() -> void:
 	_after_check(range(130, 100, -1).map(func(v: int) -> Dictionary: return _entry(v, ["n"])))
 	eq(_noted(_us.full_changelog()).keys(), range(130, 100, -1), "a manifest that lists more is kept whole, with nothing added")
 	_reset_build(2)
+
+
+## The notes built into the app are the app build's. A content update running on top of it
+## never shows them as its own, least of all one with no notes (#51).
+func _test_own_notes_under_an_update() -> void:
+	_reset_build(5, ["built in"])
+	_bi.content_version = 8
+	eq(_noted(_us.full_changelog()), {5: ["built in"]}, "an update runs, offline and uncached: the app build's notes, as its own")
+	eq(_after_check([_entry(8, []), _entry(7, ["seven"]), _entry(5, ["five"])]),
+		[{7: ["seven"], 5: ["five"]}, {7: ["seven"], 5: ["five"]}], "a chore-only update runs: it shows no notes of its own")
+	_reset_build(5, ["built in"])
+	_bi.content_version = 8
+	eq(_after_check([_entry(8, []), _entry(7, ["seven"])])[0], {7: ["seven"], 5: ["built in"]},
+		"a chore-only update runs, in a history that stops short of the app build: both in their place")
+	eq(_us.full_changelog().map(func(e: Dictionary) -> String: return str(e.get("version_name", ""))).back(), "own",
+		"with the app build's version name")
+	_reset_build(2)
+
+
+## A branch build's notes are everything since the latest release, so the ones of its earlier
+## builds are copies: it shows and keeps its manifest's alone, and still loses nothing (#51).
+func _test_changelog_on_a_branch() -> void:
+	_bi.release_branch = "dev"
+	# No release on the default branch yet, so each manifest lists its own build alone.
+	_reset_build(24, ["a"])
+	_after_check([_entry(25, ["b", "a"])])
+	_bi.base_content_version = 26
+	_bi.content_version = 26
+	var after := {26: ["c", "b", "a"]}
+	eq(_after_check([_entry(26, ["c", "b", "a"])]), [after, after],
+		"on a branch: an earlier build's notes are not listed again, on screen or on disk")
+	# The app is still build 24, and 26 an update of it.
+	_bi.base_content_version = 24
+	eq(_after_check([_entry(26, ["c", "b", "a"])]), [after, after], "on a branch: nor the app build's under an update of it")
+	eq(_after_check([_entry(27, [])]), [after, after], "on a branch: a manifest with no notes at all still loses nothing")
+
+	# A branch with fewer commits than the default one's oldest release listed.
+	_reset_build(55)
+	_after_check([_entry(60, ["released"]), _entry(55, ["b", "a"])])
+	after = {60: ["released"], 56: ["c", "b", "a"]}
+	eq(_after_check([_entry(60, ["released"]), _entry(56, ["c", "b", "a"])]), [after, after],
+		"on a branch behind the releases: nor there")
+	_reset_build(2)
+	_bi.release_branch = ""
 
 
 ## The history of one stream is never continued with another's (#51).

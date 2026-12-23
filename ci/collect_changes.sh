@@ -5,8 +5,11 @@
 #   build/notes/changes.json    - this release's changes, as a JSON string array
 #   build/notes/previous.json   - the latest release's manifest, if there is
 #                                 one, so its changelog can be carried forward
-# and one for the release page, which publish_release.sh reads when it is there:
-#   build/notes/changes_full.json - the same changes without the cap on their number
+# and one for the release page, which publish_release.sh reads when it is there, and
+# decides whether to list:
+#   build/notes/changes_full.json - {"changes": the same changes without the cap on their
+#                                 number, "whole_history": whether they start at the
+#                                 first commit, for want of an earlier release}
 #
 # Carrying the history forward matters: a player who is several releases behind
 # should see everything that happened since their build, not only the newest
@@ -96,28 +99,7 @@ if [[ -n "$PREV_COMMIT" ]]; then
 	fi
 fi
 
-# Whether the release page lists the changes past the cap (#113). FULL_RELEASE_NOTES, a
-# repository variable, says "on" or "off". Without it: on, except on a separate releases
-# repository, which is public when this code may not be. A game that has shown its players
-# twenty commit subjects a release publishes more of them only when it says so.
-SEPARATE_REPO=false
-if [[ -n "${GITHUB_REPOSITORY:-}" && "${RELEASE_REPO,,}" != "${GITHUB_REPOSITORY,,}" ]]; then
-	SEPARATE_REPO=true
-fi
-LIST_ALL=true
-if [[ "$SEPARATE_REPO" == true ]]; then
-	LIST_ALL=false
-fi
-case "${FULL_RELEASE_NOTES:-}" in
-	"") ;;
-	on) LIST_ALL=true ;;
-	off) LIST_ALL=false ;;
-	*)
-		# The shorter page: what is published cannot be taken back.
-		LIST_ALL=false
-		echo "::warning::FULL_RELEASE_NOTES is neither \"on\" nor \"off\", so the release page lists what the game shows, as with \"off\"."
-		;;
-esac
+WHOLE_HISTORY=false
 if [[ -z "$RANGE" ]]; then
 	# Release tags are "v<name>+<content_version>", and content_version is the commit
 	# count, so sorting numerically on the suffix gives the true previous release.
@@ -138,22 +120,17 @@ if [[ -z "$RANGE" ]]; then
 			echo "No previous release found; describing the whole history."
 		fi
 		RANGE="HEAD"
-		# Not every commit there has ever been on a separate repository's release page, even
-		# with the variable on: with no tags here, a manifest that failed to download is
-		# enough to get to this point.
-		if [[ "$SEPARATE_REPO" == true ]]; then
-			LIST_ALL=false
-		fi
+		WHOLE_HISTORY=true
 	fi
 fi
 
 # Subject lines only, newest first, merges dropped.
 git log --no-merges --pretty=format:%s "$RANGE" > "$OUT_DIR/changes.txt" || true
 
-python3 -I - "$OUT_DIR" "$RERUN" "$LIST_ALL" <<'PY'
+python3 -I - "$OUT_DIR" "$RERUN" "$WHOLE_HISTORY" <<'PY'
 import json, sys
 
-out_dir, rerun, list_all = sys.argv[1], sys.argv[2] == "true", sys.argv[3] == "true"
+out_dir, rerun, whole_history = sys.argv[1], sys.argv[2] == "true", sys.argv[3] == "true"
 
 # The cap on the notes players are shown in the game. The manifest and the notes baked
 # into the build both read changes.json, so they show the same lines: the manifest is
@@ -173,7 +150,8 @@ def capped(changes):
     return changes[: MAX_LINES - 1] + ["…and %d more changes." % more]
 
 
-with open(out_dir + "/changes.txt", encoding="utf-8") as fh:
+# A subject can hold any bytes, and one that is not UTF-8 is no reason to stop a release.
+with open(out_dir + "/changes.txt", encoding="utf-8", errors="replace") as fh:
     lines = [line.strip() for line in fh if line.strip()]
 # Drop the housekeeping commits nobody wants in a player-facing patch note.
 NOISE = ("bump ", "chore", "ci:", "wip", "merge ", "revert ")
@@ -193,10 +171,9 @@ if rerun:
         pass
     if capped(full) != changes:
         full = changes
-if not list_all:
-    full = changes
 
-for name, notes in (("changes.json", changes), ("changes_full.json", full)):
+for name, notes in (("changes.json", changes),
+                    ("changes_full.json", {"changes": full, "whole_history": whole_history})):
     with open(out_dir + "/" + name, "w", encoding="utf-8") as fh:
         json.dump(notes, fh, indent=2)
 print(f"{len(changes)} change(s) collected")
