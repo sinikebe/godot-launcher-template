@@ -5420,7 +5420,8 @@ func _launch_update(releases: int, files: Dictionary, start_files := true, key :
 	var version := _ahead(releases)
 	var path: String = _bi.CONTENT_DIR.path_join("content-%d.pck" % version)
 	_write_pack(path, files, start_files, key)
-	_bi.write_state({"content_version": version, "pack_path": path, "branch": _bi.release_branch,
+	# The stamp's branch: _bi.release_branch is what an earlier test left there.
+	_bi.write_state({"content_version": version, "pack_path": path, "branch": _bi.BuildVersion.RELEASE_BRANCH,
 			"size": FileAccess.get_file_as_bytes(path).size(), "sha256": FileAccess.get_sha256(path)})
 	return ExportedBuildInfo.new()
 
@@ -5528,7 +5529,7 @@ func _test_deleted_files() -> void:
 	eq([_levels(), FileAccess.file_exists(_bi.CONTENT_MASK_PATH)], [["one.txt"], true], "(setup) an update that hides a level")
 	launch.free()
 	ProjectSettings.load_resource_pack(APP_PACK, true)
-	_bi.write_state({"content_version": 0, "pack_path": _bi.CONTENT_DIR.path_join("content-%d.pck" % _ahead(8)), "branch": _bi.release_branch})
+	_bi.write_state({"content_version": 0, "pack_path": _bi.CONTENT_DIR.path_join("content-%d.pck" % _ahead(8)), "branch": _bi.BuildVersion.RELEASE_BRANCH})
 	launch = ExportedBuildInfo.new()
 	eq([launch.active_pack_path, launch.config.game_title, _levels(), launch.active_build_has(hooks)],
 			["", "the app", ["one.txt", "two.txt"], true], "back to the app's own content: every file of it")
