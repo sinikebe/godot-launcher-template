@@ -40,9 +40,8 @@ new APK/EXE that actually contains the change.
 
 Or what you changed belongs to the installed app even with a pack mounted:
 `version_name` (the corner stamp and a tagline's `{version}` keep the app
-build's; only `content` moves), the launcher line under it, or a
-`LauncherConfig` field newer than that app build. See [Version
-stamp](../README.md#version-stamp).
+build's; on that line only `content` moves), or a `LauncherConfig` field newer
+than that app build. See [Version stamp](../README.md#version-stamp).
 
 ### The app never notices an update
 
@@ -435,7 +434,8 @@ Fix that, and push. A `push_error()` of your own in an autoload or in
 same lines are left out: warnings, and what Godot reports leaving behind as it
 exits. It runs with no window or display, so see the list above for code that
 needs one. A boot that never ends is stopped after two minutes (`BOOT_TIMEOUT`,
-in seconds, under `env:` on the step, changes the limit).
+in seconds, under `env:` on the step, changes the limit). The GDScript tests start the
+launcher too, and read the same variable on theirs.
 
 An error that only the CI machine has can be left out with `BOOT_IGNORE`, an
 extended regular expression set under `env:` on the step: an error line it
@@ -763,7 +763,8 @@ v0.2.0  ·  bin 2  ·  content 13  ·  6721df5d
 launcher 2.7.1  ·  b0f419d7
 ```
 
-It says which app build and content version you are on, and which launcher
-that app build shipped with. A content update can bring newer launcher code
-without changing the second line, so the `content` number on the first line
-matters too.
+It says which app build and content version you are on, and which launcher is
+running. When the second line ends with another version, `(app 2.7.1)`, the app
+was built with that one and still runs part of it, so include the whole line. A
+launcher older than 2.25.0 names only the one the app was built with, even when
+a content update brought a newer one.
