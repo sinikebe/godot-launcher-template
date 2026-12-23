@@ -232,7 +232,8 @@ class CheckAppSide(AppSideBase):
     def test_the_jobs_own_git_configuration_is_not_used_for_it(self):
         # actions/checkout leaves the job's token in it, for every request to github.com.
         env = self.release_elsewhere()
-        self.git("config", "url.file:///nowhere.insteadOf", "https://github.com/me/releases")
+        # Here it would refuse the local repository that stands in for the releases one.
+        self.git("config", "protocol.file.allow", "never")
         self.commit("Sync launcher", {BUILD_INFO: CODE + "var b := 2\n"})
         self.assertIn("since v0.1.0+1,", self.check("--note", **env))
 
