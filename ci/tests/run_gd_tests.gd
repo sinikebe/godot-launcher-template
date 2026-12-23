@@ -93,6 +93,7 @@ func _initialize() -> void:
 	await _test_dialog_input()
 	await _test_first_dialog_fits()
 	await _test_paused_return()
+	await _test_launcher_version()
 	# Last: it hides files from this process's res://, which nothing after it may need.
 	_test_removal_pack()
 	_cleanup()
@@ -5026,7 +5027,7 @@ func _test_builds_dialog() -> void:
 	var follows: bool = _bi.selection_follows_latest
 	_bi.selection_follows_latest = not follows
 	launcher._refresh_update_ui()
-	eq(launcher._version_label.text, _bi.display_version(), "dialog: the version stamp says what runs now")
+	eq(launcher._version_label.text, _us.display_version(), "dialog: the version stamp says what runs now")
 	_bi.selection_follows_latest = follows
 	launcher._refresh_update_ui()
 
@@ -5304,6 +5305,146 @@ func _test_builds_dialog() -> void:
 	_wipe_chosen()
 	_mount_chosen_from_clean(5)
 	_us._finish(_us.State.IDLE, "")
+
+
+# ---------------------------------------------------------------------------
+# The running launcher's version (#43, #44)
+# ---------------------------------------------------------------------------
+
+const VERSION_SCRIPT := "res://addons/launcher/launcher_version.gd"
+const REPORT_PATH := "user://ci_launcher_version.json"
+## The hooks a content update of these tests brings: they say what its launcher shows and
+## sends, and quit.
+const REPORTING_HOOKS := """extends Node
+
+func _launcher_opening(launcher: Control) -> void:
+	# No check of the game's real releases, from a test.
+	BuildInfo.config.check_on_launch = false
+	_report.call_deferred(launcher)
+
+func _report(launcher: Control) -> void:
+	await UpdateService._request("%s", "", false)
+	var file := FileAccess.open("%s", FileAccess.WRITE)
+	file.store_string(JSON.stringify({
+		"content": BuildInfo.content_version,
+		"stamp": launcher._version_label.text,
+		"app_stamp": BuildInfo.display_version(),
+		"app": (load("%s") as Script).get_script_constant_map()["VERSION"],
+		"constant": UpdateService.USER_AGENT,
+	}))
+	file.close()
+	get_tree().quit()
+"""
+
+
+## Answers the next request [param server] gets, and returns its User-Agent headers, or
+## none when no request came.
+func _user_agents_sent(server: TCPServer, msec: int) -> Array:
+	if not await _wait_until(server.is_connection_available, msec):
+		return []
+	var peer := server.take_connection()
+	var got: Array[String] = [""]
+	await _wait_until(func() -> bool:
+		peer.poll()
+		if peer.get_available_bytes() > 0:
+			got[0] += peer.get_utf8_string(peer.get_available_bytes())
+		return got[0].contains("\r\n\r\n"), 5000)
+	peer.put_data("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}".to_utf8_buffer())
+	return Array(got[0].split("\r\n")).filter(func(line: String) -> bool: return line.to_lower().begins_with("user-agent:"))
+
+
+## Starts the launcher as a player does, in a process of its own, with a content update
+## staged that holds [param version_source] as its launcher_version.gd. Returns what its
+## REPORTING_HOOKS wrote, and under "sent" the User-Agent headers of the request they made.
+func _run_with_update(version_source: String, server: TCPServer) -> Dictionary:
+	_wipe()
+	if FileAccess.file_exists(REPORT_PATH):
+		DirAccess.remove_absolute(REPORT_PATH)
+	DirAccess.make_dir_recursive_absolute(_bi.CONTENT_DIR)
+	# What that process will be built as: these tests change this one's BuildInfo.
+	var built: Dictionary = (load("res://build_version.gd") as Script).get_script_constant_map()
+	var content := int(built["CONTENT_VERSION"]) + 1
+	var pack: String = _bi.CONTENT_DIR.path_join("content-%d.pck" % content)
+	var url := "http://127.0.0.1:%d/" % server.get_local_port()
+	_write_text("user://marker-version.gd", version_source)
+	_write_text("user://marker-hooks.gd", REPORTING_HOOKS % [url, REPORT_PATH, VERSION_SCRIPT])
+	var packer := PCKPacker.new()
+	packer.pck_start(pack)
+	packer.add_file(VERSION_SCRIPT, ProjectSettings.globalize_path("user://marker-version.gd"))
+	packer.add_file("res://launcher_hooks.gd", ProjectSettings.globalize_path("user://marker-hooks.gd"))
+	packer.flush()
+	_bi.write_state({"content_version": content, "pack_path": pack, "branch": str(built.get("RELEASE_BRANCH", "")),
+			"size": FileAccess.get_file_as_bytes(pack).size(), "sha256": FileAccess.get_sha256(pack)})
+
+	var pid := OS.create_process(OS.get_executable_path(), ["--headless", "--path",
+			ProjectSettings.globalize_path("res://"), "res://addons/launcher/launcher.tscn"])
+	var sent := await _user_agents_sent(server, 30000)
+	if not await _wait_until(func() -> bool: return not OS.is_process_running(pid), 10000):
+		OS.kill(pid)
+	var report: Variant = JSON.parse_string(FileAccess.get_file_as_string(REPORT_PATH)) \
+			if FileAccess.file_exists(REPORT_PATH) else null
+	if FileAccess.file_exists(REPORT_PATH):
+		DirAccess.remove_absolute(REPORT_PATH)
+	_wipe()
+	if not report is Dictionary:
+		return {}
+	eq(int(report["content"]), content, "(setup) the launcher started runs the content update")
+	report["sent"] = sent
+	return report
+
+
+func _test_launcher_version() -> void:
+	var own: Dictionary = (load(VERSION_SCRIPT) as Script).get_script_constant_map()
+	var version: String = own["VERSION"]
+	var agent := "GodotLauncher/%s (+https://github.com/sinikebe/godot-launcher-template)"
+
+	# With no update mounted the app's launcher is the one running, and nothing changes.
+	eq(_us.display_version(), _bi.display_version(), "launcher version: with no update, the stamp is the app's, to the letter")
+	eq(_us.USER_AGENT, agent % version, "launcher version: USER_AGENT holds launcher_version.gd's VERSION")
+	var server := TCPServer.new()
+	eq(server.listen(0, "127.0.0.1"), OK, "(setup) a loopback server")
+	var ask := func() -> void: await _us._request("http://127.0.0.1:%d/" % server.get_local_port(), "", false)
+	ask.call()
+	eq(await _user_agents_sent(server, 5000), ["User-Agent: " + agent % version], "launcher version: a request says it")
+
+	# VERSION is edited by hand, and a header is sent as it is given.
+	for case: Array in [["2.25.0-rc.1+b_7", "2.25.0-rc.1+b_7"], ["2.25.0\n", "2.25.0"], [" 2.25 .0\t", "2.25.0"],
+			["2.25.0\r\nX-Other: 1", "2.25.0X-Other1"], ["2.25.0 (é)/%s", "2.25.0s"], ["", "unknown"], ["\r\n", "unknown"]]:
+		eq(_us._user_agent(case[0]), agent % case[1], "launcher version: the User-Agent for VERSION %s" % var_to_str(case[0]))
+
+	# The launcher line, over what each app there has been puts in its own.
+	var game := "v0.2.0  ·  bin 2  ·  content 13  ·  6721df5d"
+	for case: Array in [
+			["launcher 2.25.0  ·  b0f419d7", "launcher 2.25.0  ·  b0f419d7", "the same launcher"],
+			["launcher 2.25.0  ·  6a3796da", "launcher 2.25.0  ·  b0f419d7", "the same version from another template commit"],
+			["launcher 2.24.0  ·  6a3796da", "launcher 2.25.0  ·  b0f419d7  (app 2.24.0)", "an older app"],
+			["launcher 2.26.0  ·  6a3796da", "launcher 2.25.0  ·  b0f419d7  (app 2.26.0)", "a newer app, under a chosen build"],
+			["launcher 2.24.0", "launcher 2.25.0  ·  b0f419d7  (app 2.24.0)", "an app with no synced commit"],
+			["launcher 1.0.0  ·  local", "launcher 2.25.0  ·  b0f419d7  (app 1.0.0)", "an app that still said local"]]:
+		eq(_us._stamp_running_launcher(game + "\n" + case[0], case[0], "2.25.0", "b0f419d7"), game + "\n" + case[1],
+				"launcher version: the stamp over %s" % case[2])
+	eq(_us._stamp_running_launcher(game, "", "2.25.0", "b0f419d7"), game + "\nlauncher 2.25.0  ·  b0f419d7  (app unknown)",
+			"launcher version: the stamp over an app with no launcher line")
+	eq(_us._stamp_running_launcher(game + "\nlauncher 2.24.0", "launcher 2.24.0", "2.25.0", "local"),
+			game + "\nlauncher 2.25.0  (app 2.24.0)", "launcher version: the stamp with no synced commit of its own")
+
+	# And a real start with an update mounted, since what decides it is the order the
+	# app's scripts and the update's are loaded in.
+	var source := FileAccess.get_file_as_string(VERSION_SCRIPT)
+	var same := await _run_with_update(source, server)
+	eq(same.get("stamp"), same.get("app_stamp", ""), "launcher version: an update with the same launcher leaves the stamp as it was")
+	eq(same.get("sent"), ["User-Agent: " + agent % version], "launcher version: and the User-Agent")
+	var newer := RegEx.create_from_string("(?m)^const VERSION: String = .*$").sub(source, "const VERSION: String = \"99.1.2\"")
+	newer = RegEx.create_from_string("(?m)^const COMMIT: String = .*$").sub(newer, "const COMMIT: String = \"abcd1234\"")
+	var other := await _run_with_update(newer, server)
+	var app_stamp: String = other.get("app_stamp", "")
+	eq(other.get("stamp"), app_stamp.get_slice("\n", 0) + "\nlauncher 99.1.2  ·  abcd1234  (app %s)" % version,
+			"launcher version: the stamp names the launcher an update brought, and the app's")
+	check(app_stamp.get_slice("\n", 1).begins_with("launcher %s" % version), "launcher version: BuildInfo still names the app's")
+	eq(other.get("sent"), ["User-Agent: " + agent % "99.1.2"], "launcher version: a request says the launcher an update brought")
+	eq(other.get("constant"), agent % "99.1.2", "launcher version: and so does USER_AGENT")
+	eq(other.get("app"), version, "launcher version: the app's launcher_version.gd stays the one loaded")
+	server.stop()
 
 
 func _test_removal_pack() -> void:
