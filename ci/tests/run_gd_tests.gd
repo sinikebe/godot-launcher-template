@@ -6471,6 +6471,8 @@ func _test_abandoned_switch(base: Dictionary, offered: Dictionary) -> void:
 	_us._leave_for_app_build(false, true)
 	_bi._sweep_content_dir("")
 	_us._choice_awaits_restart = false
+	# Read again: a second may have passed since, and the choice would be that much short of a day.
+	now = int(Time.get_unix_time_from_system())
 	_us._recover_left_choice(now + _us.LEFT_MAX_AGE)
 	eq([_read_bytes(_bi.STATE_PATH) == state_bytes, FileAccess.file_exists(pack), FileAccess.file_exists(selection_path),
 		_us._choice_awaits_restart, _us._left_asides()], [true, true, false, false, []],
