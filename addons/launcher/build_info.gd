@@ -21,6 +21,10 @@ const DEFAULT_CONFIG_PATH := "res://launcher_config.tres"
 
 const STATE_PATH := "user://update_state.json"
 const CONTENT_DIR := "user://content"
+## The pack that hides what the mounted content update deleted (#120), written afresh at each
+## launch that has something to hide. In CONTENT_DIR, where every launch removes all but the
+## mounted pack, so one an earlier launch wrote is never used again.
+const CONTENT_MASK_PATH := CONTENT_DIR + "/mask.pck"
 const STAGING_DIR := "user://staging"
 ## How long a file this launcher left in staging may sit untouched before a launch removes it.
 const STAGING_MAX_AGE_SECONDS := 86400
@@ -75,9 +79,11 @@ var selection_follows_latest: bool = false
 ## Non-empty when a chosen build was found but could not be used. The choice is dropped,
 ## and the app runs what it would have run without one.
 var selection_error: String = ""
-## The chosen build's own files, relative to res://, as a set. Empty when nothing is
-## chosen or its pack's file table could not be read; see active_build_has().
-var _chosen_files: Dictionary = {}
+## The files of the chosen build or content update running now, relative to res://, as a
+## set. Empty when neither runs, when its pack's file table could not be read, and when a
+## content update leaves the app's other files in sight (_hide_files_update_deleted()); see
+## active_build_has().
+var _shipped_files: Dictionary = {}
 
 ## This game's launcher configuration. Never null -- falls back to defaults so a
 ## missing or broken config file degrades to a plain launcher instead of a crash.
@@ -109,6 +115,9 @@ func _init() -> void:
 	_sweep_builds_dir()
 	# After mounting, so a content update can ship a new title or background.
 	_load_config()
+	# After the config, which says whether to. Never before: an update that ships no config
+	# runs on the app's, and with that hidden the updater would be off for good.
+	_hide_files_update_deleted()
 
 
 func _load_config() -> void:
@@ -248,10 +257,7 @@ func _mount_selected_build() -> bool:
 
 	var pack_path: String = selection["pack_path"]
 	var chosen: Variant = list_pack_files(pack_path)
-	var chosen_files := {}
-	if chosen != null:
-		for file: String in chosen:
-			chosen_files[file] = true
+	var chosen_files := _as_set(chosen) if chosen != null else {}
 	# The mask below hides every built-in file the chosen build lacks, so one that lacks what
 	# the app starts from would leave it unable to open the launcher, at every launch, with the
 	# choice still recorded and nothing on screen to undo it. Only the start files themselves:
@@ -272,8 +278,8 @@ func _mount_selected_build() -> bool:
 		return false
 
 	if chosen != null:
-		_chosen_files = chosen_files
-		_hide_files_not_in_chosen_build(built_in, pack_path.get_base_dir().path_join("mask.pck"))
+		_shipped_files = chosen_files
+		_hide_files_not_shipped(built_in, pack_path.get_base_dir().path_join("mask.pck"), "the chosen build")
 	else:
 		push_warning("[BuildInfo] The chosen build's file table could not be read; files it does not ship stay visible.")
 	content_version = int(selection["content_version"])
@@ -358,6 +364,41 @@ func _default_state_digest() -> String:
 	return FileAccess.get_sha256(STATE_PATH) if FileAccess.file_exists(STATE_PATH) else ""
 
 
+## Hides the app's own copy of every file the mounted content update does not ship (#120), so
+## that a file an update deletes is gone, as it is from the project it was exported from.
+##
+## A chosen build that cannot be masked safely is refused. An ordinary update never is: it ran
+## unmasked before launcher 2.25.0 and still does, with a warning, when its file table cannot
+## be read (an encrypted one), or lacks what this app starts from, as a pack holding only the
+## files that changed does, or one from a project whose autoloads changed without a new
+## binary_version. A game whose packs leave files out on purpose turns this off with
+## LauncherConfig.hide_deleted_files.
+func _hide_files_update_deleted() -> void:
+	if active_pack_path.is_empty() or not selected_tag.is_empty() \
+			or not config.hide_deleted_files or not _can_hide_built_in_files():
+		return
+	var listed: Variant = list_pack_files(active_pack_path)
+	if listed == null:
+		push_warning("[BuildInfo] The content update's file table could not be read; files it does not ship stay visible.")
+		return
+	var shipped := _as_set(listed)
+	var missing := _first_missing_start_file(shipped)
+	if not missing.is_empty():
+		push_warning("[BuildInfo] The content update does not ship %s, which this app starts from; files it does not ship stay visible." % missing)
+		return
+	_shipped_files = shipped
+	# Listed with the update mounted, unlike a chosen build's: what is listed and not the
+	# update's is the app's, all the same.
+	_hide_files_not_shipped(_list_res_files("res://"), CONTENT_MASK_PATH, "the content update")
+
+
+static func _as_set(files: PackedStringArray) -> Dictionary:
+	var entries := {}
+	for file in files:
+		entries[file] = true
+	return entries
+
+
 ## Whether a pack mounted now can hide a file this binary ships. In an exported game every
 ## file under res:// comes from a pack, and a removal entry drops it from the pack table.
 ## Running from the editor, res:// is the project folder, which no pack can hide.
@@ -380,33 +421,38 @@ func _list_res_files(dir: String) -> PackedStringArray:
 	return files
 
 
-## Mounts a pack that hides every file in [param built_in] the chosen build does not ship.
+## Mounts a pack that hides every file in [param built_in] that is not in _shipped_files,
+## those of [param shipped_by], as a warning names it.
 ##
 ## Godot mounts a pack over the binary's own content and cannot unmount that content, so
-## a build older than the binary would otherwise run beside every file added after it: a
-## newer launcher_hooks.gd, a newer translation, a level a folder scan picks up (#120).
+## a build older than the binary would otherwise run beside every file added after it, and
+## an update beside every file it deleted: a launcher_hooks.gd, a translation, a level a
+## folder scan picks up (#120).
 ## PCKPacker.add_file_removal() (Godot 4.4+) writes an entry that drops a path from the
 ## pack table, and mounting a pack of them hides those files from FileAccess, from
 ## ResourceLoader and from folder listings. On Android only the listings: a path looked up
 ## directly falls back to the APK's raw asset, which is why code that probes for an
 ## optional file asks active_build_has().
 ##
-## Rebuilt at every launch that mounts a chosen build. It is a few kilobytes of paths, and
+## Rebuilt at every launch that has files to hide. It is a few kilobytes of paths, and
 ## the list it is built from is this binary's, which an app update changes.
-func _hide_files_not_in_chosen_build(built_in: PackedStringArray, mask_path: String) -> void:
+func _hide_files_not_shipped(built_in: PackedStringArray, mask_path: String, shipped_by: String) -> void:
 	var removals := PackedStringArray()
 	for file in built_in:
-		if not _chosen_files.has(file):
+		if not _shipped_files.has(file):
 			removals.append(file)
 	if removals.is_empty():
 		return
 	if not _write_removal_pack(removals, mask_path) or not ProjectSettings.load_resource_pack(mask_path, true):
-		push_warning("[BuildInfo] Could not hide the %d files the chosen build does not ship; they stay visible." % removals.size())
+		push_warning("[BuildInfo] Could not hide the %d files %s does not ship; they stay visible." % [removals.size(), shipped_by])
 		return
-	print("[BuildInfo] Hid %d files the chosen build does not ship." % removals.size())
+	print("[BuildInfo] Hid %d files %s does not ship." % [removals.size(), shipped_by])
 
 
 ## Writes a pack holding nothing but removal entries for [param paths] to [param out_path].
+## False unless every entry can be read back. PCKPacker reports no failed write, so on a full
+## disk it leaves the pack cut short and says it is done, and Godot takes an entry cut short
+## for a file, by whatever is left of its path, to put over the build's own.
 func _write_removal_pack(paths: PackedStringArray, out_path: String) -> bool:
 	var packer := PCKPacker.new()
 	if packer.pck_start(out_path) != OK:
@@ -414,33 +460,43 @@ func _write_removal_pack(paths: PackedStringArray, out_path: String) -> bool:
 	for path in paths:
 		if packer.add_file_removal("res://" + path) != OK:
 			return false
-	return packer.flush() == OK
+	if packer.flush() != OK:
+		return false
+	var table: Variant = _read_pack_table(out_path)
+	return table != null and table["removed"] == paths and (table["files"] as PackedStringArray).is_empty()
 
 
 ## Whether the build running now ships [param path] itself.
 ##
-## With a chosen build mounted, the answer comes from that build's own file table rather
-## than from res://. On Android a file this binary ships stays reachable by path after the
-## chosen build hides it (see _hide_files_not_in_chosen_build()), so code that probes for
-## an optional file, as the launcher does for launcher_hooks.gd, asks here. An exported
-## script or scene is listed under its .remap and an imported asset under its .import, so
-## those count too. With nothing chosen, or a table that could not be read, it is whether
-## res:// has the file.
+## With a chosen build or a content update mounted, the answer comes from its own file table
+## rather than from res://. On Android a file this binary ships stays reachable by path after
+## it is hidden (see _hide_files_not_shipped()), so code that probes for an optional file, as
+## the launcher does for launcher_hooks.gd, asks here. An exported script or scene is listed
+## under its .remap and an imported asset under its .import, so those count too. With neither
+## mounted, a table that could not be read, or a content update that hides nothing
+## (_hide_files_update_deleted()), it is whether res:// has the file.
 func active_build_has(path: String) -> bool:
-	if _chosen_files.is_empty():
+	if _shipped_files.is_empty():
 		return FileAccess.file_exists(path) or ResourceLoader.exists(path)
 	var file := path.simplify_path().trim_prefix("res://")
-	return _chosen_files.has(file) or _chosen_files.has(file + ".remap") or _chosen_files.has(file + ".import")
+	return _shipped_files.has(file) or _shipped_files.has(file + ".remap") or _shipped_files.has(file + ".import")
 
 
 ## The files a Godot .pck says it holds, relative to res://, read from its directory
 ## without mounting it. null when the directory cannot be read: an encrypted one, a format
 ## this reader does not know, or a file that is short or not a pack. Paths the pack itself
 ## removes are left out, since it does not ship them.
+static func list_pack_files(pack_path: String) -> Variant:
+	var table: Variant = _read_pack_table(pack_path)
+	return table["files"] if table != null else null
+
+
+## The directory of the Godot .pck at [param pack_path]: {files, removed}, the paths it ships
+## and those it hides, or null when it cannot be read. See list_pack_files().
 ##
 ## The layout is core/io/file_access_pack.cpp's: a header, then the directory, which
 ## formats 3 and 4 place at an offset the header gives.
-static func list_pack_files(pack_path: String) -> Variant:
+static func _read_pack_table(pack_path: String) -> Variant:
 	var file := FileAccess.open(pack_path, FileAccess.READ)
 	if file == null or file.get_length() < 32:
 		return null
@@ -466,24 +522,27 @@ static func list_pack_files(pack_path: String) -> Variant:
 		for i in 16:
 			file.get_32()  # reserved
 	var count := file.get_32()
+	var left := file.get_length() - file.get_position()
 	var files := PackedStringArray()
+	var removed := PackedStringArray()
 	for i in count:
 		# Each entry is a path length and a path, then offset, size, md5 and flags: 36 bytes.
-		if file.get_position() + 4 > file.get_length():
+		# Read in one call, not field by field: a launch reads every entry of a mounted update.
+		if left < 4:
 			return null
 		var length := file.get_32()
-		if file.get_position() + length + 36 > file.get_length():
+		left -= 4 + length + 36
+		if left < 0:
 			return null
-		var path := file.get_buffer(length).get_string_from_utf8()
-		file.get_64()  # offset
-		file.get_64()  # size
-		file.get_buffer(16)  # md5
-		if file.get_32() & 2:  # PACK_FILE_REMOVAL: the pack hides this path, not ships it
-			continue
+		var entry := file.get_buffer(length + 36)
 		# As PackedData::add_path() files it. A path listed any other way would not match the
-		# built-in one, and the mask would hide the chosen build's own copy.
-		files.append(path.simplify_path().trim_prefix("res://"))
-	return files
+		# built-in one, and the mask would hide the mounted build's own copy.
+		var path := entry.slice(0, length).get_string_from_utf8().simplify_path().trim_prefix("res://")
+		if entry[length + 32] & 2:  # PACK_FILE_REMOVAL: the pack hides this path, not ships it
+			removed.append(path)
+		else:
+			files.append(path)
+	return {"files": files, "removed": removed}
 
 
 ## Removes every chosen build but the one mounted now and those the updater keeps

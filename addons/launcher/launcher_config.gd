@@ -104,6 +104,15 @@ var background_stretch: int = 3
 ## Show the status bar and its buttons along the bottom.
 @export var show_update_bar: bool = true
 
+## A file a content update no longer ships is gone once the update runs, as it is from the
+## project, though the installed app still has its own copy (#120). Turn it off when content
+## packs of your own leave out files the app already has: on, those are hidden too. Off, the
+## app's copy of a file an update deletes stays in sight until the next app build, as before
+## launcher 2.25.0. Read from the content update's own config, or the app's when the update
+## ships none, so an update can turn it off for itself. A build chosen in Builds hides them
+## either way. Needs an app built with launcher 2.25.0 or later: an older one hides nothing.
+@export var hide_deleted_files: bool = true
+
 ## A public catalog of the builds this game keeps (#118, #119), as a URL. Set it and
 ## the launcher lets a player choose a branch, or an older build, to run instead of
 ## the latest release. Every build it lists must be a release download of

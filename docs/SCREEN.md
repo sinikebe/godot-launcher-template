@@ -304,11 +304,13 @@ receives the pack sees it, whichever app build they have installed.
   README says for hooks. `ci/check_binary_skew.py` checks the scripts
   `launcher_screen.tscn` names directly. Scripts of the scenes it instances are
   not checked.
-- **Once an app build has shipped the file, keep it.** A content update can
-  replace the file, but never remove it. To go back to the default screen, make
+- **To go back to the default screen, keep the file:** make
   `launcher_screen.tscn` an inherited scene of
   `addons/launcher/screen/default_screen.tscn` (Scene → New Inherited Scene) and
-  change nothing.
+  change nothing. Deleting it is enough only on app builds made with launcher
+  2.25.0 or later, where a [file a content update
+  deletes](UPDATES.md#files-a-content-update-deletes) is gone. Older ones go on
+  showing the copy they shipped.
 - **A copied screen names three launcher files by path**:
   `addons/launcher/screen/default_dialog.tscn`, until you make it local;
   `addons/launcher/theme/launcher_theme.tres`; and, for an inherited screen,

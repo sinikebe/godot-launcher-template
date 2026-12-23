@@ -40,7 +40,9 @@ It is monotonic, moves on every merge, and needs no bookkeeping.
    downloaded) are checked again; a pack that no longer matches is discarded, not
    mounted. Hashing costs about 2 ms per MB on a desktop, so it is cheap next to
    starting the engine. State written before `sha256` was recorded has nothing to
-   compare and mounts as before. A build a tester chose in the launcher's
+   compare and mounts as before. The files the app ships and the pack does not are
+   then hidden: see [Files a content update deletes](#files-a-content-update-deletes).
+   A build a tester chose in the launcher's
    **Builds** dialog comes before all of this, and mounts instead: see
    [Choosing a build](#choosing-a-build).
 3. The main scene loads, already seeing the pack's content. Before the
@@ -329,6 +331,43 @@ if OS.has_feature("web"):
     BuildInfo.config.check_on_launch = false
     BuildInfo.config.show_update_bar = false
 ```
+
+### Files a content update deletes
+
+A pack carries all of your game's files, and Godot mounts it over the app's own,
+which it cannot unmount. So that a file you deleted is gone from the installed app
+too, `BuildInfo` compares the pack's file table with what `res://` holds at each
+launch, and mounts a second, small pack that removes the app's own copy of every
+file the update does not ship: old hooks no longer run, and a removed level or
+translation is no longer listed in its folder. That pack is
+`user://content/mask.pck`, written afresh at each launch, and only when there is
+something to hide. The comparison takes about 15 ms for 8,000 files on a desktop.
+
+The limits are those of [a chosen build](#following-and-pinning): on Android a
+hidden file can still be opened by its path, so ask
+`BuildInfo.active_build_has(path)`, and a folder whose every file was hidden is
+still listed, empty. What Godot loads before `BuildInfo` runs, such as a
+translation listed in Project Settings, is the app's own whatever the update holds.
+
+The update never depends on it. The app's files stay in sight, with a warning in the
+log, and the update runs all the same when:
+
+- the pack's file table cannot be read, because it is encrypted;
+- the pack lacks the main scene or an autoload's script, by the installed app's
+  project settings: it holds only the files that changed, as one from Godot's
+  `--export-patch` does, or an autoload was removed without a `binary_version` bump;
+- the second pack cannot be written, on a full disk for one.
+
+**Packs that leave files out on purpose.** The pipeline here never makes one, but a
+pipeline of your own may, for large assets the app already has. Those files would be
+hidden too, so set `hide_deleted_files = false` in the launcher config the pack
+ships. `BuildInfo` reads the config with the pack mounted: the pack's own, or the
+app's when the pack has none. A build chosen in **Builds** hides them whatever the
+field says.
+
+**It needs a new app build.** Hiding is the installed app's job, so an app built
+before launcher 2.25.0 goes on seeing the files its updates delete. After syncing the
+launcher, ship a `binary_version` bump.
 
 ### What a binary update cannot do on macOS
 
@@ -1053,8 +1092,9 @@ not are hidden, with three limits:
 So code of your own that looks for an optional file by its path should ask
 `BuildInfo.active_build_has(path)`, which answers from the chosen build's own
 file table, as the launcher does for `launcher_hooks.gd` and
-`launcher_screen.tscn`. With nothing chosen it
-answers whether `res://` has the file.
+`launcher_screen.tscn`. With nothing chosen it answers from the [content
+update's](#files-a-content-update-deletes), or, when there is none or it hides
+nothing, whether `res://` has the file.
 
 A chosen build must ship the main scene and every autoload script, and its pack
 must still match the size and checksum it was downloaded with. When it cannot be
