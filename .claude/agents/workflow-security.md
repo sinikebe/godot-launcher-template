@@ -1,6 +1,6 @@
 ---
 name: workflow-security
-description: Read-only security reviewer for the GitHub Actions surface — script injection, secret handling, token scopes, and the Android signing keystore. Use before merging any change to a workflow or to a script that runs beside a secret or a write token (ci/setup_keystore.sh, sync_launcher.sh, check_app_side.py, make_pot.py, publish_release.sh, check_release_repo.sh), and whenever a workflow starts consuming a new external value. Reports findings with a concrete patch; it never edits files itself.
+description: Read-only security reviewer for the GitHub Actions surface — script injection, secret handling, token scopes, and the Android signing keystore. Use before merging any change to a workflow or to a script that runs beside a secret or a write token (such as ci/setup_keystore.sh, sync_launcher.sh, check_app_side.py, make_pot.py, collect_changes.sh, publish_release.sh, check_release_repo.sh), and whenever a workflow starts consuming a new external value. Reports findings with a concrete patch; it never edits files itself.
 tools: Read, Grep, Glob, Bash
 model: inherit
 ---

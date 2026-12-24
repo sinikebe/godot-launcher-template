@@ -215,10 +215,12 @@ which is another build's: `full_changelog()` shows one or the other.
 **Nothing switches builds without saying so first.** The Builds dialog in
 `launcher.gd` switches and downloads nothing until the player confirms a page that says
 what will happen: then `_do_choose()` calls `choose_build()`, or `_do_return()`
-calls `return_to_default()`, and nothing else in the launcher calls either. Install
-latest on the app's own stream (#143) is an ordinary update: its page runs the usual check
-as it opens (`_check_stream()`), and confirming it, `_do_install_stream_update()` takes the
-update that page offered and no other. The one page that writes without a confirmation is the kept builds' limit (#133):
+calls `return_to_default()`, and nothing else in the launcher calls either. With nothing
+chosen, Install latest on the app's own stream (#143) is an ordinary update: its page runs
+the usual check as it opens, unless an update is offered already or a restart is due
+(`_check_stream()`), and once confirmed `_do_install_stream_update()` takes the update that
+page offered and no other. With a build chosen or a switch pending, it is a return to that
+stream. The one page that writes without a confirmation is the kept builds' limit (#133):
 `_choose_kept_limit()` calls `set_kept_builds_limit()`, which switches no build,
 removes nothing before the next launch and can be undone until then, and its rows
 wait `_confirm_delay_msec` once the page opens, as a confirm button does. Before
