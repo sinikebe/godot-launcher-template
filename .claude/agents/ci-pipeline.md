@@ -17,9 +17,10 @@ convention:
 1. `ci/install_godot.sh` — pinned editor + export templates into the exact paths
    Godot looks in, so every later command is a plain `godot ...`.
 2. `ci/collect_changes.sh` — patch notes for this release into
-   `build/notes/changes.json`, plus the previous manifest for carry-forward.
-   **Must run before step 3**: `prepare_build.sh` bakes these notes into the
-   binary so the app can show its own changelog with no network.
+   `build/notes/changes.json`, plus the previous manifest for carry-forward, and
+   `changes_full.json`, the same notes without the 20-line cap, for the release
+   page alone. **Must run before step 3**: `prepare_build.sh` bakes the capped
+   notes into the binary so the app can show its own changelog with no network.
 3. `ci/prepare_build.sh` — writes `build_version.gd` and stamps the Android
    version into `export_presets.cfg`. Workspace-only; never committed.
 4. Export APK / EXE / content packs, and the Linux build when
@@ -31,7 +32,15 @@ convention:
 6. `ci/make_manifest.py` — hashes every artifact, writes the manifest the app
    polls, and stops a release whose desktop files changed without a
    `binary_version` bump.
-7. `ci/publish_release.sh` — creates or refreshes the GitHub release.
+7. `ci/publish_release.sh` — creates or refreshes the GitHub release, then runs
+   `ci/check_app_side.py`, which warns when launcher files built into the app differ
+   from those of the oldest app that is not offered a new one (#53). It never fails a
+   release.
+
+`release.yml` runs `ci/check_release_repo.sh` before all of these, so a missing
+token fails in seconds. `ci.yml` runs steps 1 to 4 on every pull request, and
+`ci/release_dry_run.sh` rehearses 5 to 7 with the `run:` blocks it takes out of
+`release.yml` and a stand-in for `gh`.
 
 ## Things that will bite you
 
@@ -42,8 +51,19 @@ what players already have.
 
 **Release tags are `v<version_name>+<content_version>`.** The `+` must be
 percent-encoded in manifest URLs (`make_manifest.py` does this with
-`urllib.parse.quote`). `collect_changes.sh` finds the previous release by
-sorting numerically on the suffix.
+`urllib.parse.quote`).
+
+**Patch notes start at the commit the latest release was built from**, which its
+`manifest.json` records. The newest release tag, sorted numerically on the suffix,
+is the fallback, and the whole history the last one. On the commit that release was
+built from, a re-run repeats its notes, and never starts from the tag on that very
+commit: that found no notes, and published none over the real ones (#51).
+
+**What the release page publishes is decided in `publish_release.sh` alone (#113).**
+`FULL_RELEASE_NOTES`, a repository variable, is `on` or `off`. Unset, it is on, and off
+with a separate `RELEASE_REPO`: that one is public and the code may not be. A list that
+could be the whole history (`whole_history`) never goes to a separate repository, even
+with `on`. Nothing published can be taken back, so any doubt means the shorter page.
 
 **Asset names must stay stable across releases.** The app fetches
 `/releases/latest/download/<name>`, which only resolves if `<name>` does not
@@ -65,6 +85,10 @@ on `LauncherConfig`.
   failing command in a pipeline aborts *before* any friendly error message you
   wrote after it.
 - `shellcheck --severity=warning ci/*.sh` is what CI runs. Make it pass.
+- Every `python3` in a script or a workflow runs with `-I`, and every `ci/*.py`
+  drops its own directory from `sys.path` before any other import, so that no
+  module committed beside them stands in for `json` (#74).
+  `ci/tests/test_ci_hardening.py` checks both.
 - `$GITHUB_OUTPUT` takes one `key=value` per line; a multi-line value needs a
   heredoc delimiter or it corrupts the output file.
 - Scripts resolve their own root (`ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"`)
@@ -72,9 +96,11 @@ on `LauncherConfig`.
 - `ci/sync_launcher.sh` overwrites itself while running, which is why the
   workflow copies it to `$RUNNER_TEMP` first. Preserve that.
 - `sync-launcher.yml` runs nothing the template supplies: only the game's own
-  copy of `ci/sync_launcher.sh`, which copies files, then git and gh. Its one job
-  can write, so it must never run a synced `ci/*.sh`, the project or Godot after
-  the sync (#23, #100). Those run in `ci.yml` on the sync's pull request, whose
+  copies of `ci/sync_launcher.sh`, which copies files, and of
+  `ci/check_app_side.py` and the `ci/make_pot.py` it reads GDScript with, set aside
+  before `ci/` is replaced; then git and gh. Its one job can write, so it must never
+  run a synced script, the project or Godot after the sync (#23, #100). Those run in
+  `ci.yml` on the sync's pull request, whose
   run GitHub holds until someone with write access selects "Approve workflows to
   run".
 - Files are LF-normalised by `.gitattributes`; a CRLF shell script fails on the
@@ -85,9 +111,10 @@ on `LauncherConfig`.
 Most of the pipeline runs locally without Godot. Use it:
 
 ```bash
+python3 -I -B -m unittest discover -s ci/tests -v
 bash ci/collect_changes.sh
 bash ci/prepare_build.sh
-python3 ci/make_manifest.py --repo owner/game --version-name 0.1.0 \
+python3 -I ci/make_manifest.py --repo owner/game --version-name 0.1.0 \
   --binary-version 1 --content-version 2 --commit abc12345 --tag 'v0.1.0+2' \
   --changes-file build/notes/changes.json \
   --artifact binary:android:<some file> --out /tmp/manifest.json

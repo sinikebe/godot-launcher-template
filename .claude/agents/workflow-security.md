@@ -36,8 +36,12 @@ does not use. Note that a token scoped to `contents` cannot write
 `.github/workflows/` — that limitation is load-bearing in the sync design.
 
 `sync-launcher.yml` is one job, `pull-request` (#23, #100). It holds the write
-scopes, so it runs nothing the template supplies: only the game's own copy of
-`ci/sync_launcher.sh`, which copies files, then git and gh, and it uses no cache.
+scopes, so it runs nothing the template supplies, and it uses no cache. What it runs
+is the game's own: `ci/sync_launcher.sh`, which copies files, and `ci/check_app_side.py`
+with `ci/make_pot.py`, set aside before `ci/` is replaced; then git and gh.
+`check_app_side.py` (#53) reads what the sync brought in as text, and must never import
+or run it. What it prints goes into the pull request body and the job log, so it holds
+only its own words, a tag its pattern allows, or a commit hash.
 The template's `ci/*.sh`, the Godot they install and the project first run in
 `ci.yml` on the sync's pull request, whose run GitHub holds until someone with
 write access selects "Approve workflows to run". What that run saves to the
@@ -59,6 +63,24 @@ the sync's rules.
   `env:`, where Actions masks them
 - keep the keystore under `$RUNNER_TEMP`, outside the workspace, so no release
   or artifact glob can sweep it up; delete it in an `always()` step
+
+`RELEASE_TOKEN`, for a game that publishes to a separate public repository, reaches
+only the steps of `release.yml` that call `gh`. `ci/check_release_repo.sh` refuses a
+classic token, which reaches every repository its owner can.
+
+**What a release makes public.** With a separate `RELEASE_REPO` the code may be private,
+and a commit subject on the release page is part of it. There the page lists more than
+the 20 lines players see only with `FULL_RELEASE_NOTES` set to `on`, and never a list that
+could be the whole history (#113). `ci/publish_release.sh` decides, where it publishes, so
+that no workflow that leaves a variable out can publish more. Flag anything that sends
+more of a private repository there.
+
+**Planted Python.** Python looks for a module beside the script or in the current
+directory before its own library, so a `.pyc` committed there, which a diff shows only as
+a binary file, would run as `json` with the signing key in reach (#74). Every `python3`
+runs with `-I`, every `ci/*.py` drops its own directory from the import path, and `ci.yml`
+rejects a committed compiled module before any Python runs. Flag a call without `-I`, and
+anything that runs Python before that step.
 
 **Cache as a disclosure channel.** Actions caches on the default branch are
 readable from fork pull-request workflows. Anything cached is effectively

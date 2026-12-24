@@ -17,15 +17,38 @@ failure; the inline comments explain most of them.
 anything else. It mounts a staged content pack in `_init()`, which must happen
 before any scene or script is loaded out of `res://`.
 
+**Four scripts are the app's, the rest are the update's (#53, #70).** BuildInfo mounts
+the pack, so `build_info.gd` and what it compiles with (`launcher_config.gd`,
+`launcher_version.gd` and `build_version.gd`) stay as they were built into the installed
+app. Everything else here comes from the content update, and can meet the BuildInfo of
+any app build a game ever shipped. So reach a member that not every version of those four
+has by name (`"x" in BuildInfo`, `config.get()`, `has_method()`), with the older
+behaviour as the fallback: a direct read stops the function in an older app, the
+updater's included. `ci/check_binary_skew.py` fails on one. A change to `build_info.gd`
+or `launcher_config.gd` reaches players only with the game's next `binary_version` bump
+(`ci/check_app_side.py` says when one is due), and no update can repair a mistake in
+them: when in doubt there, do what the older app did.
+
 **`preload`, never `load`, for the build stamp.** `build_info.gd` does
 `const BuildVersion := preload("res://build_version.gd")`. `preload` resolves at
 compile time, i.e. before any pack is mounted, so it always describes the
 binary itself and never a pack shadowing it. Converting it to `load()` silently
-breaks update detection.
+breaks update detection. Read a constant added since by name, as `RELEASE_BRANCH` is
+(#59): a game's committed `build_version.gd` is not synced, and a constant it lacks is a
+parse error in the first autoload.
+
+**There are two launcher versions, and the running one is the update's (#43, #44).**
+`BuildInfo.launcher_version()` names the app's. `UpdateService.running_version` names the
+running one, from `running_version.gd`, whose constants are worked out as it compiles.
+So nothing may load that script before the mount, and nothing may read
+`launcher_version.gd` with `load()` instead: it returns the app's copy. A version file
+with a mistake in it reads "unknown" and must leave the updater working. The version
+goes into every request through `_user_agent()`, which drops what a header may not hold.
 
 **Config loads after the mount.** `_load_config()` runs after
 `_mount_selected_build()` / `_mount_staged_content()` so a content update can ship
-a new title or background. Never reorder these.
+a new title or background. `_hide_files_update_deleted()` runs last, since the config
+says whether to. Never reorder these.
 
 **Packs are stored per version.** `user://content/content-<n>.pck`. A pack
 mounted by this process stays locked for the life of the process on Windows, so
@@ -37,6 +60,8 @@ through a link, and never anything nested; it spares the mounted one and those i
 `user://launcher_kept_builds.json` made for this `binary_version`, ten at most
 (#133). Pack-side code only edits that list, and never deletes a build directory
 itself: the running pack is reopened by path for every read, and locked on Windows.
+The running build is never one of the kept: `_read_kept_file()` leaves it out, as an
+updater from before 2.17.0 can leave it on the list (#136).
 
 **A desktop app build goes in whole or not at all (#140).** On Windows and Linux an
 app build is its executable plus the files the manifest lists beside it (a
@@ -111,9 +136,11 @@ build newer than the chosen one: until then its update offer has nothing to offe
 
 **A chosen build sees only its own files, nearly.** Godot cannot unmount the app's
 built-in content, so in an exported game `BuildInfo` mounts a pack of `PCKPacker`
-removal entries for every built-in file the chosen build lacks (#120 is the same
-overlay for ordinary updates). It first refuses a chosen build that lacks the main
-scene or an autoload's script, which the mask would otherwise hide at every launch.
+removal entries for every built-in file the chosen build lacks. It first refuses a chosen
+build that lacks what the engine starts this app from, which the mask would otherwise hide
+at every launch: the main scene its platform has, an autoload's script, or the app's own
+TLS certificates (`_engine_start_paths()`). Those are read before any mount, because a pack
+with a file moved gives its `uid://` another path.
 It does not look further: a pack that lists those but lacks what they need (a theme,
 a script they load) would still fail at every launch. A pack CI exports cannot be
 like that, since the preset exports every resource; a canary for it was tried and
@@ -123,6 +150,19 @@ through the APK's raw asset, so code that probes for an optional file asks
 `BuildInfo.active_build_has()`, by name, as the hooks probe in `launcher.gd` does; a
 folder whose every file was hidden is still listed, empty; and a chosen pack with
 an encrypted directory cannot be read, so it mounts without a mask, with a warning.
+
+**An ordinary update hides what it deleted only when the game asks (#120).**
+`LauncherConfig.hide_deleted_files` is off by default, and read from the update's config.
+With it on, `_hide_files_update_deleted()` mounts the same kind of mask,
+`user://content/mask.pck`. Unlike a chosen build, an update is never refused: in any doubt
+the app's files stay in sight, with a warning. That is for a table it cannot read, a pack of
+only the files that changed (`_is_whole_export()`), a missing start file, or a mask it
+cannot write whole and read back. What that misses, the trial catches: `_may_hide()` writes
+to `user://launcher_hidden_files.json` before anything is hidden, `_ready()` marks it passed one
+frame later if `_has_started()`, and an app that did not get there hides nothing from its
+next launch on, while that update is the one staged. Keep the record written first, and
+`_shipped_files` empty when nothing is to be hidden, so that `active_build_has()` answers
+from `res://`.
 
 **Nothing is installed without a checksum match.** Every download is hashed and
 compared against the manifest's `sha256`. An artifact with no checksum is
@@ -159,6 +199,13 @@ last, by `BuildInfo.write_selection()`, once the pack is in place and verified;
 nothing may write `update_state.json` after it in the same switch, or the next
 launch drops the choice. A chosen build's changelog is cached beside its pack,
 never in `CHANGELOG_CACHE_PATH`, which belongs to the app's own stream.
+
+**A manifest's patch notes never replace the cached ones (#51).** A release that could not
+read the manifest before it lists its own notes alone, so `_continued()` adds what the
+cache has: releases older than the oldest one listed, up to `MAX_CACHED_RELEASES` with
+notes, and the notes of a release listed with none. A release missing from within the
+manifest's own range was withdrawn, and stays out. So do a branch's own earlier builds when
+the manifest has notes, which repeat theirs.
 
 **Nothing switches builds without saying so first.** The Builds dialog in
 `launcher.gd` only reads the updater until the player confirms a page that says
@@ -281,34 +328,35 @@ Match the surrounding code, which is consistent and deliberate:
 ## Async and re-entrancy
 
 A function containing `await` is a coroutine. `UpdateService` guards concurrent
-entry with `_busy`, and the UI disables its button while
-`CHECKING`/`DOWNLOADING`/`VERIFYING`. When you add a state, update
-`status_text()`, `_refresh_update_ui()`, and the `_busy` handling together —
-they are three views of one machine and drift between them is the usual bug.
+entry with `_busy`, and the update button reads Cancel while `is_busy()`. When you
+add a state, update `status_text()`, `_fill_update_parts()`, `is_busy()` and the
+`_busy` handling together — they are views of one machine and drift between them is
+the usual bug.
 
 ## Verifying your work
 
-There is a small test suite -- `ci/tests/` -- and the import-and-boot check is the
-safety net behind it. The tests cover the changelog formatting, the pack mount guards,
-`ci/make_manifest.py`, the release scripts `ci/collect_changes.sh`, `ci/prepare_build.sh`,
-`ci/publish_release.sh` and `ci/setup_keystore.sh` (against a fake `gh` and `keytool`), `ci/check_play_scene.sh`
-and `ci/check_boot.sh` (against a fake `godot`: they boot `play_scene` and the main scene and fail on what is
-logged, because Godot exits 0 after an error), and a rehearsal of the end of
-`release.yml` (`ci/release_dry_run.sh`); an upload to GitHub and the install-over-the-old-version path
-are still untested.
-
-```bash
-python3 -I -B -m unittest discover -s ci/tests -v
-HOME=$(mktemp -d) ~/godot/godot --headless --path . --script ci/tests/run_gd_tests.gd
-```
-
-Use a scratch `HOME`: the GDScript tests write to `user://` and refuse to run over
-existing launcher state. Then import and boot:
+Import first, then run what `ci.yml` runs on a launcher change:
 
 ```bash
 ~/godot/godot --headless --path . --import
+HOME=$(mktemp -d) ~/godot/godot --headless --path . --script ci/tests/run_gd_tests.gd
 bash ci/check_boot.sh
+bash ci/check_launcher_screen.sh
+python3 -I ci/check_binary_skew.py
+python3 -I ci/make_pot.py --check
+python3 -I -B -m unittest discover -s ci/tests -v
+bash ci/check_launcher_version.sh origin/main HEAD
 ```
+
+- **`run_gd_tests.gd`** drives the real `BuildInfo`, `UpdateService` and launcher. Use a
+  scratch `HOME`: it writes to `user://` and refuses to run over existing launcher state.
+  It passed only when its last line says `0 failed` and it logged no `SCRIPT ERROR`: an
+  error ends the test it is in, and the checks after it never run. Run it on a stamped
+  checkout too (`ci/prepare_build.sh`, in a copy), as CI does.
+- **`make_pot.py --check`** compares line numbers as well, so run `python3 -I
+  ci/make_pot.py` after any edit to a launcher script, whether or not its text changed.
+- **`check_launcher_version.sh`** wants `VERSION` in `launcher_version.gd` raised by any
+  change under `addons/launcher/`. It reads commits, so commit first.
 
 Read what the boot logs, never just its exit status: Godot exits 0 after a parse
 error, a bad preload or a broken scene reference (#71), so a bare `--quit-after`
@@ -317,11 +365,15 @@ autoload and fails on any line that begins `ERROR:`, `SCRIPT ERROR:` or
 `SHADER ERROR:`, except Godot's report at exit of what was left behind and a line a
 game's `BOOT_IGNORE` matches; a non-zero exit or a boot that outlasts
 `BOOT_TIMEOUT` fails it too. It sees about a second of boot: not an error behind a
-timer or a download. The
-tests above cover the changelog formatting and the staged-pack mount decision, but
-not version comparison in `check_for_updates()`, the download and install steps, or
-anything Android-specific -- reason about those directly, and state plainly which of
-your claims you verified by running something and which you derived by reading.
+timer or a download.
+
+The tests run from the project folder, where no pack can hide a file and no app build
+installs. So they do not show what an exported app does with a real pack, a download from
+GitHub, an install over the old version, or anything on Android. For a change to the
+mount, the masks or the start of the app, export a Linux app and packs, and launch it
+three times: what one launch records decides the next. Reason about the rest directly,
+and state plainly which of your claims you verified by running something and which you
+derived by reading.
 
 When Godot is not available in the environment, say so rather than implying the
 check passed.
