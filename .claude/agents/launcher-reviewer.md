@@ -23,11 +23,14 @@ the pack, so `build_info.gd` and what it compiles with (`launcher_config.gd`,
 app. Everything else here comes from the content update, and can meet the BuildInfo of
 any app build a game ever shipped. So reach a member that not every version of those four
 has by name (`"x" in BuildInfo`, `config.get()`, `has_method()`), with the older
-behaviour as the fallback: a direct read stops the function in an older app, the
-updater's included. `ci/check_binary_skew.py` fails on one. A change to `build_info.gd`
-or `launcher_config.gd` reaches players only with the game's next `binary_version` bump
-(`ci/check_app_side.py` says when one is due), and no update can repair a mistake in
-them: when in doubt there, do what the older app did.
+behaviour as the fallback. A direct read fails in an older app: a debug build stops the
+function, and the release build players have runs on with null, in the updater too.
+`ci/check_binary_skew.py` fails on one written the ordinary way; its docstring lists what
+it cannot follow. A change to `build_info.gd` or `launcher_config.gd` reaches players only
+with the game's next `binary_version` bump (`ci/check_app_side.py` says when one is due),
+and no update can repair a mistake in them: when in doubt there, do what the older app
+did. Do not make either preload or name another script: that one would become the app's
+as well, and `PINNED` and `APP_SIDE` in those two checks are lists written by hand.
 
 **`preload`, never `load`, for the build stamp.** `build_info.gd` does
 `const BuildVersion := preload("res://build_version.gd")`. `preload` resolves at
@@ -60,8 +63,8 @@ through a link, and never anything nested; it spares the mounted one and those i
 `user://launcher_kept_builds.json` made for this `binary_version`, ten at most
 (#133). Pack-side code only edits that list, and never deletes a build directory
 itself: the running pack is reopened by path for every read, and locked on Windows.
-The running build is never one of the kept: `_read_kept_file()` leaves it out, as an
-updater from before 2.17.0 can leave it on the list (#136).
+The running build is not one of the kept until the player leaves it: `_read_kept_file()`
+takes it out, as an updater from before 2.17.0 can leave it on the list (#136).
 
 **A desktop app build goes in whole or not at all (#140).** On Windows and Linux an
 app build is its executable plus the files the manifest lists beside it (a
@@ -161,8 +164,8 @@ cannot write whole and read back. What that misses, the trial catches: `_may_hid
 to `user://launcher_hidden_files.json` before anything is hidden, `_ready()` marks it passed one
 frame later if `_has_started()`, and an app that did not get there hides nothing from its
 next launch on, while that update is the one staged. Keep the record written first, and
-`_shipped_files` empty when nothing is to be hidden, so that `active_build_has()` answers
-from `res://`.
+`_shipped_files` empty wherever hiding is declined, so that `active_build_has()` then
+answers from `res://`.
 
 **Nothing is installed without a checksum match.** Every download is hashed and
 compared against the manifest's `sha256`. An artifact with no checksum is
@@ -200,18 +203,22 @@ nothing may write `update_state.json` after it in the same switch, or the next
 launch drops the choice. A chosen build's changelog is cached beside its pack,
 never in `CHANGELOG_CACHE_PATH`, which belongs to the app's own stream.
 
-**A manifest's patch notes never replace the cached ones (#51).** A release that could not
-read the manifest before it lists its own notes alone, so `_continued()` adds what the
-cache has: releases older than the oldest one listed, up to `MAX_CACHED_RELEASES` with
-notes, and the notes of a release listed with none. A release missing from within the
-manifest's own range was withdrawn, and stays out. So do a branch's own earlier builds when
-the manifest has notes, which repeat theirs.
+**A manifest's patch notes are not the whole history (#51).** A release that could not read
+the manifest before it lists its own notes alone. So for the app's own stream `_continued()`
+adds what the cache has: releases older than the oldest one listed, up to
+`MAX_CACHED_RELEASES` with notes, and the notes of a release listed with none. Where both
+have notes the manifest's stand, and any other release it does not list, within its range or
+newer, was withdrawn and stays out. So do a branch's own earlier builds when the manifest
+has notes, which repeat theirs. A chosen build's history is never joined with a manifest's,
+which is another build's: `full_changelog()` shows one or the other.
 
 **Nothing switches builds without saying so first.** The Builds dialog in
-`launcher.gd` only reads the updater until the player confirms a page that says
+`launcher.gd` switches and downloads nothing until the player confirms a page that says
 what will happen: then `_do_choose()` calls `choose_build()`, or `_do_return()`
-calls `return_to_default()`, and nothing else in the launcher calls either. The one
-page that writes without a confirmation is the kept builds' limit (#133):
+calls `return_to_default()`, and nothing else in the launcher calls either. Install
+latest on the app's own stream (#143) is an ordinary update: its page runs the usual check
+as it opens (`_check_stream()`), and confirming it, `_do_install_stream_update()` takes the
+update that page offered and no other. The one page that writes without a confirmation is the kept builds' limit (#133):
 `_choose_kept_limit()` calls `set_kept_builds_limit()`, which switches no build,
 removes nothing before the next launch and can be undone until then, and its rows
 wait `_confirm_delay_msec` once the page opens, as a confirm button does. Before
@@ -329,13 +336,13 @@ Match the surrounding code, which is consistent and deliberate:
 
 A function containing `await` is a coroutine. `UpdateService` guards concurrent
 entry with `_busy`, and the update button reads Cancel while `is_busy()`. When you
-add a state, update `status_text()`, `_fill_update_parts()`, `is_busy()` and the
-`_busy` handling together — they are views of one machine and drift between them is
-the usual bug.
+add a state, update `status_text()`, `_fill_update_parts()` (what the button says),
+`_update_action()` (what a press does), `is_busy()` and the `_busy` handling together —
+they are views of one machine and drift between them is the usual bug.
 
 ## Verifying your work
 
-Import first, then run what `ci.yml` runs on a launcher change:
+Import first, then run what CI runs on a launcher change:
 
 ```bash
 ~/godot/godot --headless --path . --import
@@ -349,14 +356,16 @@ bash ci/check_launcher_version.sh origin/main HEAD
 ```
 
 - **`run_gd_tests.gd`** drives the real `BuildInfo`, `UpdateService` and launcher. Use a
-  scratch `HOME`: it writes to `user://` and refuses to run over existing launcher state.
+  scratch `HOME`, and scratch `XDG_*_HOME` dirs where those are set, as `ci.yml` does: it
+  writes to `user://` and refuses to run over existing launcher state.
   It passed only when its last line says `0 failed` and it logged no `SCRIPT ERROR`: an
   error ends the test it is in, and the checks after it never run. Run it on a stamped
   checkout too (`ci/prepare_build.sh`, in a copy), as CI does.
 - **`make_pot.py --check`** compares line numbers as well, so run `python3 -I
   ci/make_pot.py` after any edit to a launcher script, whether or not its text changed.
-- **`check_launcher_version.sh`** wants `VERSION` in `launcher_version.gd` raised by any
-  change under `addons/launcher/`. It reads commits, so commit first.
+- **`check_launcher_version.sh`**, from `launcher-version.yml`, wants `VERSION` in
+  `launcher_version.gd` raised by a change under `addons/launcher/`. It reads commits, and
+  passes over one that is not committed yet, so commit first.
 
 Read what the boot logs, never just its exit status: Godot exits 0 after a parse
 error, a bad preload or a broken scene reference (#71), so a bare `--quit-after`

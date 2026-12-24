@@ -39,8 +39,9 @@ convention:
 
 `release.yml` runs `ci/check_release_repo.sh` before all of these, so a missing
 token fails in seconds. `ci.yml` runs steps 1 to 4 on every pull request, and
-`ci/release_dry_run.sh` rehearses 5 to 7 with the `run:` blocks it takes out of
-`release.yml` and a stand-in for `gh`.
+`ci/release_dry_run.sh` rehearses the rest with a stand-in for `gh`: 5 and 6 with the
+`run:` blocks it takes out of `release.yml`, and 7 by running the script itself, so the
+"Publish release" step's own `env:` is not rehearsed.
 
 ## Things that will bite you
 
@@ -61,9 +62,10 @@ commit: that found no notes, and published none over the real ones (#51).
 
 **What the release page publishes is decided in `publish_release.sh` alone (#113).**
 `FULL_RELEASE_NOTES`, a repository variable, is `on` or `off`. Unset, it is on, and off
-with a separate `RELEASE_REPO`: that one is public and the code may not be. A list that
-could be the whole history (`whole_history`) never goes to a separate repository, even
-with `on`. Nothing published can be taken back, so any doubt means the shorter page.
+with a separate `RELEASE_REPO`: that one is public and the code may not be. When the list
+could be the whole history (`whole_history`), a separate repository gets the 20 lines
+alone, even with `on`. Nothing published can be taken back, so any doubt means the shorter
+page.
 
 **Asset names must stay stable across releases.** The app fetches
 `/releases/latest/download/<name>`, which only resolves if `<name>` does not
@@ -91,8 +93,9 @@ on `LauncherConfig`.
   `ci/tests/test_ci_hardening.py` checks both.
 - `$GITHUB_OUTPUT` takes one `key=value` per line; a multi-line value needs a
   heredoc delimiter or it corrupts the output file.
-- Scripts resolve their own root (`ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"`)
-  so they work from any cwd.
+- Most shell scripts resolve their own root (`ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"`)
+  so they work from any cwd. Run the `ci/*.py` from the repository root: from anywhere
+  else `check_app_side.py` finds no version file and reports that nothing changed.
 - `ci/sync_launcher.sh` overwrites itself while running, which is why the
   workflow copies it to `$RUNNER_TEMP` first. Preserve that.
 - `sync-launcher.yml` runs nothing the template supplies: only the game's own
@@ -117,7 +120,7 @@ bash ci/prepare_build.sh
 python3 -I ci/make_manifest.py --repo owner/game --version-name 0.1.0 \
   --binary-version 1 --content-version 2 --commit abc12345 --tag 'v0.1.0+2' \
   --changes-file build/notes/changes.json \
-  --artifact binary:android:<some file> --out /tmp/manifest.json
+  --artifact binary:android:path/to/some.apk --out /tmp/manifest.json
 ```
 
 Work in a copy of the repo when a script rewrites tracked files, and leave the
