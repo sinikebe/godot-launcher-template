@@ -7119,6 +7119,9 @@ func _test_app_build_switch() -> void:
 		"another app build confirmed": {"branch": "main", "build": build, "follow": false, "offer": false, "app_build": other + 1},
 		"a content offer": {"branch": "main", "build": build, "follow": true, "offer": true},
 	}
+	var states := []
+	var note_state := func(next: int) -> void: states.append(next)
+	_us.state_changed.connect(note_state)
 	for what: String in unconfirmed:
 		var c: Dictionary = unconfirmed[what]
 		var refused: int = await _us._settle_choice(begin.call(c), _us._generation, c, _ok(base))
@@ -7128,8 +7131,8 @@ func _test_app_build_switch() -> void:
 			other, _bi.binary_version], "app switch: %s says to choose it again" % what)
 	eq([_read_bytes(_bi.STATE_PATH), _read_bytes(selection_path)], [state_bytes, selection_bytes],
 		"app switch: nor drops anything")
-	eq(Array(DirAccess.get_files_at(_bi.STAGING_DIR)).filter(func(file: String) -> bool: return file.ends_with(".part")), [],
-		"app switch: nor downloads")
+	_us.state_changed.disconnect(note_state)
+	check(states.has(_us.State.UNAVAILABLE) and not states.has(_us.State.DOWNLOADING), "app switch: nor downloads (%s)" % [states])
 	# The app build the player confirmed goes with the choice: without it, each would be refused.
 	var confirmed := []
 	var note_choice := func(_next: int) -> void: confirmed.append(_us._pending_choice.get("app_build"))

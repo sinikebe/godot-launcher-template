@@ -26,8 +26,9 @@ const DIALOG_OPENING_MSEC: int = 1500
 
 
 func _initialize() -> void:
-	# A game starts on a scene, and its autoloads may ask for the one running (#175).
-	var start: Node = Node.new()
+	# A game starts on a scene, and its autoloads may ask for the one running (#175). It is
+	# not the launcher: a game that goes on to another scene would free it under this check.
+	var start: Control = Control.new()
 	root.add_child(start)
 	current_scene = start
 	_run.call_deferred()
@@ -51,9 +52,6 @@ func _run() -> void:
 	var scene: PackedScene = load("res://addons/launcher/launcher.tscn")
 	var launcher: Node = scene.instantiate()
 	root.add_child(launcher)
-	if current_scene != null:
-		current_scene.free()
-	current_scene = launcher
 	for _frame: int in FRAMES:
 		await process_frame
 	var screen: Node = launcher.get("_screen")

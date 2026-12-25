@@ -8,8 +8,9 @@
 #
 # This makes such a game in a scratch copy of the project, with ci/new_game.sh and
 # then with what a developer changes: the launcher's settings, its screen and hooks,
-# the main scene, an autoload that needs a scene around it, and GDScript warnings
-# taken for errors. Then it runs there what ci.yml runs.
+# the main scene, autoloads that need a scene around them, change it, or cannot be
+# freed before they are ready, and GDScript warnings taken for errors. Then it runs
+# there what ci.yml runs.
 #
 # For the template alone: ci.yml skips it anywhere else.
 #
@@ -84,7 +85,7 @@ extends Control
 
 
 func _ready() -> void:
-	get_tree().change_scene_to_file.call_deferred("res://addons/launcher/launcher.tscn")
+	Scenes.go_to.call_deferred("res://addons/launcher/launcher.tscn")
 GD
 cat > main.tscn <<'TSCN'
 [gd_scene format=3]
@@ -104,12 +105,66 @@ var playing: String = ""
 func _ready() -> void:
 	playing = get_tree().current_scene.scene_file_path
 GD
+cat > scenes.gd <<'GD'
+extends Node
+## Changes the scene, much as Godot's documentation on singletons does.
+
+var scene: Node = null
+var played: Dictionary = {}
+
+
+func _ready() -> void:
+	scene = get_tree().root.get_child(-1)
+
+
+func _process(delta: float) -> void:
+	var before: float = played.get(scene.name, 0.0)
+	played[scene.name] = before + delta
+
+
+func go_to(path: String) -> void:
+	get_tree().current_scene.free()
+	var next: PackedScene = load(path)
+	scene = next.instantiate()
+	get_tree().root.add_child(scene)
+	get_tree().current_scene = scene
+GD
+cat > telemetry.gd <<'GD'
+extends Node
+## Has a thread from before it is ready, and a connection to close as it is freed.
+
+var thread: Thread = Thread.new()
+var leaving: Semaphore = Semaphore.new()
+var peer: StreamPeerTCP = null
+
+
+func _init() -> void:
+	if thread.start(leaving.wait) != OK:
+		push_error("No thread for the telemetry.")
+
+
+func _ready() -> void:
+	peer = StreamPeerTCP.new()
+
+
+func _exit_tree() -> void:
+	leaving.post()
+	var _result: Variant = thread.wait_to_finish()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		peer.disconnect_from_host()
+GD
 cat > launcher_hooks.gd <<'GD'
 extends Node
 
 
 func _launcher_opening(launcher: Control) -> void:
 	launcher.modulate = Color(1.0, 0.95, 0.9)
+	# Straight to the game when started from the editor's program, as in these checks.
+	if OS.has_feature("editor"):
+		Scenes.go_to.call_deferred("res://main.tscn")
 GD
 
 python3 -I - <<'PY'
@@ -128,7 +183,8 @@ def replace(pattern, new):
 
 
 replace(r'^run/main_scene=.*$', 'run/main_scene="res://boot.tscn"')
-replace(r'^UpdateService=.*$', 'UpdateService="*res://addons/launcher/update_service.gd"\nMusic="*res://music.gd"')
+replace(r'^UpdateService=.*$', 'UpdateService="*res://addons/launcher/update_service.gd"\n'
+        'Music="*res://music.gd"\nScenes="*res://scenes.gd"\nTelemetry="*res://telemetry.gd"')
 # Each GDScript warning Godot has by default or leaves off, as an error.
 warnings = """assert_always_false assert_always_true confusable_capture_reassignment confusable_identifier
 confusable_local_declaration confusable_local_usage confusable_temporary_modification deprecated_keyword empty_file
