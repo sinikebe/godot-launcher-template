@@ -8,9 +8,9 @@
 #
 # This makes such a game in a scratch copy of the project, with ci/new_game.sh and
 # then with what a developer changes: the launcher's settings, its screen and hooks,
-# the main scene, autoloads that need a scene around them, change it, or cannot be
-# freed before they are ready, and GDScript warnings taken for errors. Then it runs
-# there what ci.yml runs.
+# the main scene, autoloads that need a scene around them, change it, load from a
+# thread, or cannot be freed before they are ready, and GDScript warnings taken for
+# errors. Then it runs there what ci.yml runs.
 #
 # For the template alone: ci.yml skips it anywhere else.
 #
@@ -156,6 +156,31 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_PREDELETE:
 		peer.disconnect_from_host()
 GD
+cat > loader.gd <<'GD'
+extends Node
+## Reads the saved games in a thread, which hands them over once it has them all.
+
+var thread: Thread = Thread.new()
+var saves: Array[Dictionary] = []
+
+
+func _ready() -> void:
+	if thread.start(_read) != OK:
+		push_error("No thread for the loader.")
+
+
+func _read() -> void:
+	var found: Array[Dictionary] = []
+	for slot: int in 30:
+		OS.delay_msec(10)
+		found.append({"slot": slot})
+	_done.call_deferred(found)
+
+
+func _done(found: Array[Dictionary]) -> void:
+	var _result: Variant = thread.wait_to_finish()
+	saves = found
+GD
 cat > launcher_hooks.gd <<'GD'
 extends Node
 
@@ -184,7 +209,8 @@ def replace(pattern, new):
 
 replace(r'^run/main_scene=.*$', 'run/main_scene="res://boot.tscn"')
 replace(r'^UpdateService=.*$', 'UpdateService="*res://addons/launcher/update_service.gd"\n'
-        'Music="*res://music.gd"\nScenes="*res://scenes.gd"\nTelemetry="*res://telemetry.gd"')
+        'Music="*res://music.gd"\nScenes="*res://scenes.gd"\nTelemetry="*res://telemetry.gd"\n'
+        'Loader="*res://loader.gd"')
 # Each GDScript warning Godot has by default or leaves off, as an error.
 warnings = """assert_always_false assert_always_true confusable_capture_reassignment confusable_identifier
 confusable_local_declaration confusable_local_usage confusable_temporary_modification deprecated_keyword empty_file

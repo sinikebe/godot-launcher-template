@@ -24,25 +24,32 @@ const LAUNCHER: String = "res://addons/launcher"
 ## Where Godot keeps user:// and its own settings, on Linux, macOS and Windows.
 const HOME_VARIABLES: Array[String] = ["HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME",
 		"APPDATA", "LOCALAPPDATA"]
+## Frames the game's autoloads run for once the tests are done, as many as in ci/check_boot.sh.
+const FRAMES: int = 120
 
 
 ## The exit code: 2 until the tests have run, then theirs.
 var _status: int = 2
 ## The temporary folder, deleted with everything in it once nothing holds this.
 var _scratch: DirAccess = null
+var _frames: int = 0
 
 
 func _initialize() -> void:
-	# Asked first, so that an error below cannot leave Godot running for ever.
-	quit()
-	# Once this returns, Godot starts the game's autoloads and stops them at the next frame.
-	# Left alone, as one freed before its _ready() may not expect it, and given a scene, as
-	# one may ask for the scene running. What one logs is for ci/check_boot.sh to judge.
+	# The game's autoloads are here already, and Godot starts them once this returns. One
+	# freed before that may not expect it, and one stopped at once may have a thread running.
+	# So they run as in ci/check_boot.sh, which judges what they log: a scene is there for
+	# one that asks for it, and errors are not printed.
 	var start: Control = Control.new()
 	root.add_child(start)
 	current_scene = start
 	_run_tests()
 	Engine.print_error_messages = false
+
+
+func _process(_delta: float) -> bool:
+	_frames += 1
+	return _frames >= FRAMES
 
 
 func _finalize() -> void:
