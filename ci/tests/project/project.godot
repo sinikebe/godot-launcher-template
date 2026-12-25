@@ -1,0 +1,25 @@
+; The project the launcher's GDScript tests run in: the launcher, and nothing of any
+; game's. See ci/tests/run_gd_tests.gd, which copies addons/launcher/ in beside this.
+
+config_version=5
+
+[application]
+
+config/name="Launcher Tests"
+run/main_scene="res://addons/launcher/launcher.tscn"
+
+[autoload]
+
+BuildInfo="*res://addons/launcher/build_info.gd"
+UpdateService="*res://addons/launcher/update_service.gd"
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+
+[launcher]
+
+config_path="res://launcher_config.tres"

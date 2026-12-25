@@ -35,4 +35,4 @@ const RELEASE_BRANCH: String = ""
 
 ## What landed in this build, newest first. Baked in so the app can show its own
 ## patch notes with no network access.
-const CHANGES := []
+const CHANGES: Array = []

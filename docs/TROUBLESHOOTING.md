@@ -448,8 +448,8 @@ Fix that, and push. A `push_error()` of your own in an autoload or in
 same lines are left out: warnings, and what Godot reports leaving behind as it
 exits. It runs with no window or display, so see the list above for code that
 needs one. A boot that never ends is stopped after two minutes (`BOOT_TIMEOUT`,
-in seconds, under `env:` on the step, changes the limit). The GDScript tests start the
-launcher too, and read the same variable on theirs.
+in seconds, under `env:` on the step, changes the limit). The launcher's GDScript
+tests start it too, in a project of their own, and read the same variable on theirs.
 
 An error that only the CI machine has can be left out with `BOOT_IGNORE`, an
 extended regular expression set under `env:` on the step: an error line it

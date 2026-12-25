@@ -348,7 +348,7 @@ Import first, then run what CI runs on a launcher change:
 
 ```bash
 ~/godot/godot --headless --path . --import
-HOME=$(mktemp -d) ~/godot/godot --headless --path . --script ci/tests/run_gd_tests.gd
+~/godot/godot --headless --path . --script ci/tests/run_gd_tests.gd
 bash ci/check_boot.sh
 bash ci/check_launcher_screen.sh
 python3 -I ci/check_binary_skew.py
@@ -357,12 +357,16 @@ python3 -I -B -m unittest discover -s ci/tests -v
 bash ci/check_launcher_version.sh origin/main HEAD
 ```
 
-- **`run_gd_tests.gd`** drives the real `BuildInfo`, `UpdateService` and launcher. Use a
-  scratch `HOME`, and scratch `XDG_*_HOME` dirs where those are set, as `ci.yml` does: it
-  writes to `user://` and refuses to run over existing launcher state.
-  It passed only when its last line says `0 failed` and it logged no `SCRIPT ERROR`: an
-  error ends the test it is in, and the checks after it never run. Run it on a stamped
-  checkout too (`ci/prepare_build.sh`, in a copy), as CI does.
+- **`run_gd_tests.gd`** runs `launcher_tests.gd`, which drives the real `BuildInfo`,
+  `UpdateService` and launcher, in a project of its own: `ci/tests/project/` with this
+  checkout's `addons/launcher/`, a home of its own and an empty `user://`. So no setting of
+  a game's, nor of the demo's, reaches the tests (#175), and what they need beyond
+  `LauncherConfig`'s defaults they set themselves.
+  It exits 0 only when none failed and none logged a `SCRIPT ERROR`: an error ends the test
+  it is in, and the checks after it never run.
+- **`ci/check_tests_in_a_game.sh`** runs that and the other Godot checks in a game made for
+  it, with settings, autoloads and GDScript warnings unlike the demo's. Run it after a
+  change to any `ci/` script that Godot runs in a game's project: a game cannot fix one.
 - **`make_pot.py --check`** compares line numbers as well, so run `python3 -I
   ci/make_pot.py` after any edit to a launcher script, whether or not its text changed.
 - **`check_launcher_version.sh`**, from `launcher-version.yml`, wants `VERSION` in

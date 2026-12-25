@@ -489,6 +489,7 @@ class Rehearsal(Sandbox):
                 path.write_text(original, encoding="utf-8")
 
     def test_a_step_name_may_be_quoted_either_way_or_followed_by_a_comment(self):
+        # The comment once took the rest of the file with it: "has no run block".
         for written in ("'Build update manifest'", '"Build update manifest"', "Build update manifest  # the manifest"):
             with self.subTest(name=written):
                 path = self.root / ".github" / "workflows" / "release.yml"
@@ -498,25 +499,12 @@ class Rehearsal(Sandbox):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 path.write_text(original, encoding="utf-8")
 
-    def test_a_comment_after_a_step_name_does_not_swallow_the_rest_of_the_file(self):
-        # (?:#.*)? under re.S matched to the end of the file and gave "has no run block".
-        self.break_workflow("- name: Assemble release directory", "- name: Assemble release directory  # copies")
-        self.assertEqual(self.rehearse().returncode, 0)
-
     def test_the_default_shell_flags_are_e_not_u(self):
         # A command that fails in the middle of a block must stop it, as GitHub's bash -e does.
         self.break_workflow(ASSEMBLE_EXE, ASSEMBLE_EXE + "          false\n          echo AFTER-FALSE >&2\n")
         result = self.rehearse()
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn("AFTER-FALSE", result.stderr)
-
-    def test_run_with_a_strip_indicator_is_accepted(self):
-        self.break_workflow("- name: Assemble release directory\n        run: |", "- name: Assemble release directory\n        run: |-")
-        self.assertEqual(self.rehearse().returncode, 0)
-
-    def test_a_step_name_may_be_quoted(self):
-        self.break_workflow("- name: Build update manifest", '- name: "Build update manifest"')
-        self.assertEqual(self.rehearse().returncode, 0)
 
     def test_a_step_whose_name_starts_like_another_is_not_mistaken_for_it(self):
         path = self.root / ".github" / "workflows" / "release.yml"

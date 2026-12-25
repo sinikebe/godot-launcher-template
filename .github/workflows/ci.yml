@@ -181,7 +181,8 @@ jobs:
       - name: Run the launcher's GDScript tests
         # The changelog formatter and the staged-pack mount guards decide what a
         # player is shown and which content they run, and the boot check above
-        # only proves they parse. These tests drive the real autoloads. A scratch
+        # only proves they parse. These tests drive the real autoloads, in a project
+        # of their own, so that a game's settings cannot fail them (#175). A scratch
         # HOME and XDG dirs keep user:// away from anything else. The
         # script prints its own tally because a Godot exit code is not trusted to
         # mean "no script errors" (#71), so the step also fails on any SCRIPT
@@ -195,6 +196,13 @@ jobs:
           echo "$out"
           if grep -q 'SCRIPT ERROR' <<<"$out"; then echo "::error::a SCRIPT ERROR was logged"; exit 1; fi
           grep -qE '^[0-9]+ checks, 0 failed$' <<<"$out"
+
+      - name: Run these checks in a game that is not the demo
+        # The template alone: a game is one already, and cannot change ci/. What passes
+        # on the demo and fails in a game would leave its pull requests red for good
+        # (#175). See ci/check_tests_in_a_game.sh.
+        if: github.repository == 'sinikebe/godot-launcher-template'
+        run: bash ci/check_tests_in_a_game.sh
 
       - name: Export Android APK
         env:

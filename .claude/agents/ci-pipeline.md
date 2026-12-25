@@ -96,6 +96,11 @@ on `LauncherConfig`.
 - Most shell scripts resolve their own root (`ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"`)
   so they work from any cwd. Run the `ci/*.py` from the repository root: from anywhere
   else `check_app_side.py` finds no version file and reports that nothing changed.
+- What Godot runs from `ci/` in a game's project is compiled with that game's settings,
+  beside its autoloads, and the game cannot fix it. So type every declaration, count on no
+  setting of the demo's, and run `ci/check_tests_in_a_game.sh`, as the template's own
+  `ci.yml` does (#175). The same goes for the `build_version.gd` that `prepare_build.sh`
+  writes.
 - `ci/sync_launcher.sh` overwrites itself while running, which is why the
   workflow copies it to `$RUNNER_TEMP` first. Preserve that.
 - `sync-launcher.yml` runs nothing the template supplies: only the game's own
