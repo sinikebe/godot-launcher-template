@@ -108,7 +108,7 @@ cat > launcher_hooks.gd <<'GD'
 extends Node
 
 
-func _launcher_ready(launcher: Control) -> void:
+func _launcher_opening(launcher: Control) -> void:
 	launcher.modulate = Color(1.0, 0.95, 0.9)
 GD
 
