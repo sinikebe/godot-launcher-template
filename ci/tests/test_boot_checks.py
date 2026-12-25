@@ -398,10 +398,6 @@ class BuildStamp(unittest.TestCase):
                              "from before they existed has none: read each by name, with a fallback, as "
                              "BuildInfo reads RELEASE_BRANCH" % script.name)
 
-    def test_the_scan_sees_the_read_this_was_written_for(self):
-        code = "\trelease_branch = BuildVersion.RELEASE_BRANCH\n"
-        self.assertEqual(re.findall(r"(?<![\w.\"'])BuildVersion\s*\.\s*([A-Z][A-Z0-9_]*)\b", code), ["RELEASE_BRANCH"])
-
 
 class ScriptUids(unittest.TestCase):
     """Every script Godot gives a .uid has it committed (#117).

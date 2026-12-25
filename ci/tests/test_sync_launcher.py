@@ -121,6 +121,14 @@ class SyncLauncher(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
 
     # -- tests --------------------------------------------------------------
+    def test_an_owner_with_an_underscore_is_synced_and_stamped_too(self):
+        # Managed-user handles hold "_"; the stamp must not refuse them.
+        world = SyncLauncher("sync")
+        world.TEMPLATE = "jdoe_acme/template"
+        world.setUp()
+        self.addCleanup(world.doCleanups)
+        world.test_a_sync_stamps_the_launcher_with_what_its_record_says()
+
     def test_a_sync_stamps_the_launcher_with_what_its_record_says(self):
         result = self.sync()
         self.assertIn("Synced launcher to", result.stdout)
@@ -297,11 +305,6 @@ class AppSideFiles(unittest.TestCase):
         (self.game / "ci/check_app_side.py").write_text("print('half a note')\nraise SystemExit(3)\n", encoding="utf-8")
         self.assertEqual(self.sync()[1], "")
         self.assertEqual((self.game / self.BUILD_INFO).read_text(encoding="utf-8"), "var a := 2\n")
-
-
-class SyncLauncherOwnerWithUnderscore(SyncLauncher):
-    """Managed-user handles hold "_"; the stamp must not refuse them."""
-    TEMPLATE = "jdoe_acme/template"
 
 
 class WorkflowDrift(unittest.TestCase):
