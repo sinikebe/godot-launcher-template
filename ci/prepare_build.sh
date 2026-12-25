@@ -301,7 +301,7 @@ const APP_IDENTITY: String = "${APP_IDENTITY}"
 
 ## What landed in this build, newest first. Baked in so the app can show its own
 ## patch notes with no network access.
-const CHANGES := ${CHANGES_LITERAL}
+const CHANGES: Array = ${CHANGES_LITERAL}
 EOF
 
 # Android refuses to install an update whose versionCode is lower than the

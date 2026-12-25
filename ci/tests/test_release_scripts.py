@@ -605,7 +605,7 @@ class PrepareHelpers(Sandbox):
         (path / "changes.json").write_text(text, encoding="utf-8")
 
     def changes_literal(self):
-        return json.loads(re.search(r"^const CHANGES := (.*)$", self.read("build_version.gd"), re.M).group(1))
+        return json.loads(re.search(r"^const CHANGES: Array = (.*)$", self.read("build_version.gd"), re.M).group(1))
 
 
 class PrepareBuild(PrepareHelpers):
