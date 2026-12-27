@@ -72,8 +72,8 @@ class NewGame(unittest.TestCase):
     def read(self, name):
         return (self.root / name).read_text(encoding="utf-8")
 
-    def setup_game(self, path=None, flags=()):
-        return subprocess.run(["bash", str(self.root / "ci" / "new_game.sh"), *flags, *ARGS], cwd=self.root,
+    def setup_game(self, path=None, flags=(), args=ARGS):
+        return subprocess.run(["bash", str(self.root / "ci" / "new_game.sh"), *flags, *args], cwd=self.root,
                               env=self.env(path), capture_output=True, text=True)
 
     def without_python(self):
@@ -156,6 +156,63 @@ class NewGame(unittest.TestCase):
             if name != "template/export_presets.cfg":
                 self.assertEqual(self.read(name), text, "%s changed by a run that could not finish" % name)
         self.assertEqual(self.read("template/page.html"), "<html>\n", "the other repository's template/ was touched")
+
+    def test_unsafe_game_name_is_rejected_before_setup(self):
+        """#108: avoid corrupt resource strings or inconsistent game names."""
+        for name in (r"AC\DC", r"Dot\\Hack", 'The "Best" Game'):
+            with self.subTest(name=name):
+                self.make_repo()
+                failed = self.setup_game(flags=["--delete-licence"], args=(name, *ARGS[1:]))
+                self.assertNotEqual(failed.returncode, 0, failed.stdout)
+                self.assertIn("game name", failed.stderr)
+                self.assertNotIn("Done.", failed.stdout)
+                for path, text in FILES.items():
+                    self.assertEqual(self.read(path), text, f"{path} changed despite rejected name")
+                self.assert_set_up(self.setup_game())
+
+    def test_unsafe_name_cannot_inject_missing_required_field(self):
+        """#108 + #109: a name must not create a missing preset line."""
+        path = "template/export_presets.cfg"
+        self.write(path, "".join(line for line in self.read(path).splitlines(keepends=True)
+                                 if not line.startswith("application/product_name=")))
+        before = {name: self.read(name) for name in FILES}
+        name = 'Probe"\napplication/product_name="injected'
+        failed = self.setup_game(flags=["--delete-licence"], args=(name, *ARGS[1:]))
+        self.assertNotEqual(failed.returncode, 0, failed.stdout)
+        self.assertIn("game name", failed.stderr)
+        self.assertNotIn("Done.", failed.stdout)
+        for name, text in before.items():
+            self.assertEqual(self.read(name), text, f"{name} changed despite rejected name")
+        self.write(path, FILES[path])
+        self.assert_set_up(self.setup_game())
+
+    def test_missing_required_fields_leave_files_unchanged(self):
+        """#109: do not claim a setup succeeded when a required line is missing."""
+        fields = (
+            ("template/export_presets.cfg", "package/unique_name"),
+            ("template/export_presets.cfg", "package/name"),
+            ("template/export_presets.cfg", "application/product_name"),
+            ("template/export_presets.cfg", "application/file_description"),
+            ("launcher_config.tres", "game_title"),
+            ("launcher_config.tres", "update_repo"),
+            ("project.godot", "config/name"),
+        )
+        for name, field in fields:
+            with self.subTest(field=field):
+                self.make_repo()
+                self.write(name, "".join(line for line in self.read(name).splitlines(keepends=True)
+                                         if not line.startswith(field + "=")
+                                         and not line.startswith(field + " =")))
+                before = {path: self.read(path) for path in FILES}
+                failed = self.setup_game(flags=["--delete-licence"])
+                self.assertNotEqual(failed.returncode, 0, failed.stdout)
+                self.assertNotIn("Done.", failed.stdout)
+                self.assertIn(name, failed.stderr)
+                self.assertIn(field, failed.stderr)
+                self.assertIn("Nothing was changed.", failed.stderr)
+                self.assertEqual({path: self.read(path) for path in FILES}, before)
+                self.write(name, FILES[name])
+                self.assert_set_up(self.setup_game())
 
     def test_a_licence_that_cannot_be_deleted_can_be_run_again(self):
         (self.root / "LICENSE").unlink()

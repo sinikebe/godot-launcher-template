@@ -14,6 +14,7 @@ usage() {
 Usage: bash ci/new_game.sh [--delete-licence] "<Game Name>" <android.package.id> [owner/repo]
 
   <Game Name>          shown on the launcher, e.g. "Deep Cavern"
+                       Must not contain a double quote or backslash.
   <android.package.id> unique id for your app, e.g. com.yourname.deepcavern
                        Must not collide with any other app on a device.
   [owner/repo]         your GitHub repo, e.g. you/deep-cavern
@@ -50,6 +51,13 @@ REPO="${3:-}"
 
 if [[ -z "$GAME_NAME" || -z "$PACKAGE_ID" ]]; then
 	usage >&2
+	exit 1
+fi
+
+# The game name is also written into Godot resource strings and export
+# presets. Reject names that would need escaping before writing any file.
+if [[ "$GAME_NAME" == *\"* || "$GAME_NAME" == *\\* ]]; then
+	echo 'error: game name must not contain a double quote or backslash. Nothing was changed.' >&2
 	exit 1
 fi
 
@@ -136,13 +144,23 @@ import sys
 
 game_name, package_id, repo = sys.argv[1:4]
 
+
+def replace_required(text, path, field, pattern, replacement):
+    text, count = re.subn(pattern, replacement, text, flags=re.M)
+    if count == 0:
+        raise SystemExit(f"error: {path} has no line matching {field}. Nothing was changed.")
+    return text
+
+
+# Prepare and validate every substitution before writing any file. A missing
+# field must not leave the template partly configured or remove template/.
 # The name the release pipeline derives every artifact name from.
 version = pathlib.Path("version.json")
 data = json.loads(version.read_text(encoding="utf-8"))
 data["game_name"] = game_name
 data["version_name"] = "0.1.0"
 data["binary_version"] = 1
-version.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+version_text = json.dumps(data, indent=2) + "\n"
 
 # Android identity. A duplicate package id collides with whatever else is using
 # it, and then neither app can update the other -- so this one really matters.
@@ -150,23 +168,31 @@ version.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 # template; only the export presets need putting in place, replacing the demo's.
 # Read from template/ every time, so a re-run starts from the starter file.
 presets = pathlib.Path("export_presets.cfg")
-text = pathlib.Path("template/export_presets.cfg").read_text(encoding="utf-8")
-text = re.sub(r'^package/unique_name=".*"$', f'package/unique_name="{package_id}"', text, flags=re.M)
+starter_presets = pathlib.Path("template/export_presets.cfg")
+presets_text = starter_presets.read_text(encoding="utf-8")
+presets_text = replace_required(presets_text, starter_presets, "package/unique_name",
+                                r'^package/unique_name=".*"$', f'package/unique_name="{package_id}"')
 for key in ("package/name", "application/product_name", "application/file_description"):
-    text = re.sub(rf'^{re.escape(key)}=".*"$', f'{key}="{game_name}"', text, flags=re.M)
-presets.write_text(text, encoding="utf-8")
+    presets_text = replace_required(presets_text, starter_presets, key,
+                                    rf'^{re.escape(key)}=".*"$', lambda _: f'{key}="{game_name}"')
 
 # What the launcher shows, and which repository it polls for updates.
 config = pathlib.Path("launcher_config.tres")
-text = config.read_text(encoding="utf-8")
-text = re.sub(r'^game_title = ".*"$', f'game_title = "{game_name}"', text, flags=re.M)
-text = re.sub(r'^update_repo = ".*"$', f'update_repo = "{repo}"', text, flags=re.M)
-config.write_text(text, encoding="utf-8")
+config_text = config.read_text(encoding="utf-8")
+config_text = replace_required(config_text, config, "game_title",
+                              r'^game_title = ".*"$', lambda _: f'game_title = "{game_name}"')
+config_text = replace_required(config_text, config, "update_repo",
+                              r'^update_repo = ".*"$', f'update_repo = "{repo}"')
 
 project = pathlib.Path("project.godot")
-text = project.read_text(encoding="utf-8")
-text = re.sub(r'^config/name=".*"$', f'config/name="{game_name}"', text, flags=re.M)
-project.write_text(text, encoding="utf-8")
+project_text = project.read_text(encoding="utf-8")
+project_text = replace_required(project_text, project, "config/name",
+                               r'^config/name=".*"$', lambda _: f'config/name="{game_name}"')
+
+version.write_text(version_text, encoding="utf-8")
+presets.write_text(presets_text, encoding="utf-8")
+config.write_text(config_text, encoding="utf-8")
+project.write_text(project_text, encoding="utf-8")
 PY
 
 # The root LICENSE, only if you asked for it.
