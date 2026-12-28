@@ -134,7 +134,7 @@ class PublishRelease(PublishBase):
         self.assertTrue(create.startswith("release create v0.1.0+3 "), create)
         for name in list(ASSETS) + ["SHA256SUMS"]:
             self.assertIn("build/release/" + name, create)
-        self.assertIn("--title Launcher Demo 0.1.0 ", create + " ")
+        self.assertIn("--title Launcher Demo 0.1.0 (build 3) ", create + " ")
         self.assertIn("--latest", create)
         self.assertNotIn("--prerelease", create)
         self.assertIn("Published v0.1.0+3: https://github.com/me/game/releases/tag/v0.1.0+3", result.stdout)
@@ -146,7 +146,7 @@ class PublishRelease(PublishBase):
         create = self.gh_calls()[1]
         self.assertIn("--prerelease", create)
         self.assertNotIn("--latest", create)
-        self.assertIn("--title Launcher Demo 0.1.0 (dev) ", create + " ")
+        self.assertIn("--title Launcher Demo 0.1.0 (dev, build 3) ", create + " ")
 
     def test_a_release_is_never_a_draft(self):
         # a draft is invisible to every player's app, and /releases/latest/ skips it
@@ -165,7 +165,7 @@ class PublishRelease(PublishBase):
         self.assertTrue(calls[1].startswith("release upload branch-dev "))
         for name in list(ASSETS) + ["SHA256SUMS"]:
             self.assertIn("build/release/" + name, calls[1])
-        self.assertIn("--title Launcher Demo 0.1.0 (dev) --notes-file", calls[4])
+        self.assertIn("--title Launcher Demo 0.1.0 (dev, build 3) --notes-file", calls[4])
         self.assertIn("--prerelease", calls[4])
         self.assertIn("--notes-file", calls[4])
         self.assertIn("Release branch-dev exists", result.stdout)
@@ -286,7 +286,7 @@ class PublishRelease(PublishBase):
     def test_notes_say_what_was_built(self):
         self.publish()
         text = self.notes_text()
-        self.assertIn("## Launcher Demo 0.1.0\n", text)
+        self.assertIn("## Launcher Demo 0.1.0 (build 3)\n", text)
         self.assertIn("| Binary version | `7` |", text)
         self.assertIn("| Content version | `3` |", text)
         self.assertIn(self.git("rev-parse", "--short=8", "HEAD"), text)
@@ -331,7 +331,7 @@ class PublishRelease(PublishBase):
         self.assertNotIn("releases/latest", text)
         self.assertIn("**Branch build", text)
         self.assertIn("| Branch | `dev` |", text)
-        self.assertIn("## Launcher Demo 0.1.0 (dev)", text)
+        self.assertIn("## Launcher Demo 0.1.0 (dev, build 3)\n", text)
 
     def test_the_debug_key_warning_is_shown_unless_the_key_is_a_release_key(self):
         for kind, warned in (("release", False), ("debug", True), ("", True)):
