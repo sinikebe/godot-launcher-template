@@ -631,9 +631,10 @@ sharing builds, not after.
 Merge to `main`. The workflow exports, hashes, writes the manifest, and publishes
 the release tagged `v<version_name>+<content_version>`, here or in the
 [releases repository](#publishing-from-a-private-repository) `RELEASE_REPO` names.
-Its title names the build as the app does:
-`<game name> <version_name> (build <content_version>)`. `content_version` goes up with
-every commit, while `version_name` stays the same until you change it in `version.json`.
+Its title is `<game name> <version_name> (build <content_version>)`, or
+`(<branch>, build <content_version>)` for a branch's prerelease. `content_version` goes
+up with every commit, while `version_name` stays the same until you change it in
+`version.json`.
 
 `version_name` has to start with an ASCII letter or digit and use only ASCII letters, digits, `.`, `_` and `-`,
 with no `..`. It ends up in the tag, in `export_presets.cfg`, in a GDScript constant and in a shell

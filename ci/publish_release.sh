@@ -87,7 +87,7 @@ esac
 # private code repository's would be unreadable to anyone but its team.
 DOCS_REPO="${LAUNCHER_TEMPLATE_REPO:-sinikebe/godot-launcher-template}"
 
-# The title names the build as the app does, "0.1.0 (build 57)". version_name stays the
+# The title has the build number the app's Builds dialog shows. version_name stays the
 # same until someone edits version.json, so on its own it gave every release one title.
 if [[ -n "$RELEASE_BRANCH" ]]; then
 	RELEASE_TITLE="${GAME_NAME} ${VERSION_NAME} (${RELEASE_BRANCH}, build ${CONTENT_VERSION})"
