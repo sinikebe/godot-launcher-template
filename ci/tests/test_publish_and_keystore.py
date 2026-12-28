@@ -139,6 +139,13 @@ class PublishRelease(PublishBase):
         self.assertNotIn("--prerelease", create)
         self.assertIn("Published v0.1.0+3: https://github.com/me/game/releases/tag/v0.1.0+3", result.stdout)
 
+    def test_the_title_has_the_tags_version(self):
+        # The template's: the launcher's version, not its demo game's (0.1.0 here).
+        result = self.publish(TAG="v2.26.0+3")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("--title Launcher Demo 2.26.0 (build 3) ", self.gh_calls()[1] + " ")
+        self.assertIn("## Launcher Demo 2.26.0 (build 3)\n", self.notes_text())
+
     def test_a_branch_build_is_a_prerelease_and_never_latest(self):
         # --prerelease is what keeps /releases/latest/ from ever returning it.
         result = self.publish(TAG="branch-dev", RELEASE_BRANCH="dev")

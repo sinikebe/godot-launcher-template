@@ -762,6 +762,37 @@ class PrepareBuild(PrepareHelpers):
                 self.assertEqual(self.snapshot(), before, "a refused name must not touch any file")
                 self.assertFalse((self.root / "pwned").exists())
 
+    def test_the_templates_releases_are_tagged_with_the_launchers_version(self):
+        named = json.dumps(dict(VERSION_JSON, release_version="launcher"))
+        for version in ("2.26.0", "2.27.0"):
+            with self.subTest(version=version):
+                self.commit("launcher " + version, {
+                    "version.json": named, "addons/launcher/launcher_version.gd":
+                    '## const VERSION: String = "0.0.0"\nconst VERSION: String = "%s"\nconst COMMIT: String = "local"\n' % version})
+                out = self.prepare()
+                self.assertEqual(out["tag"], "v%s+%s" % (version, out["content_version"]))
+                # The game's own version, everywhere but there.
+                self.assertEqual(out["version_name"], "0.1.0")
+                self.assertIn('version/name="0.1.0"\n', self.read("export_presets.cfg"))
+                self.assertEqual(self.const("VERSION_NAME"), '"0.1.0"')
+        self.assertEqual(self.prepare(RELEASE_BRANCH="dev")["tag"], "branch-dev")
+
+    def test_a_release_version_that_cannot_be_used_is_refused_before_any_file_is_written(self):
+        launcher = "addons/launcher/launcher_version.gd"
+        for value, text in (("launcher", None), ("launcher", 'const COMMIT: String = "local"\n'),
+                            ("launcher", 'const VERSION: String = "1 & 2"\n'), ("2.26.0", 'const VERSION: String = "2.26.0"\n'),
+                            (None, 'const VERSION: String = "2.26.0"\n')):
+            with self.subTest(value=value, text=text):
+                files = {"version.json": json.dumps(dict(VERSION_JSON, release_version=value))}
+                if text is not None:
+                    files[launcher] = text
+                self.commit("release_version", files)
+                before = self.snapshot()
+                result = self.run_script("prepare_build.sh")
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("::error::release_version", result.stderr)
+                self.assertEqual(self.snapshot(), before)
+
     def test_a_missing_version_name_is_an_error(self):
         self.commit("no name", {"version.json": json.dumps({"game_name": "X", "binary_version": 7})})
         result = self.run_script("prepare_build.sh")

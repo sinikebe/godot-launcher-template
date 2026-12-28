@@ -89,8 +89,14 @@ DOCS_REPO="${LAUNCHER_TEMPLATE_REPO:-sinikebe/godot-launcher-template}"
 
 # The title has the build number the app's Builds dialog shows. version_name stays the
 # same until someone edits version.json, so on its own it gave every release one title.
+# The version is the tag's, which is not version_name in the launcher template (see
+# release_version in ci/prepare_build.sh). A branch's rolling tag has none.
+RELEASE_VERSION="$VERSION_NAME"
+if [[ "$TAG" =~ ^v(.+)\+[0-9]+$ ]]; then
+	RELEASE_VERSION="${BASH_REMATCH[1]}"
+fi
 if [[ -n "$RELEASE_BRANCH" ]]; then
-	RELEASE_TITLE="${GAME_NAME} ${VERSION_NAME} (${RELEASE_BRANCH}, build ${CONTENT_VERSION})"
+	RELEASE_TITLE="${GAME_NAME} ${RELEASE_VERSION} (${RELEASE_BRANCH}, build ${CONTENT_VERSION})"
 	# --prerelease is the whole mechanism, and it is not paired with an explicit
 	# --latest=false: a prerelease cannot be the latest release by GitHub's own
 	# definition, so one flag cannot contradict the other.
@@ -99,7 +105,7 @@ if [[ -n "$RELEASE_BRANCH" ]]; then
 	# kept out of, so a link through it would hand out the players' build instead.
 	DOWNLOAD_BASE="https://github.com/${RELEASE_REPO}/releases/download/${TAG}"
 else
-	RELEASE_TITLE="${GAME_NAME} ${VERSION_NAME} (build ${CONTENT_VERSION})"
+	RELEASE_TITLE="${GAME_NAME} ${RELEASE_VERSION} (build ${CONTENT_VERSION})"
 	RELEASE_FLAGS=(--latest)
 	DOWNLOAD_BASE="https://github.com/${RELEASE_REPO}/releases/latest/download"
 fi

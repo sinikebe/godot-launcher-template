@@ -25,7 +25,8 @@ CI_DIR = pathlib.Path(__file__).resolve().parent.parent
 
 # The demo's files, as a repository made from the template has them before setup.
 FILES = {
-    "version.json": json.dumps({"game_name": "Launcher Demo", "version_name": "0.4.0", "binary_version": 3}) + "\n",
+    "version.json": json.dumps({"game_name": "Launcher Demo", "version_name": "0.4.0", "binary_version": 3,
+                                "release_version": "launcher"}) + "\n",
     "export_presets.cfg": 'package/unique_name="com.example.launcherdemo"\npackage/name="Launcher Demo"\n',
     "template/export_presets.cfg": (
         'package/unique_name="com.example.yourgame"\npackage/name="Your Game"\n'
@@ -97,7 +98,8 @@ class NewGame(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("Done. Changed:", result.stdout)
         self.assertFalse((self.root / "template").exists())
-        self.assertEqual(json.loads(self.read("version.json"))["game_name"], "Deep Cavern")
+        self.assertEqual(json.loads(self.read("version.json")),
+                         {"game_name": "Deep Cavern", "version_name": "0.1.0", "binary_version": 1})
         presets = self.read("export_presets.cfg")
         self.assertIn('package/unique_name="com.yourname.deepcavern"', presets)
         self.assertIn('application/product_name="Deep Cavern"', presets)
