@@ -59,7 +59,7 @@ CACHED="${CACHE_DIR}/debug.keystore"
 # "#" have a meaning: unescaped, a game called "Papers, Please" made keytool fail (RFC 4514).
 # A space is escaped at either end, where it would be dropped. Any other name comes out
 # as it went in. A backslash is written as its hex code, since Java can misread a "\\" that a
-# separator follows; it also drops a space before one that ends the name, so that space is
+# separator follows. Java drops a space before hex codes that end the name, so that space is
 # escaped too. LC_ALL=C, so that sed takes a name in any encoding.
 dn_escape() {
 	printf '%s' "$1" | LC_ALL=C sed -e 's/\\/\\5C/g' -e 's/[,+;<>="]/\\&/g' \

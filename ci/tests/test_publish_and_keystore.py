@@ -776,6 +776,7 @@ class SetupKeystore(PublishBase):
             " two  spaces ": r"\ two  spaces\ ",
             " ": r"\ ",
             "ends in \\ ": r"ends in \5C\ ",
+            "ends in \\\\": r"ends in\ \5C\5C",
             # Nothing special in these, so they are written as they always were.
             "Deep Cavern": "Deep Cavern",
             "C# & F#: 50% / $5 (it's *new*!)": "C# & F#: 50% / $5 (it's *new*!)",
