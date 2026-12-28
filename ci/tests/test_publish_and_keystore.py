@@ -10,7 +10,8 @@ makes Android refuse every in-place update.
 Both run against a fake gh and a fake keytool that record their arguments, inside a
 throwaway git repository, so nothing is published and no secret is real. The fakes
 prove what the scripts ASK for; whether GitHub or keytool then does the right thing
-is not something these tests can say.
+is not something they can say. A real keytool, where there is one, says whether it
+takes a game's name.
 
     python3 -B -m unittest discover -s ci/tests -v
 """
@@ -23,6 +24,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import stat
 import subprocess
 import unittest
@@ -779,6 +781,62 @@ class SetupKeystore(PublishBase):
     def test_the_game_name_defaults_in_the_certificate(self):
         self.keystore()
         self.assertIn("-dname CN=Game Debug, OU=CI, O=Game,", self.keytool_log.read_text(encoding="utf-8"))
+
+    # Names prepare_build.sh accepts, each of which keytool refuses or misreads unescaped,
+    # and how it has to reach keytool.
+    NAMES_TO_ESCAPE = {
+        "Papers, Please": r"Papers\, Please",
+        "#1 Game": r"\#1 Game",
+        "Dungeon + Dragons": r"Dungeon \+ Dragons",
+        "Semi;colon": r"Semi\;colon",
+        "Less<More": r"Less\<More",
+        "L'été & Co: $5, 100% #1": r"L'été & Co: $5\, 100% #1",
+        # Java refuses this one with its backslashes written as "\\", and drops the last
+        # space unescaped.
+        '"Hi\\, > \\': r'\"Hi\5C\, \>\ \5C',
+    }
+
+    def test_the_game_name_is_escaped_in_the_distinguished_name(self):
+        cases = {
+            **self.NAMES_TO_ESCAPE,
+            'Say "Hi" > \\o/': r'Say \"Hi\" \> \5Co/',
+            "1+1=2": r"1\+1\=2",
+            "##": r"\##",
+            " two  spaces ": r"\ two  spaces\ ",
+            " ": r"\ ",
+            "ends in \\ ": r"ends in \5C\ ",
+            "ends in \\\\": r"ends in\ \5C\5C",
+            # Nothing special in these, so they are written as they always were.
+            "Deep Cavern": "Deep Cavern",
+            "C# & F#: 50% / $5 (it's *new*!)": "C# & F#: 50% / $5 (it's *new*!)",
+            "Pokémon 日本 🎮": "Pokémon 日本 🎮",
+        }
+        for name, escaped in cases.items():
+            with self.subTest(name=name):
+                shutil.rmtree(self.cache, ignore_errors=True)
+                self.keytool_log.unlink(missing_ok=True)
+                result = self.keystore(GAME_NAME=name)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(f"-dname CN={escaped} Debug, OU=CI, O={escaped}, L=, S=, C=US -noprompt",
+                              self.keytool_log.read_text(encoding="utf-8"))
+
+    def test_a_real_keytool_takes_the_game_name_as_it_is(self):
+        (self.bin / "keytool").unlink()
+        # Run, not only found: macOS has a keytool that does nothing but say where to get Java.
+        if shutil.which("keytool") is None or subprocess.run(
+                ["keytool", "-help"], env=self.env(), capture_output=True).returncode != 0:
+            self.skipTest("needs a real keytool")
+        for name in self.NAMES_TO_ESCAPE:
+            with self.subTest(name=name):
+                shutil.rmtree(self.cache, ignore_errors=True)
+                result = self.keystore(GAME_NAME=name)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                certificate = subprocess.run(
+                    ["keytool", "-exportcert", "-keystore", str(self.path), "-storepass", "android",
+                     "-alias", "androiddebugkey"], env=self.env(), capture_output=True, check=True).stdout
+                # In the certificate a value is its length, then its text, so this is all of it.
+                for value in (f"{name} Debug".encode(), name.encode()):
+                    self.assertIn(bytes([len(value)]) + value, certificate)
 
     def test_the_debug_key_fallback_leaves_a_warning_in_the_job_summary(self):
         self.keystore()
