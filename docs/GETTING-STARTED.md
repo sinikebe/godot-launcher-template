@@ -176,13 +176,13 @@ will refuse to update it in place.
 
 | You edit | |
 |---|---|
-| `launcher_config.tres` | Title, background, button placement, buttons — [full list](../README.md#making-it-yours) |
+| `launcher_config.tres` | Title, background, button placement, buttons — [full list](CUSTOMIZATION.md#making-it-yours) |
 | `version.json` | Game name and version numbers |
 | `export_presets.cfg` | Android package id, icons, architectures |
-| `launcher_hooks.gd` (optional) | Your own code on the launcher's screen — [how](../README.md#your-own-code-on-the-launchers-screen) |
+| `launcher_hooks.gd` (optional) | Your own code on the launcher's screen — [how](CUSTOMIZATION.md#your-own-code-on-the-launchers-screen) |
 | `launcher_screen.tscn`, `launcher_screen.gd` (optional) | A launcher screen of your own, to place and style anything the config cannot — [how](SCREEN.md) |
-| `locale/` | Your translations, `.po` per language — [how](../README.md#language) |
-| `project.godot` | Whether Back quits, and screen orientation — [Back](../README.md#back-on-android), [orientation](../README.md#screen-orientation) |
+| `locale/` | Your translations, `.po` per language — [how](CUSTOMIZATION.md#language) |
+| `project.godot` | Whether Back quits, and screen orientation — [Back](CUSTOMIZATION.md#back-on-android), [orientation](CUSTOMIZATION.md#screen-orientation) |
 | your own scenes | The actual game |
 
 | Leave alone | |
@@ -193,7 +193,7 @@ will refuse to update it in place.
 Editing those two is the most common mistake: it works until the next sync
 quietly reverts it. Everything you legitimately need is in the config,
 `launcher_hooks.gd`, `launcher_screen.tscn`, `locale/`, or the two
-`project.godot` settings in [Making it yours](../README.md#making-it-yours).
+`project.godot` settings in [Making it yours](CUSTOMIZATION.md#making-it-yours).
 
 Each of them carries a copy of the launcher's MIT `LICENSE`, which is how the
 terms reach you at all — the sync only ever copies those two directories. Leave
@@ -217,19 +217,19 @@ fails](TROUBLESHOOTING.md#the-ci-check-on-plays-scene-fails).
 For more control, leave `play_scene` empty and connect the launcher's
 `play_requested` signal, then do whatever you like instead. Connect it from
 `_launcher_opening()` in `res://launcher_hooks.gd`
-([Your own code on the launcher's screen](../README.md#your-own-code-on-the-launchers-screen)),
+([Your own code on the launcher's screen](CUSTOMIZATION.md#your-own-code-on-the-launchers-screen)),
 which is also where your translations and a player's chosen language go.
 
 To get back to the launcher from your game, change scene to
 `res://addons/launcher/launcher.tscn`. That path is promised not to move; see
-[Buttons](../README.md#buttons).
+[Buttons](CUSTOMIZATION.md#buttons).
 
 On Android, Back inside your game does nothing until your game handles it;
-see [Back on Android](../README.md#back-on-android).
+see [Back on Android](CUSTOMIZATION.md#back-on-android).
 
 On Android, the template runs in landscape only
 (`window/handheld/orientation=4` in `project.godot`). To allow portrait, see
-[Screen orientation](../README.md#screen-orientation).
+[Screen orientation](CUSTOMIZATION.md#screen-orientation).
 
 ## Staying up to date
 
