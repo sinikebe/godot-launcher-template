@@ -761,17 +761,16 @@ class SetupKeystore(PublishBase):
         "Dungeon + Dragons": r"Dungeon \+ Dragons",
         "Semi;colon": r"Semi\;colon",
         "Less<More": r"Less\<More",
-        "More>Less": r"More\>Less",
         "L'été & Co: $5, 100% #1": r"L'été & Co: $5\, 100% #1",
-        'Say "Hi"': r'Say \"Hi\"',
-        "Back\\slash": r"Back\5Cslash",
-        # Java reads "\\" as a backslash, but not with a separator after it.
-        "One\\, Two\\": r"One\5C\, Two\5C",
+        # Java refuses this one with its backslashes written as "\\", and drops the last
+        # space unescaped.
+        '"Hi\\, > \\': r'\"Hi\5C\, \>\ \5C',
     }
 
     def test_the_game_name_is_escaped_in_the_distinguished_name(self):
         cases = {
             **self.NAMES_TO_ESCAPE,
+            'Say "Hi" > \\o/': r'Say \"Hi\" \> \5Co/',
             "1+1=2": r"1\+1\=2",
             "##": r"\##",
             " two  spaces ": r"\ two  spaces\ ",
