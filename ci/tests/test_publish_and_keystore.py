@@ -22,6 +22,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import stat
 import subprocess
 import unittest
@@ -138,6 +139,34 @@ class PublishRelease(PublishBase):
         self.assertIn("--latest", create)
         self.assertNotIn("--prerelease", create)
         self.assertIn("Published v0.1.0+3: https://github.com/me/game/releases/tag/v0.1.0+3", result.stdout)
+
+    def test_the_templates_title_has_the_launchers_version(self):
+        # Its tag has it; version_name, 0.1.0, is its demo game's.
+        (self.root / "version.json").write_text('{"release_version": "launcher"}', encoding="utf-8")
+        result = self.publish(TAG="v2.26.0+3")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("--title Launcher Demo 2.26.0 (build 3) ", self.gh_calls()[1] + " ")
+        self.assertIn("## Launcher Demo 2.26.0 (build 3)\n", self.notes_text())
+        self.assertIn("| Version in the app | `0.1.0` |", self.notes_text())
+
+    def test_a_games_title_has_its_version_name_whatever_its_tag(self):
+        for version in (None, '{"version_name": "0.1.0"}'):
+            with self.subTest(version=version):
+                self.gh_log.unlink(missing_ok=True)
+                if version is not None:
+                    (self.root / "version.json").write_text(version, encoding="utf-8")
+                self.publish(TAG="v0.1.0-steam+3")
+                self.assertIn("--title Launcher Demo 0.1.0 (build 3) ", self.gh_calls()[1] + " ")
+                self.assertNotIn("Version in the app", self.notes_text())
+
+    @unittest.skipUnless(IS_TEMPLATE, "a game's releases have its own version")
+    def test_the_templates_version_json_can_lose_its_release_version(self):
+        # The README tells a game that copied it to remove these two lines.
+        lines = (REPO / "version.json").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(json.loads("\n".join(lines))["release_version"], "launcher")
+        left = [line for line in lines if not re.match(r' *"_?release_version":', line)]
+        self.assertEqual(len(left), len(lines) - 2)
+        self.assertNotIn("release_version", json.loads("\n".join(left)))
 
     def test_a_branch_build_is_a_prerelease_and_never_latest(self):
         # --prerelease is what keeps /releases/latest/ from ever returning it.

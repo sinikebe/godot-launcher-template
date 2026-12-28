@@ -633,8 +633,13 @@ the release tagged `v<version_name>+<content_version>`, here or in the
 [releases repository](#publishing-from-a-private-repository) `RELEASE_REPO` names.
 Its title is `<game name> <version_name> (build <content_version>)`, or
 `(<branch>, build <content_version>)` for a branch's prerelease. `content_version` goes
-up with every commit, while `version_name` stays the same until you change it in
-`version.json`.
+up with every commit, while `version_name`, the game's own version, stays the same until
+you change it in `version.json`.
+
+The launcher template is the exception. It releases the launcher, not its demo game, so its
+`version.json` has `"release_version": "launcher"`, and the tags and titles of its releases
+have the launcher's version: `v2.26.0+147`. The app, and a branch's prerelease, still have
+the demo's own `version_name`.
 
 `version_name` has to start with an ASCII letter or digit and use only ASCII letters, digits, `.`, `_` and `-`,
 with no `..`. It ends up in the tag, in `export_presets.cfg`, in a GDScript constant and in a shell

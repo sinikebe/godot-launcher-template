@@ -52,7 +52,9 @@ what players already have.
 
 **Release tags are `v<version_name>+<content_version>`.** The `+` must be
 percent-encoded in manifest URLs (`make_manifest.py` does this with
-`urllib.parse.quote`).
+`urllib.parse.quote`). The template's own tags have the launcher's `VERSION` instead
+(`"release_version": "launcher"` in its `version.json`): `version_name` is its demo
+game's, raised only when the demo changes.
 
 **Patch notes start at the commit the latest release was built from**, which its
 `manifest.json` records. The newest release tag, sorted numerically on the suffix,

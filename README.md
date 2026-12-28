@@ -217,7 +217,10 @@ copies by hand before your first release:
   nothing to start. Set `game_title` and `tagline`, and clear `extra_buttons`
   unless you want the demo's Settings button.
 - **`version.json`**: set `game_name`. The APK, the `.exe`, the Linux build,
-  their zips and the release are all named from it.
+  their zips and the release are all named from it. Remove the
+  `_release_version` and `release_version` lines: they tag the template's own
+  releases with the launcher's version, where your game's have your
+  `version_name`.
 - **`export_presets.cfg`**, if it came from the template: set
   `package/unique_name` to your own Android package id, and
   `package/name`, `application/product_name` and
@@ -244,11 +247,12 @@ same way through `ci.yml` and publish nothing, so open one: a push straight to
 `main` skips those checks.
 
 - **Version numbers.** `content_version` is the commit count; you never set it.
-  `binary_version` and `version_name` live in `version.json`, and stay the same
-  until you change them. So what tells two releases apart is the
-  `content_version`, in the tag and in the title: *Deep Cavern 0.1.0 (build 57)*.
-  `version_name` goes into the release tag, so it takes ASCII letters, digits,
-  `.`, `_` and `-` only, starts with a letter or digit, and has no `..`.
+  `binary_version` and `version_name`, your game's own version, live in
+  `version.json`, and stay the same until you change them. So what tells two
+  releases apart is the `content_version`, in the tag and in the title: *Deep
+  Cavern 0.1.0 (build 57)*. `version_name` goes into the release tag, so it takes
+  ASCII letters, digits, `.`, `_` and `-` only, starts with a letter or digit, and
+  has no `..`.
 - **Patch notes** are your commit subjects since the last release, minus merge
   commits and subjects starting, in any case, `chore`, `ci:`, `bump `, `wip`,
   `merge ` or `revert ` (so *Wipe old saves* is dropped too). The game shows at

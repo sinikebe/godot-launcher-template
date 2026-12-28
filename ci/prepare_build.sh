@@ -86,6 +86,31 @@ if [[ ! "$VERSION_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || [[ "$VERSION_NAME"
 	exit 1
 fi
 
+# The version a release is tagged and titled with: the game's own, version_name. Only the
+# launcher template has "release_version": "launcher" in its version.json. What it releases
+# is the launcher, and version_name there is its demo game's, which stays the same while
+# the launcher changes. Nothing else in the build takes this version.
+RELEASE_VERSION="$VERSION_NAME"
+RELEASE_VERSION_FROM="$(python3 -I -c 'import json;d=json.load(open("version.json",encoding="utf-8"));print("game" if "release_version" not in d else "launcher" if d["release_version"]=="launcher" else "unknown")')"
+case "$RELEASE_VERSION_FROM" in
+	game) ;;
+	launcher)
+		RELEASE_VERSION="$(awk -F'"' '/^const VERSION: String = /{print $2; exit}' addons/launcher/launcher_version.gd 2>/dev/null || true)"
+		if [[ ! "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+			echo "::error::release_version in version.json is \"launcher\", but addons/launcher/launcher_version.gd has no line of the form: const VERSION: String = \"x.y.z\"" >&2
+			exit 1
+		fi
+		# Only a game has the sync's record: it copied the template's version.json.
+		if [[ -f addons/launcher/.launcher-sync.json ]]; then
+			echo "::warning::version.json has the launcher template's release_version, so this game's releases are tagged and titled with the launcher's version, ${RELEASE_VERSION}, and not with its own, ${VERSION_NAME}. Remove the release_version line, and the _release_version line above it." >&2
+		fi
+		;;
+	*)
+		echo "::error::release_version in version.json can only be \"launcher\", which is for the launcher template's own releases. Leave it out to tag releases with version_name." >&2
+		exit 1
+		;;
+esac
+
 # Commit count is monotonic on main and moves on every merge, which is exactly
 # the property a content version needs.
 CONTENT_VERSION="$(git rev-list --count HEAD)"
@@ -217,7 +242,7 @@ else
 	BRANCH_PACKAGE_SEGMENT=""
 	BRANCH_SLUG=""
 	APP_IDENTITY=""
-	TAG="v${VERSION_NAME}+${CONTENT_VERSION}"
+	TAG="v${RELEASE_VERSION}+${CONTENT_VERSION}"
 fi
 
 # A build checks update_repo for its updates; the release goes to RELEASE_REPO, or
