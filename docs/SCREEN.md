@@ -39,10 +39,10 @@ changes:
   script adds the launcher's text styles where your theme has none, on a copy
   it makes again whenever your theme changes. The launcher's text is styled by
   the theme's type variations, `LauncherTitle`, `OverlayBody` and the rest,
-  which the README's [Look](../README.md#look) lists. Each one your theme does
+  which the [customization guide](CUSTOMIZATION.md#look) lists. Each one your theme does
   not define keeps the launcher's look.
   For sliders, tick boxes and text fields you add, the launcher has
-  [a second theme](../README.md#sliders-tick-boxes-and-fields-of-your-own) to
+  [a second theme](CUSTOMIZATION.md#sliders-tick-boxes-and-fields-of-your-own) to
   set on the container that holds them.
 
 The copied script still does what the default screen does with the config's
@@ -89,7 +89,7 @@ else changes.
 | `NotesButton` | any `BaseButton` | Shown when there are patch notes. Opens them when pressed. Its text, if it has one, is set to "What's new" | No patch notes |
 | `BuildsButton` | any `BaseButton` | Shown when testers can choose a build. Opens the Builds dialog when pressed. Its text, if it has one, is set to "Builds" | No Builds dialog |
 | `UpdateProgress` | any `Range` | Shown while downloading. `max_value` and `value` follow the download | Only the status line shows progress |
-| `VersionLabel` | `Label` | Sets the [version stamp](../README.md#version-stamp), two lines | No version stamp |
+| `VersionLabel` | `Label` | Sets the [version stamp](CUSTOMIZATION.md#version-stamp), two lines | No version stamp |
 | `Dialog` | `Control` | Shows it when a dialog opens, and hides it when the dialog closes. Must hold the five parts marked **Required** below | The launcher's default dialog, on a layer above your screen, in your screen's theme and then the launcher's, as if it were inside your screen. Where your screen's theme has no dialog text styles, it keeps the launcher's, a `theme_override`'s included |
 | `DialogFrame` | `Control` | Reads its `custom_minimum_size.x` as the dialog's width. Widens it for the Builds dialog's list, up to 560 pixels, and narrows it for a window too narrow for it, leaving 24 pixels either side. What it holds can still make it wider: the default dialog puts its buttons in an `HFlowContainer`, which takes them onto a second row when they do not fit side by side | The dialog keeps whatever width it has |
 | `DialogTitle` | `Label` | The dialog's title | **Required** in `%Dialog` |
@@ -151,7 +151,7 @@ Some notes on these:
   showing. A `TextureButton` shows focus only with a `texture_focused`: without
   one, a keyboard or gamepad player cannot see where they are.
 - **Back and `ui_cancel` close dialogs**, as on the default screen. Outside one,
-  Back does what the README's [Back on Android](../README.md#back-on-android)
+  Back does what [Back on Android](CUSTOMIZATION.md#back-on-android)
   says.
 - **The keyboard and a gamepad scroll a dialog's text**: Up and Down three lines,
   Page Up and Page Down a boxful, Home and End to either end, when the text is
@@ -166,7 +166,7 @@ Your screen's root script can define any of these methods. Each one is optional.
 
 | Method | Called |
 |---|---|
-| `_launcher_ready(launcher: Node)` | Once, after the launcher has found and filled the parts and given focus. `launcher` has the signals and methods listed in the README's [What your code can use](../README.md#what-your-code-can-use) |
+| `_launcher_ready(launcher: Node)` | Once, after the launcher has found and filled the parts and given focus. `launcher` has the signals and methods listed in [What your code can use](CUSTOMIZATION.md#what-your-code-can-use) |
 | `_launcher_refreshed()` | After every time the launcher fills the parts: once after `_launcher_ready()`, on each change of update state, on each step of a download, and on a change of language. Your screen has the last word |
 | `_launcher_dialog_opening(dialog: Control)` | When a dialog opens, just after `%Dialog` is shown. Not when an open dialog changes page. Start an animation here |
 | `_launcher_dialog_closing(dialog: Control)` | When a dialog closes. If it `await`s, the launcher hides `%Dialog` in the frame it returns, or after one second at most. Until then the dialog is closed and nothing in it answers, and focus is already back on the screen. A dialog that opens meanwhile stays open |
@@ -213,8 +213,8 @@ the copy of it that `ci/new_launcher_screen.sh` makes. A screen of your
 own can emit `launcher.custom_button_pressed` from its own buttons, so that code
 of yours already connected to it keeps working.
 
-`launcher_hooks.gd` still runs, before your screen is built: see the README's
-[Your own code on the launcher's screen](../README.md#your-own-code-on-the-launchers-screen).
+`launcher_hooks.gd` still runs, before your screen is built: see
+[Your own code on the launcher's screen](CUSTOMIZATION.md#your-own-code-on-the-launchers-screen).
 What it adds to the launcher shows above your screen.
 
 ## What the config still does
