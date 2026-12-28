@@ -72,9 +72,9 @@ class NewGame(unittest.TestCase):
     def read(self, name):
         return (self.root / name).read_text(encoding="utf-8")
 
-    def setup_game(self, path=None, flags=()):
-        return subprocess.run(["bash", str(self.root / "ci" / "new_game.sh"), *flags, *ARGS], cwd=self.root,
-                              env=self.env(path), capture_output=True, text=True)
+    def setup_game(self, path=None, flags=(), args=ARGS):
+        return subprocess.run(["bash", str(self.root / "ci" / "new_game.sh"), *flags, *args], cwd=self.root,
+                              env=self.env(path), capture_output=True, text=True, errors="replace")
 
     def without_python(self):
         """A PATH holding what a machine without Python still has.
@@ -156,6 +156,102 @@ class NewGame(unittest.TestCase):
             if name != "template/export_presets.cfg":
                 self.assertEqual(self.read(name), text, "%s changed by a run that could not finish" % name)
         self.assertEqual(self.read("template/page.html"), "<html>\n", "the other repository's template/ was touched")
+
+    def test_unsafe_game_name_is_rejected_before_setup(self):
+        """#108: avoid corrupt resource strings or inconsistent game names."""
+        for name in (r"AC\DC", r"Dot\\Hack", 'The "Best" Game'):
+            with self.subTest(name=name):
+                self.make_repo()
+                failed = self.setup_game(flags=["--delete-licence"], args=(name, *ARGS[1:]))
+                self.assertNotEqual(failed.returncode, 0, failed.stdout)
+                self.assertIn("game name", failed.stderr)
+                self.assertNotIn("Done.", failed.stdout)
+                for path, text in FILES.items():
+                    self.assertEqual(self.read(path), text, f"{path} changed despite rejected name")
+                self.assert_set_up(self.setup_game())
+
+    def test_an_unusual_name_is_written_as_it_is(self):
+        for name in ("L'\u00e9t\u00e9 & Co: $5, 100% #1", "\u65e5\u672c\u8a9e \U0001f3ae", "A/B {0} [x] (y) *",
+                     "\u0645\u06cc\u200c\u0631\u0648\u0645"):  # Persian, whose words may hold a zero-width character
+            with self.subTest(name=name):
+                self.make_repo()
+                result = self.setup_game(args=(name, *ARGS[1:]))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(json.loads(self.read("version.json"))["game_name"], name)
+                self.assertEqual(self.read("export_presets.cfg"), (
+                    'package/unique_name="com.yourname.deepcavern"\npackage/name="%s"\n'
+                    'application/product_name="%s"\napplication/file_description="%s"\n' % (name, name, name)))
+                self.assertEqual(self.read("launcher_config.tres"), 'game_title = "%s"\nupdate_repo = "you/deep-cavern"\n' % name)
+                self.assertEqual(self.read("project.godot"), 'config/name="%s"\n' % name)
+
+    def test_a_name_or_a_repository_no_release_could_use_is_refused(self):
+        names = ("Deep\nCavern", "Deep\tCavern", "Deep\u2028Cavern", "Deep\u2029Cavern", "Deep Caf\udce9")
+        repos = ("C:\\Users\\me\\game", "C:/Users/me/game", "/home/me/game", 'you/"game"', "you/game/",
+                 "git@github.com-work:you/game", "https://x-access-token:SECRET@github.com/you/game")
+        cases = [((name, *ARGS[1:]), "one line") for name in names]
+        cases += [((*ARGS[:2], repo), "third argument") for repo in repos]
+        for args, reason in cases:
+            with self.subTest(args=args):
+                failed = self.setup_game(flags=["--delete-licence"], args=args)
+                self.assertNotEqual(failed.returncode, 0, failed.stdout)
+                self.assertIn(reason, failed.stderr)
+                self.assertNotIn("Traceback", failed.stderr)
+                self.assertNotIn("SECRET", failed.stdout + failed.stderr)
+                self.assertEqual({path: self.read(path) for path in FILES}, FILES)
+        self.assert_set_up(self.setup_game())
+
+    def test_the_repository_is_found_from_git_remote(self):
+        for url, found in (("https://github.com/you/deep-cavern.git", True),
+                           ("https://github.com/you/deep-cavern/", True),
+                           ("git@github.com:you/deep-cavern.git", True),
+                           ("https://x-access-token:SECRET@github.com/you/deep-cavern.git", False)):
+            with self.subTest(url=url):
+                self.make_repo()
+                subprocess.run(["git", "remote", "add", "origin", url], cwd=self.root, env=self.env(), check=True)
+                result = self.setup_game(args=ARGS[:2])
+                if found:
+                    self.assert_set_up(result)
+                    continue
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertNotIn("SECRET", result.stdout + result.stderr)
+                self.assertEqual({path: self.read(path) for path in FILES}, FILES)
+
+    def test_a_finished_game_has_nothing_to_do_whatever_its_remote(self):
+        self.assert_set_up(self.setup_game())
+        before = {path: self.read(path) for path in FILES if not path.startswith("template/")}
+        result = self.setup_game(args=(*ARGS[:2], "C:/Users/me/game"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("nothing to do", result.stdout)
+        self.assertEqual({path: self.read(path) for path in before}, before)
+
+    def test_missing_required_fields_leave_files_unchanged(self):
+        """#109: do not claim a setup succeeded when a required line is missing."""
+        fields = (
+            ("template/export_presets.cfg", "package/unique_name"),
+            ("template/export_presets.cfg", "package/name"),
+            ("template/export_presets.cfg", "application/product_name"),
+            ("template/export_presets.cfg", "application/file_description"),
+            ("launcher_config.tres", "game_title"),
+            ("launcher_config.tres", "update_repo"),
+            ("project.godot", "config/name"),
+        )
+        for name, field in fields:
+            with self.subTest(field=field):
+                self.make_repo()
+                self.write(name, "".join(line for line in self.read(name).splitlines(keepends=True)
+                                         if not line.startswith(field + "=")
+                                         and not line.startswith(field + " =")))
+                before = {path: self.read(path) for path in FILES}
+                failed = self.setup_game(flags=["--delete-licence"])
+                self.assertNotEqual(failed.returncode, 0, failed.stdout)
+                self.assertNotIn("Done.", failed.stdout)
+                self.assertIn(name, failed.stderr)
+                self.assertIn(field, failed.stderr)
+                self.assertIn("Nothing was changed.", failed.stderr)
+                self.assertIn("git checkout HEAD -- " + name, failed.stderr)
+                self.assertEqual({path: self.read(path) for path in FILES}, before)
+                self.write(name, FILES[name])
+                self.assert_set_up(self.setup_game())
 
     def test_a_licence_that_cannot_be_deleted_can_be_run_again(self):
         (self.root / "LICENSE").unlink()

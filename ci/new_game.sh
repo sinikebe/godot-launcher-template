@@ -14,6 +14,7 @@ usage() {
 Usage: bash ci/new_game.sh [--delete-licence] "<Game Name>" <android.package.id> [owner/repo]
 
   <Game Name>          shown on the launcher, e.g. "Deep Cavern"
+                       Must not contain a double quote or backslash.
   <android.package.id> unique id for your app, e.g. com.yourname.deepcavern
                        Must not collide with any other app on a device.
   [owner/repo]         your GitHub repo, e.g. you/deep-cavern
@@ -53,6 +54,15 @@ if [[ -z "$GAME_NAME" || -z "$PACKAGE_ID" ]]; then
 	exit 1
 fi
 
+# The game name is also written into Godot resource strings and export
+# presets. Reject names that would need escaping before writing any file.
+if [[ "$GAME_NAME" == *\"* || "$GAME_NAME" == *\\* ]]; then
+	echo 'error: game name must not contain a double quote or backslash. Nothing was changed.' >&2
+	echo '       The title alone can have one: set it in launcher_config.tres afterwards,' >&2
+	echo '       in the Godot editor.' >&2
+	exit 1
+fi
+
 if [[ ! "$PACKAGE_ID" =~ ^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$ ]]; then
 	echo "error: '$PACKAGE_ID' is not a valid Android package id." >&2
 	echo "       Use at least two lowercase parts, e.g. com.yourname.yourgame" >&2
@@ -64,7 +74,7 @@ cd "$ROOT"
 
 if [[ -z "$REPO" ]]; then
 	REPO="$(git remote get-url origin 2>/dev/null \
-		| sed -E 's#(git@github.com:|https://github.com/)##; s#\.git$##' || true)"
+		| sed -E 's#(git@github.com:|https://github.com/)##; s#/+$##; s#\.git$##' || true)"
 fi
 if [[ -z "$REPO" ]]; then
 	echo "error: could not detect your repository; pass it as the third argument." >&2
@@ -109,6 +119,15 @@ if [[ ! -d template ]]; then
 	exit 0
 fi
 
+# What `git remote` gives may be a folder, an ssh alias, or a URL with a token in it.
+# The launcher finds no update there, and the token would ship with the game. Not
+# printed either, for the same reason.
+if [[ ! "$REPO" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9._-]+$ ]]; then
+	echo "error: your repository must be given as owner/repo on GitHub. Nothing was changed." >&2
+	echo "       Pass it as the third argument, e.g. you/deep-cavern" >&2
+	exit 1
+fi
+
 echo "Setting up '${GAME_NAME}' (${PACKAGE_ID}) for ${REPO}…"
 
 # Checked before anything is written. A template/ with no presets in it is
@@ -118,7 +137,7 @@ echo "Setting up '${GAME_NAME}' (${PACKAGE_ID}) for ${REPO}…"
 if [[ ! -f template/export_presets.cfg ]]; then
 	echo "error: there is a template/ here but no template/export_presets.cfg, so this" >&2
 	echo "       is not a fresh copy of the launcher template. Nothing was changed." >&2
-	echo "       If it is one, restore the file (git checkout -- template/) and run" >&2
+	echo "       If it is one, restore the file (git checkout HEAD -- template/) and run" >&2
 	echo "       this again." >&2
 	exit 1
 fi
@@ -133,8 +152,29 @@ import json
 import pathlib
 import re
 import sys
+import unicodedata
 
 game_name, package_id, repo = sys.argv[1:4]
+
+# Cs is a byte that is not UTF-8, which would stop this halfway through writing the
+# files. ci/prepare_build.sh refuses the others, but only at the first release.
+if any(unicodedata.category(c) in ("Cc", "Cs", "Zl", "Zp") for c in game_name):
+    raise SystemExit("error: game name must be one line of UTF-8 text, with no control characters. Nothing was changed.")
+
+
+def replace_required(text, path, field, pattern, replacement):
+    # Through a function, as re.subn would read a backslash in a string as an escape.
+    text, count = re.subn(pattern, lambda _: replacement, text, flags=re.M)
+    if count == 0:
+        raise SystemExit(f"error: {path} has no line matching {field}. Nothing was changed.\n"
+                         "       Put it back and run this again. In the project's main folder,\n"
+                         f"       git checkout HEAD -- {path.as_posix()}\n"
+                         "       undoes every change to that file since the last commit.")
+    return text
+
+
+# Prepare and validate every substitution before writing any file. A missing
+# field must not leave the template partly configured or remove template/.
 
 # The name the release pipeline derives every artifact name from.
 version = pathlib.Path("version.json")
@@ -142,7 +182,7 @@ data = json.loads(version.read_text(encoding="utf-8"))
 data["game_name"] = game_name
 data["version_name"] = "0.1.0"
 data["binary_version"] = 1
-version.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+version_text = json.dumps(data, indent=2) + "\n"
 
 # Android identity. A duplicate package id collides with whatever else is using
 # it, and then neither app can update the other -- so this one really matters.
@@ -150,23 +190,31 @@ version.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 # template; only the export presets need putting in place, replacing the demo's.
 # Read from template/ every time, so a re-run starts from the starter file.
 presets = pathlib.Path("export_presets.cfg")
-text = pathlib.Path("template/export_presets.cfg").read_text(encoding="utf-8")
-text = re.sub(r'^package/unique_name=".*"$', f'package/unique_name="{package_id}"', text, flags=re.M)
+starter_presets = pathlib.Path("template/export_presets.cfg")
+presets_text = starter_presets.read_text(encoding="utf-8")
+presets_text = replace_required(presets_text, starter_presets, "package/unique_name",
+                                r'^package/unique_name=".*"$', f'package/unique_name="{package_id}"')
 for key in ("package/name", "application/product_name", "application/file_description"):
-    text = re.sub(rf'^{re.escape(key)}=".*"$', f'{key}="{game_name}"', text, flags=re.M)
-presets.write_text(text, encoding="utf-8")
+    presets_text = replace_required(presets_text, starter_presets, key,
+                                    rf'^{re.escape(key)}=".*"$', f'{key}="{game_name}"')
 
 # What the launcher shows, and which repository it polls for updates.
 config = pathlib.Path("launcher_config.tres")
-text = config.read_text(encoding="utf-8")
-text = re.sub(r'^game_title = ".*"$', f'game_title = "{game_name}"', text, flags=re.M)
-text = re.sub(r'^update_repo = ".*"$', f'update_repo = "{repo}"', text, flags=re.M)
-config.write_text(text, encoding="utf-8")
+config_text = config.read_text(encoding="utf-8")
+config_text = replace_required(config_text, config, "game_title",
+                              r'^game_title = ".*"$', f'game_title = "{game_name}"')
+config_text = replace_required(config_text, config, "update_repo",
+                              r'^update_repo = ".*"$', f'update_repo = "{repo}"')
 
 project = pathlib.Path("project.godot")
-text = project.read_text(encoding="utf-8")
-text = re.sub(r'^config/name=".*"$', f'config/name="{game_name}"', text, flags=re.M)
-project.write_text(text, encoding="utf-8")
+project_text = project.read_text(encoding="utf-8")
+project_text = replace_required(project_text, project, "config/name",
+                               r'^config/name=".*"$', f'config/name="{game_name}"')
+
+version.write_text(version_text, encoding="utf-8")
+presets.write_text(presets_text, encoding="utf-8")
+config.write_text(config_text, encoding="utf-8")
+project.write_text(project_text, encoding="utf-8")
 PY
 
 # The root LICENSE, only if you asked for it.
