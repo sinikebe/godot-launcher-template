@@ -38,12 +38,13 @@ the next sync in the game that requested it.
 
 - `BuildInfo` must stay the first autoload. It captures the app's build stamp
   and mounts a verified pack before scenes and pack-side scripts load.
-- `build_info.gd`, `launcher_config.gd`, `launcher_version.gd` and
-  `build_version.gd` are app-side in installed builds. The rest of the launcher
-  can arrive in a content pack and must work with older app-side copies. Check
-  optional members by name with an older-behavior fallback; do not directly
-  read a member an older binary may lack. Run `ci/check_binary_skew.py` for
-  launcher code changes.
+- `BuildInfo` and `LauncherConfig` stay app-side in installed builds. `BuildInfo`
+  preloads `build_version.gd` and `launcher_version.gd` before mounting a pack
+  to identify that app. After the mount, `running_version.gd` identifies the
+  running launcher, including the pack's version when one is mounted.
+  Pack-side code must work with older app-side copies: check optional members
+  by name with an older-behavior fallback. Do not directly read a member an
+  older binary may lack. Run `ci/check_binary_skew.py` for launcher code changes.
 - A change to `build_info.gd` or `launcher_config.gd`, engine version, project
   settings, permissions, native libraries or export settings needs a game's
   next `binary_version` bump to reach installed players. Do not silently assume
