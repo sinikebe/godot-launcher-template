@@ -58,6 +58,8 @@ fi
 # presets. Reject names that would need escaping before writing any file.
 if [[ "$GAME_NAME" == *\"* || "$GAME_NAME" == *\\* ]]; then
 	echo 'error: game name must not contain a double quote or backslash. Nothing was changed.' >&2
+	echo '       The title alone can have one: set it in launcher_config.tres afterwards,' >&2
+	echo '       in the Godot editor.' >&2
 	exit 1
 fi
 
@@ -141,19 +143,32 @@ import json
 import pathlib
 import re
 import sys
+import unicodedata
 
 game_name, package_id, repo = sys.argv[1:4]
 
+# As ci/prepare_build.sh does, where it would stop the first release instead.
+if any(unicodedata.category(c) in ("Cc", "Zl", "Zp") for c in game_name):
+    raise SystemExit("error: game name must be one line, with no control characters. Nothing was changed.")
+# Such as a clone of a folder on Windows, whose path is what `git remote` gives.
+if '"' in repo or "\\" in repo:
+    raise SystemExit(f"error: '{repo}' is not a GitHub repository. Nothing was changed.\n"
+                     "       Pass yours as the third argument, e.g. you/deep-cavern")
+
 
 def replace_required(text, path, field, pattern, replacement):
-    text, count = re.subn(pattern, replacement, text, flags=re.M)
+    # Through a function, as re.subn would read a backslash in a string as an escape.
+    text, count = re.subn(pattern, lambda _: replacement, text, flags=re.M)
     if count == 0:
-        raise SystemExit(f"error: {path} has no line matching {field}. Nothing was changed.")
+        raise SystemExit(f"error: {path} has no line matching {field}. Nothing was changed.\n"
+                         f"       Put it back (git checkout -- {path} undoes every change to that\n"
+                         "       file since the last commit) and run this again.")
     return text
 
 
 # Prepare and validate every substitution before writing any file. A missing
 # field must not leave the template partly configured or remove template/.
+
 # The name the release pipeline derives every artifact name from.
 version = pathlib.Path("version.json")
 data = json.loads(version.read_text(encoding="utf-8"))
@@ -174,20 +189,20 @@ presets_text = replace_required(presets_text, starter_presets, "package/unique_n
                                 r'^package/unique_name=".*"$', f'package/unique_name="{package_id}"')
 for key in ("package/name", "application/product_name", "application/file_description"):
     presets_text = replace_required(presets_text, starter_presets, key,
-                                    rf'^{re.escape(key)}=".*"$', lambda _: f'{key}="{game_name}"')
+                                    rf'^{re.escape(key)}=".*"$', f'{key}="{game_name}"')
 
 # What the launcher shows, and which repository it polls for updates.
 config = pathlib.Path("launcher_config.tres")
 config_text = config.read_text(encoding="utf-8")
 config_text = replace_required(config_text, config, "game_title",
-                              r'^game_title = ".*"$', lambda _: f'game_title = "{game_name}"')
+                              r'^game_title = ".*"$', f'game_title = "{game_name}"')
 config_text = replace_required(config_text, config, "update_repo",
                               r'^update_repo = ".*"$', f'update_repo = "{repo}"')
 
 project = pathlib.Path("project.godot")
 project_text = project.read_text(encoding="utf-8")
 project_text = replace_required(project_text, project, "config/name",
-                               r'^config/name=".*"$', lambda _: f'config/name="{game_name}"')
+                               r'^config/name=".*"$', f'config/name="{game_name}"')
 
 version.write_text(version_text, encoding="utf-8")
 presets.write_text(presets_text, encoding="utf-8")

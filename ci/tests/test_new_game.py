@@ -170,20 +170,31 @@ class NewGame(unittest.TestCase):
                     self.assertEqual(self.read(path), text, f"{path} changed despite rejected name")
                 self.assert_set_up(self.setup_game())
 
-    def test_unsafe_name_cannot_inject_missing_required_field(self):
-        """#108 + #109: a name must not create a missing preset line."""
-        path = "template/export_presets.cfg"
-        self.write(path, "".join(line for line in self.read(path).splitlines(keepends=True)
-                                 if not line.startswith("application/product_name=")))
-        before = {name: self.read(name) for name in FILES}
-        name = 'Probe"\napplication/product_name="injected'
-        failed = self.setup_game(flags=["--delete-licence"], args=(name, *ARGS[1:]))
-        self.assertNotEqual(failed.returncode, 0, failed.stdout)
-        self.assertIn("game name", failed.stderr)
-        self.assertNotIn("Done.", failed.stdout)
-        for name, text in before.items():
-            self.assertEqual(self.read(name), text, f"{name} changed despite rejected name")
-        self.write(path, FILES[path])
+    def test_an_unusual_name_is_written_as_it_is(self):
+        for name in ("L'\u00e9t\u00e9 & Co: $5, 100% #1", "\u65e5\u672c\u8a9e \U0001f3ae", "A/B {0} [x] (y) *"):
+            with self.subTest(name=name):
+                self.make_repo()
+                result = self.setup_game(args=(name, *ARGS[1:]))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(json.loads(self.read("version.json"))["game_name"], name)
+                self.assertEqual(self.read("export_presets.cfg"), (
+                    'package/unique_name="com.yourname.deepcavern"\npackage/name="%s"\n'
+                    'application/product_name="%s"\napplication/file_description="%s"\n' % (name, name, name)))
+                self.assertEqual(self.read("launcher_config.tres"), 'game_title = "%s"\nupdate_repo = "you/deep-cavern"\n' % name)
+                self.assertEqual(self.read("project.godot"), 'config/name="%s"\n' % name)
+
+    def test_a_name_or_a_repository_no_release_could_use_is_refused(self):
+        # The first three stop ci/prepare_build.sh. The others are not on GitHub, and
+        # would not fit between the quotes they are written in.
+        cases = [((name, *ARGS[1:]), "one line") for name in ("Deep\nCavern", "Deep\tCavern", "Deep\u2028Cavern")]
+        cases += [((*ARGS[:2], repo), "third argument") for repo in ("C:\\Users\\me\\game", 'you/"game"')]
+        for args, reason in cases:
+            with self.subTest(args=args):
+                failed = self.setup_game(flags=["--delete-licence"], args=args)
+                self.assertNotEqual(failed.returncode, 0, failed.stdout)
+                self.assertIn(reason, failed.stderr)
+                self.assertNotIn("Traceback", failed.stderr)
+                self.assertEqual({path: self.read(path) for path in FILES}, FILES)
         self.assert_set_up(self.setup_game())
 
     def test_missing_required_fields_leave_files_unchanged(self):
@@ -210,6 +221,7 @@ class NewGame(unittest.TestCase):
                 self.assertIn(name, failed.stderr)
                 self.assertIn(field, failed.stderr)
                 self.assertIn("Nothing was changed.", failed.stderr)
+                self.assertIn("git checkout -- " + name, failed.stderr)
                 self.assertEqual({path: self.read(path) for path in FILES}, before)
                 self.write(name, FILES[name])
                 self.assert_set_up(self.setup_game())
