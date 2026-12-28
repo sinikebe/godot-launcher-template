@@ -119,6 +119,15 @@ if [[ ! -d template ]]; then
 	exit 0
 fi
 
+# What `git remote` gives may be a folder, an ssh alias, or a URL with a token in it.
+# The launcher finds no update there, and the token would ship with the game. Not
+# printed either, for the same reason.
+if [[ ! "$REPO" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9._-]+$ ]]; then
+	echo "error: your repository must be given as owner/repo on GitHub. Nothing was changed." >&2
+	echo "       Pass it as the third argument, e.g. you/deep-cavern" >&2
+	exit 1
+fi
+
 echo "Setting up '${GAME_NAME}' (${PACKAGE_ID}) for ${REPO}…"
 
 # Checked before anything is written. A template/ with no presets in it is
@@ -128,7 +137,7 @@ echo "Setting up '${GAME_NAME}' (${PACKAGE_ID}) for ${REPO}…"
 if [[ ! -f template/export_presets.cfg ]]; then
 	echo "error: there is a template/ here but no template/export_presets.cfg, so this" >&2
 	echo "       is not a fresh copy of the launcher template. Nothing was changed." >&2
-	echo "       If it is one, restore the file (git checkout -- template/) and run" >&2
+	echo "       If it is one, restore the file (git checkout HEAD -- template/) and run" >&2
 	echo "       this again." >&2
 	exit 1
 fi
@@ -147,13 +156,10 @@ import unicodedata
 
 game_name, package_id, repo = sys.argv[1:4]
 
-# As ci/prepare_build.sh does, where it would stop the first release instead.
-if any(unicodedata.category(c) in ("Cc", "Zl", "Zp") for c in game_name):
-    raise SystemExit("error: game name must be one line, with no control characters. Nothing was changed.")
-# Such as a clone of a folder on Windows, whose path is what `git remote` gives.
-if '"' in repo or "\\" in repo:
-    raise SystemExit(f"error: '{repo}' is not a GitHub repository. Nothing was changed.\n"
-                     "       Pass yours as the third argument, e.g. you/deep-cavern")
+# Cs is a byte that is not UTF-8, which would stop this halfway through writing the
+# files. ci/prepare_build.sh refuses the others, but only at the first release.
+if any(unicodedata.category(c) in ("Cc", "Cs", "Zl", "Zp") for c in game_name):
+    raise SystemExit("error: game name must be one line of UTF-8 text, with no control characters. Nothing was changed.")
 
 
 def replace_required(text, path, field, pattern, replacement):
@@ -161,8 +167,9 @@ def replace_required(text, path, field, pattern, replacement):
     text, count = re.subn(pattern, lambda _: replacement, text, flags=re.M)
     if count == 0:
         raise SystemExit(f"error: {path} has no line matching {field}. Nothing was changed.\n"
-                         f"       Put it back (git checkout -- {path} undoes every change to that\n"
-                         "       file since the last commit) and run this again.")
+                         "       Put it back and run this again. In the project's main folder,\n"
+                         f"       git checkout HEAD -- {path.as_posix()}\n"
+                         "       undoes every change to that file since the last commit.")
     return text
 
 
