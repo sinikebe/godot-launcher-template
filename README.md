@@ -958,7 +958,7 @@ So hold the template to the bar you set for any dependency:
 | `project.godot`, `export_presets.cfg`, `icon.svg` | The demo project; `ci/new_game.sh` swaps in `template/`'s presets |
 | `.gitattributes` | Keeps text files on LF line endings, so scripts written on Windows still run in CI |
 | `.gitignore` | Keeps build output, Godot's import cache and signing keys out of git |
-| `.claude/`, `CLAUDE.md` | Tooling for working on this repository; a game can delete them |
+| `AGENTS.md`, `.claude/` | Contribution guidance and optional tool-specific notes; a game can delete them |
 | `LICENSE` | MIT. Copies also live in `addons/launcher/` and `ci/`, so the terms travel with the synced code |
 
 ## Does this need anything from me?
