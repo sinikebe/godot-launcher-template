@@ -217,9 +217,10 @@ copies by hand before your first release:
   nothing to start. Set `game_title` and `tagline`, and clear `extra_buttons`
   unless you want the demo's Settings button.
 - **`version.json`**: set `game_name`. The APK, the `.exe`, the Linux build,
-  their zips and the release are all named from it. Remove `release_version`:
-  it tags the template's own releases with the launcher's version, where your
-  game's have your `version_name`.
+  their zips and the release are all named from it. Remove the
+  `_release_version` and `release_version` lines: they tag the template's own
+  releases with the launcher's version, where your game's have your
+  `version_name`.
 - **`export_presets.cfg`**, if it came from the template: set
   `package/unique_name` to your own Android package id, and
   `package/name`, `application/product_name` and

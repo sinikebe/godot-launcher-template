@@ -26,7 +26,7 @@ CI_DIR = pathlib.Path(__file__).resolve().parent.parent
 # The demo's files, as a repository made from the template has them before setup.
 FILES = {
     "version.json": json.dumps({"game_name": "Launcher Demo", "version_name": "0.4.0", "binary_version": 3,
-                                "release_version": "launcher"}) + "\n",
+                                "_release_version": "For the template.", "release_version": "launcher"}) + "\n",
     "export_presets.cfg": 'package/unique_name="com.example.launcherdemo"\npackage/name="Launcher Demo"\n',
     "template/export_presets.cfg": (
         'package/unique_name="com.example.yourgame"\npackage/name="Your Game"\n'

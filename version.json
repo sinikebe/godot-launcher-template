@@ -1,7 +1,8 @@
 {
-  "_comment": "Bump binary_version whenever a change requires a NEW APK/EXE rather than a content-only update: Godot engine version, export template, permissions, native plugins, icons, anything outside res:// content, or a launcher sync that changed build_info.gd or launcher_config.gd, which are built into the app (docs/UPDATES.md). Everything else ships as a content pack. version_name is the version of the game itself: raise it when the game changes. It is cosmetic in the app, but it goes into the release tag: ASCII letters, digits, ., _ and - only (ci/prepare_build.sh refuses anything else). release_version is for the launcher template alone, whose releases are of the launcher and not of its demo game: \"launcher\" tags and titles them with the launcher's version. A game leaves it out.",
+  "_comment": "Bump binary_version whenever a change requires a NEW APK/EXE rather than a content-only update: Godot engine version, export template, permissions, native plugins, icons, anything outside res:// content, or a launcher sync that changed build_info.gd or launcher_config.gd, which are built into the app (docs/UPDATES.md). Everything else ships as a content pack. version_name is the game's own version, to raise when the game changes. It is cosmetic in the app, but it goes into the release tag: ASCII letters, digits, ., _ and - only (ci/prepare_build.sh refuses anything else).",
   "game_name": "Launcher Demo",
   "version_name": "0.1.0",
-  "binary_version": 1,
-  "release_version": "launcher"
+  "_release_version": "For the launcher template alone: it releases the launcher, so its tags and titles have the launcher's version and not its demo game's. A game removes this line and the next, and its releases have its version_name.",
+  "release_version": "launcher",
+  "binary_version": 1
 }

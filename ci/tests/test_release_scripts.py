@@ -777,11 +777,22 @@ class PrepareBuild(PrepareHelpers):
                 self.assertEqual(self.const("VERSION_NAME"), '"0.1.0"')
         self.assertEqual(self.prepare(RELEASE_BRANCH="dev")["tag"], "branch-dev")
 
+    def test_a_game_that_kept_the_templates_release_version_is_told(self):
+        # One that added the launcher by hand copied the template's version.json.
+        files = {"version.json": json.dumps(dict(VERSION_JSON, release_version="launcher")),
+                 "addons/launcher/launcher_version.gd": 'const VERSION: String = "2.26.0"\n'}
+        self.commit("the template", files)
+        self.assertNotIn("::warning::version.json", self.run_script("prepare_build.sh").stderr)
+        self.commit("a game", {"addons/launcher/.launcher-sync.json": "{}"})
+        result = self.run_script("prepare_build.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("::warning::version.json has the launcher template's release_version", result.stderr)
+
     def test_a_release_version_that_cannot_be_used_is_refused_before_any_file_is_written(self):
         launcher = "addons/launcher/launcher_version.gd"
         for value, text in (("launcher", None), ("launcher", 'const COMMIT: String = "local"\n'),
                             ("launcher", 'const VERSION: String = "1 & 2"\n'), ("2.26.0", 'const VERSION: String = "2.26.0"\n'),
-                            (None, 'const VERSION: String = "2.26.0"\n')):
+                            (None, 'const VERSION: String = "2.26.0"\n'), ("", 'const VERSION: String = "2.26.0"\n')):
             with self.subTest(value=value, text=text):
                 files = {"version.json": json.dumps(dict(VERSION_JSON, release_version=value))}
                 if text is not None:

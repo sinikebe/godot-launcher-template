@@ -183,7 +183,8 @@ data["game_name"] = game_name
 data["version_name"] = "0.1.0"
 data["binary_version"] = 1
 # The template tags its releases with the launcher's version. A game's are its own.
-data.pop("release_version", None)
+for key in ("_release_version", "release_version"):
+    data.pop(key, None)
 version_text = json.dumps(data, indent=2) + "\n"
 
 # Android identity. A duplicate package id collides with whatever else is using

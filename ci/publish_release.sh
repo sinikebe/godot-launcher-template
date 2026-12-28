@@ -89,11 +89,14 @@ DOCS_REPO="${LAUNCHER_TEMPLATE_REPO:-sinikebe/godot-launcher-template}"
 
 # The title has the build number the app's Builds dialog shows. version_name stays the
 # same until someone edits version.json, so on its own it gave every release one title.
-# The version is the tag's, which is not version_name in the launcher template (see
-# release_version in ci/prepare_build.sh). A branch's rolling tag has none.
+# The launcher template's has the version in its tag, which is the launcher's: see
+# release_version in ci/prepare_build.sh. A branch's rolling tag has none.
 RELEASE_VERSION="$VERSION_NAME"
-if [[ "$TAG" =~ ^v(.+)\+[0-9]+$ ]]; then
-	RELEASE_VERSION="${BASH_REMATCH[1]}"
+if [[ -z "$RELEASE_BRANCH" && "$TAG" =~ ^v(.+)\+[0-9]+$ ]]; then
+	TAG_VERSION="${BASH_REMATCH[1]}"
+	if [[ "$(python3 -I -c 'import json;print(json.load(open("version.json",encoding="utf-8")).get("release_version"))' 2>/dev/null)" == launcher ]]; then
+		RELEASE_VERSION="$TAG_VERSION"
+	fi
 fi
 if [[ -n "$RELEASE_BRANCH" ]]; then
 	RELEASE_TITLE="${GAME_NAME} ${RELEASE_VERSION} (${RELEASE_BRANCH}, build ${CONTENT_VERSION})"
@@ -157,6 +160,9 @@ trap 'rm -f "$NOTES"' EXIT
 	fi
 	echo "| | |"
 	echo "|---|---|"
+	if [[ "$RELEASE_VERSION" != "$VERSION_NAME" ]]; then
+		echo "| Version in the app | \`${VERSION_NAME}\` |"
+	fi
 	echo "| Binary version | \`${BINARY_VERSION}\` |"
 	echo "| Content version | \`${CONTENT_VERSION}\` |"
 	echo "| Commit | \`$(git rev-parse --short=8 HEAD)\` — ${COMMIT_SUBJECT} |"
