@@ -87,8 +87,10 @@ esac
 # private code repository's would be unreadable to anyone but its team.
 DOCS_REPO="${LAUNCHER_TEMPLATE_REPO:-sinikebe/godot-launcher-template}"
 
+# The title has the build number the app's Builds dialog shows. version_name stays the
+# same until someone edits version.json, so on its own it gave every release one title.
 if [[ -n "$RELEASE_BRANCH" ]]; then
-	RELEASE_TITLE="${GAME_NAME} ${VERSION_NAME} (${RELEASE_BRANCH})"
+	RELEASE_TITLE="${GAME_NAME} ${VERSION_NAME} (${RELEASE_BRANCH}, build ${CONTENT_VERSION})"
 	# --prerelease is the whole mechanism, and it is not paired with an explicit
 	# --latest=false: a prerelease cannot be the latest release by GitHub's own
 	# definition, so one flag cannot contradict the other.
@@ -97,7 +99,7 @@ if [[ -n "$RELEASE_BRANCH" ]]; then
 	# kept out of, so a link through it would hand out the players' build instead.
 	DOWNLOAD_BASE="https://github.com/${RELEASE_REPO}/releases/download/${TAG}"
 else
-	RELEASE_TITLE="${GAME_NAME} ${VERSION_NAME}"
+	RELEASE_TITLE="${GAME_NAME} ${VERSION_NAME} (build ${CONTENT_VERSION})"
 	RELEASE_FLAGS=(--latest)
 	DOWNLOAD_BASE="https://github.com/${RELEASE_REPO}/releases/latest/download"
 fi
