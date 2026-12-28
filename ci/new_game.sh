@@ -74,7 +74,7 @@ cd "$ROOT"
 
 if [[ -z "$REPO" ]]; then
 	REPO="$(git remote get-url origin 2>/dev/null \
-		| sed -E 's#(git@github.com:|https://github.com/)##; s#\.git$##' || true)"
+		| sed -E 's#(git@github.com:|https://github.com/)##; s#/+$##; s#\.git$##' || true)"
 fi
 if [[ -z "$REPO" ]]; then
 	echo "error: could not detect your repository; pass it as the third argument." >&2

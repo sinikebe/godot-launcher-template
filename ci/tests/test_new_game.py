@@ -200,6 +200,30 @@ class NewGame(unittest.TestCase):
                 self.assertEqual({path: self.read(path) for path in FILES}, FILES)
         self.assert_set_up(self.setup_game())
 
+    def test_the_repository_is_found_from_git_remote(self):
+        for url, found in (("https://github.com/you/deep-cavern.git", True),
+                           ("https://github.com/you/deep-cavern/", True),
+                           ("git@github.com:you/deep-cavern.git", True),
+                           ("https://x-access-token:SECRET@github.com/you/deep-cavern.git", False)):
+            with self.subTest(url=url):
+                self.make_repo()
+                subprocess.run(["git", "remote", "add", "origin", url], cwd=self.root, env=self.env(), check=True)
+                result = self.setup_game(args=ARGS[:2])
+                if found:
+                    self.assert_set_up(result)
+                    continue
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertNotIn("SECRET", result.stdout + result.stderr)
+                self.assertEqual({path: self.read(path) for path in FILES}, FILES)
+
+    def test_a_finished_game_has_nothing_to_do_whatever_its_remote(self):
+        self.assert_set_up(self.setup_game())
+        before = {path: self.read(path) for path in FILES if not path.startswith("template/")}
+        result = self.setup_game(args=(*ARGS[:2], "C:/Users/me/game"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("nothing to do", result.stdout)
+        self.assertEqual({path: self.read(path) for path in before}, before)
+
     def test_missing_required_fields_leave_files_unchanged(self):
         """#109: do not claim a setup succeeded when a required line is missing."""
         fields = (
