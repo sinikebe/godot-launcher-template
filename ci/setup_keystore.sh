@@ -55,10 +55,21 @@ CACHE_DIR="${KEYSTORE_CACHE_DIR:-${RUNNER_TEMP:-/tmp}/launcher-keystore-cache}"
 mkdir -p "$CACHE_DIR"
 CACHED="${CACHE_DIR}/debug.keystore"
 
+# The name as a value in keytool's distinguished name, where , + ; < > = " \ and a leading
+# "#" have a meaning: unescaped, a game called "Papers, Please" made keytool fail (RFC 4514).
+# A space is escaped at either end, where it would be dropped. Any other name comes out
+# as it went in. A backslash is written as its hex code, since Java misreads a "\\" that a
+# separator follows. LC_ALL=C, so that sed takes a name in any encoding.
+dn_escape() {
+	printf '%s' "$1" | LC_ALL=C sed -e 's/\\/\\5C/g' -e 's/[,+;<>="]/\\&/g' \
+		-e 's/\(.\) $/\1\\ /' -e 's/^[# ]/\\&/'
+}
+
 if [[ -s "$CACHED" ]]; then
 	echo "Reusing the cached debug keystore (signature stays stable)."
 else
 	echo "Generating a debug keystore (no ANDROID_KEYSTORE_BASE64 secret is set)."
+	DN_NAME="$(dn_escape "${GAME_NAME:-Game}")"
 	keytool -genkeypair \
 		-keystore "$CACHED" \
 		-storepass android \
@@ -67,7 +78,7 @@ else
 		-keyalg RSA \
 		-keysize 2048 \
 		-validity 10950 \
-		-dname "CN=${GAME_NAME:-Game} Debug, OU=CI, O=${GAME_NAME:-Game}, L=, S=, C=US" \
+		-dname "CN=${DN_NAME} Debug, OU=CI, O=${DN_NAME}, L=, S=, C=US" \
 		-noprompt
 fi
 
