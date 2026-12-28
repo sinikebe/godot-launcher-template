@@ -87,8 +87,19 @@ esac
 # private code repository's would be unreadable to anyone but its team.
 DOCS_REPO="${LAUNCHER_TEMPLATE_REPO:-sinikebe/godot-launcher-template}"
 
+# The title has the build number the app's Builds dialog shows. version_name stays the
+# same until someone edits version.json, so on its own it gave every release one title.
+# The launcher template's has the version in its tag, which is the launcher's: see
+# release_version in ci/prepare_build.sh. A branch's rolling tag has none.
+RELEASE_VERSION="$VERSION_NAME"
+if [[ -z "$RELEASE_BRANCH" && "$TAG" =~ ^v(.+)\+[0-9]+$ ]]; then
+	TAG_VERSION="${BASH_REMATCH[1]}"
+	if [[ "$(python3 -I -c 'import json;print(json.load(open("version.json",encoding="utf-8")).get("release_version"))' 2>/dev/null)" == launcher ]]; then
+		RELEASE_VERSION="$TAG_VERSION"
+	fi
+fi
 if [[ -n "$RELEASE_BRANCH" ]]; then
-	RELEASE_TITLE="${GAME_NAME} ${VERSION_NAME} (${RELEASE_BRANCH})"
+	RELEASE_TITLE="${GAME_NAME} ${RELEASE_VERSION} (${RELEASE_BRANCH}, build ${CONTENT_VERSION})"
 	# --prerelease is the whole mechanism, and it is not paired with an explicit
 	# --latest=false: a prerelease cannot be the latest release by GitHub's own
 	# definition, so one flag cannot contradict the other.
@@ -97,7 +108,7 @@ if [[ -n "$RELEASE_BRANCH" ]]; then
 	# kept out of, so a link through it would hand out the players' build instead.
 	DOWNLOAD_BASE="https://github.com/${RELEASE_REPO}/releases/download/${TAG}"
 else
-	RELEASE_TITLE="${GAME_NAME} ${VERSION_NAME}"
+	RELEASE_TITLE="${GAME_NAME} ${RELEASE_VERSION} (build ${CONTENT_VERSION})"
 	RELEASE_FLAGS=(--latest)
 	DOWNLOAD_BASE="https://github.com/${RELEASE_REPO}/releases/latest/download"
 fi
@@ -149,6 +160,9 @@ trap 'rm -f "$NOTES"' EXIT
 	fi
 	echo "| | |"
 	echo "|---|---|"
+	if [[ "$RELEASE_VERSION" != "$VERSION_NAME" ]]; then
+		echo "| Version in the app | \`${VERSION_NAME}\` |"
+	fi
 	echo "| Binary version | \`${BINARY_VERSION}\` |"
 	echo "| Content version | \`${CONTENT_VERSION}\` |"
 	echo "| Commit | \`$(git rev-parse --short=8 HEAD)\` — ${COMMIT_SUBJECT} |"

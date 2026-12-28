@@ -41,7 +41,7 @@ new APK/EXE that actually contains the change.
 Or what you changed belongs to the installed app even with a pack mounted:
 `version_name` (the corner stamp and a tagline's `{version}` keep the app
 build's; on that line only `content` moves), or a `LauncherConfig` field newer
-than that app build. See [Version stamp](../README.md#version-stamp).
+than that app build. See [Version stamp](CUSTOMIZATION.md#version-stamp).
 
 ### After a content update, a file it deleted is still there, or one it left out is gone
 
